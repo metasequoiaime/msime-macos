@@ -1,6 +1,6 @@
 #pragma once
 
-#include <d2d1.h>
+#include "msimeui/apple/QuartzGraphics.h"
 
 namespace msimeui
 {
@@ -72,5 +72,5 @@ class Tween
 };
 
 float Lerp(float from, float to, float t);
-D2D1_COLOR_F LerpColor(const D2D1_COLOR_F &from, const D2D1_COLOR_F &to, float t);
+QUARTZ_COLOR_F LerpColor(const QUARTZ_COLOR_F &from, const QUARTZ_COLOR_F &to, float t);
 } // namespace msimeui

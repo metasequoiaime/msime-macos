@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 #include "config/ime_config.h"
+#include "platform/mac/named_lock.h"
 
 namespace ime_config_detail
 {
@@ -58,35 +59,22 @@ constexpr FuzzyPinyinRuleKey kFuzzyPinyinRuleKeys[] = {
     {"fuzzy_uan_uang", metasequoia::FuzzyPinyinRule::UAN_UANG},
 };
 
+// 参考实现：具名互斥量 Local\MetasequoiaIme.ConfigFile，等 5 秒。macOS 用 platform/mac/named_lock.h
+// 的跨进程具名锁（输入法进程与设置 app 共用同一把），同线程可重入，语义与 Win32 互斥量一致。
 class ConfigFileLock
 {
   public:
-    ConfigFileLock()
+    ConfigFileLock() : lock_("MetasequoiaIme.ConfigFile", 5000)
     {
-        handle_ = CreateMutexW(nullptr, FALSE, L"Local\\MetasequoiaIme.ConfigFile");
-        if (handle_)
-        {
-            const DWORD result = WaitForSingleObject(handle_, 5000);
-            locked_ = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
-        }
-    }
-
-    ~ConfigFileLock()
-    {
-        if (locked_)
-            ReleaseMutex(handle_);
-        if (handle_)
-            CloseHandle(handle_);
     }
 
     explicit operator bool() const
     {
-        return locked_;
+        return lock_.locked();
     }
 
   private:
-    HANDLE handle_ = nullptr;
-    bool locked_ = false;
+    msime::mac::NamedMutexLock lock_;
 };
 
 SchemeType ParseScheme(const std::string &value);

@@ -1,4 +1,4 @@
-// Helpers shared by the control implementations: the shared DirectWrite factory, hit testing, text
+// Helpers shared by the control implementations: the shared CoreText factory, hit testing, text
 // measurement, the cached text-format layout factory and rounded-rect/label drawing.
 #include "msimeui/Controls.h"
 
@@ -26,12 +26,12 @@ RectF MakeInsetRect(const RectF &rect, float insetX, float insetY)
 }
 } // namespace
 
-IDWriteFactory *GetSharedDWriteFactory()
+CoreTextFactory *GetSharedCoreTextFactory()
 {
-    static ComPtr<IDWriteFactory> factory;
+    static AppleRef<CoreTextFactory> factory;
     if (!factory)
     {
-        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+        CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                             reinterpret_cast<IUnknown **>(factory.GetAddressOf()));
     }
 
@@ -75,31 +75,31 @@ bool PointInRoundedRect(const RectF &rect, float radius, const PointF &point)
     return (dx * dx + dy * dy) <= (clampedRadius * clampedRadius);
 }
 
-SizeF MeasureText(IDWriteFactory *factory, const std::wstring &text, float fontSize, bool bold, float maxWidth)
+SizeF MeasureText(CoreTextFactory *factory, const std::wstring &text, float fontSize, bool bold, float maxWidth)
 {
     if (!factory)
     {
         return {maxWidth, std::ceil(fontSize * 1.5f)};
     }
 
-    ComPtr<IDWriteTextFormat> format;
+    AppleRef<CoreTextFormat> format;
     if (FAILED(factory->CreateTextFormat(
-            L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize, L"", format.GetAddressOf())))
+            L"Segoe UI", nullptr, bold ? CORETEXT_FONT_WEIGHT_SEMI_BOLD : CORETEXT_FONT_WEIGHT_NORMAL,
+            CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, fontSize, L"", format.GetAddressOf())))
     {
         return {maxWidth, std::ceil(fontSize * 1.5f)};
     }
 
-    format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    format->SetWordWrapping(CORETEXT_WORD_WRAPPING_WRAP);
 
-    ComPtr<IDWriteTextLayout> layout;
+    AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.Get(), maxWidth,
                                          std::numeric_limits<float>::max(), layout.GetAddressOf())))
     {
         return {maxWidth, std::ceil(fontSize * 1.5f)};
     }
 
-    DWRITE_TEXT_METRICS metrics = {};
+    CORETEXT_TEXT_METRICS metrics = {};
     if (FAILED(layout->GetMetrics(&metrics)))
     {
         return {maxWidth, std::ceil(fontSize * 1.5f)};
@@ -108,31 +108,31 @@ SizeF MeasureText(IDWriteFactory *factory, const std::wstring &text, float fontS
     return {std::ceil(metrics.widthIncludingTrailingWhitespace), std::ceil(metrics.height)};
 }
 
-ComPtr<IDWriteTextLayout> CreateCachedTextLayout(IDWriteFactory *factory, const std::wstring &fontFamily,
+AppleRef<CoreTextLayout> CreateCachedTextLayout(CoreTextFactory *factory, const std::wstring &fontFamily,
                                                  const std::wstring &text, float fontSize,
-                                                 DWRITE_FONT_WEIGHT fontWeight, float width, float height,
-                                                 DWRITE_TEXT_ALIGNMENT textAlignment,
-                                                 DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment,
-                                                 DWRITE_WORD_WRAPPING wordWrapping,
+                                                 CORETEXT_FONT_WEIGHT fontWeight, float width, float height,
+                                                 CORETEXT_TEXT_ALIGNMENT textAlignment,
+                                                 CORETEXT_PARAGRAPH_ALIGNMENT paragraphAlignment,
+                                                 CORETEXT_WORD_WRAPPING wordWrapping,
                                                  const std::vector<std::wstring> &fallbackFamilies)
 {
-    ComPtr<IDWriteTextLayout> layout;
+    AppleRef<CoreTextLayout> layout;
     if (!factory)
     {
         return layout;
     }
 
-    ComPtr<IDWriteTextFormat> format;
+    AppleRef<CoreTextFormat> format;
     struct TextFormatKey
     {
         std::wstring family;
         std::vector<std::wstring> fallbackFamilies;
         float size = 0.0f;
-        DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
-        DWRITE_TEXT_ALIGNMENT textAlignment = DWRITE_TEXT_ALIGNMENT_LEADING;
-        DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment = DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
-        DWRITE_WORD_WRAPPING wordWrapping = DWRITE_WORD_WRAPPING_NO_WRAP;
-        ComPtr<IDWriteTextFormat> format;
+        CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL;
+        CORETEXT_TEXT_ALIGNMENT textAlignment = CORETEXT_TEXT_ALIGNMENT_LEADING;
+        CORETEXT_PARAGRAPH_ALIGNMENT paragraphAlignment = CORETEXT_PARAGRAPH_ALIGNMENT_NEAR;
+        CORETEXT_WORD_WRAPPING wordWrapping = CORETEXT_WORD_WRAPPING_NO_WRAP;
+        AppleRef<CoreTextFormat> format;
     };
     static std::vector<TextFormatKey> formatCache;
     for (auto &entry : formatCache)
@@ -147,11 +147,11 @@ ComPtr<IDWriteTextLayout> CreateCachedTextLayout(IDWriteFactory *factory, const 
     }
     if (!format)
     {
-        if (FAILED(factory->CreateTextFormat(fontFamily.c_str(), nullptr, fontWeight, DWRITE_FONT_STYLE_NORMAL,
-                                             DWRITE_FONT_STRETCH_NORMAL, fontSize, L"", format.GetAddressOf())))
+        if (FAILED(factory->CreateTextFormat(fontFamily.c_str(), nullptr, fontWeight, CORETEXT_FONT_STYLE_NORMAL,
+                                             CORETEXT_FONT_STRETCH_NORMAL, fontSize, L"", format.GetAddressOf())))
         {
-            if (FAILED(factory->CreateTextFormat(UiFontFallbackFamily(), nullptr, fontWeight, DWRITE_FONT_STYLE_NORMAL,
-                                                 DWRITE_FONT_STRETCH_NORMAL, fontSize, L"", format.GetAddressOf())))
+            if (FAILED(factory->CreateTextFormat(UiFontFallbackFamily(), nullptr, fontWeight, CORETEXT_FONT_STYLE_NORMAL,
+                                                 CORETEXT_FONT_STRETCH_NORMAL, fontSize, L"", format.GetAddressOf())))
             {
                 return layout;
             }
@@ -181,24 +181,24 @@ ComPtr<IDWriteTextLayout> CreateCachedTextLayout(IDWriteFactory *factory, const 
     return layout;
 }
 
-void FillRoundedRect(DeviceResources &deviceResources, const RectF &bounds, float radius, D2D1_COLOR_F fill,
-                     D2D1_COLOR_F stroke, float strokeWidth)
+void FillRoundedRect(DeviceResources &deviceResources, const RectF &bounds, float radius, QUARTZ_COLOR_F fill,
+                     QUARTZ_COLOR_F stroke, float strokeWidth)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
     }
 
-    ID2D1SolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(fill);
-    ID2D1SolidColorBrush *strokeBrush = deviceResources.GetSolidColorBrush(stroke);
+    QuartzSolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(fill);
+    QuartzSolidColorBrush *strokeBrush = deviceResources.GetSolidColorBrush(stroke);
     if (!fillBrush || !strokeBrush)
     {
         return;
     }
 
-    const auto rounded = D2D1::RoundedRect(
-        D2D1::RectF(bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height), radius, radius);
+    const auto rounded = Quartz::RoundedRect(
+        Quartz::RectF(bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height), radius, radius);
     target->FillRoundedRectangle(rounded, fillBrush);
     if (strokeWidth > 0.0f)
     {
@@ -207,27 +207,27 @@ void FillRoundedRect(DeviceResources &deviceResources, const RectF &bounds, floa
 }
 
 void DrawLabel(DeviceResources &deviceResources, const std::wstring &text, float fontSize, bool bold,
-               D2D1_COLOR_F color, const RectF &rect, DWRITE_TEXT_ALIGNMENT alignment,
-               DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment, DWRITE_WORD_WRAPPING wrapping)
+               QUARTZ_COLOR_F color, const RectF &rect, CORETEXT_TEXT_ALIGNMENT alignment,
+               CORETEXT_PARAGRAPH_ALIGNMENT paragraphAlignment, CORETEXT_WORD_WRAPPING wrapping)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
     }
 
     const Theme &theme = ThemeManager::GetCurrent();
-    IDWriteTextFormat *format = deviceResources.GetTextFormat(
-        theme.uiFontFamily, fontSize, bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, alignment,
+    CoreTextFormat *format = deviceResources.GetTextFormat(
+        theme.uiFontFamily, fontSize, bold ? CORETEXT_FONT_WEIGHT_SEMI_BOLD : CORETEXT_FONT_WEIGHT_NORMAL, alignment,
         paragraphAlignment, wrapping);
-    ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(color);
+    QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(color);
     if (!format || !brush)
     {
         return;
     }
 
     target->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), format,
-                      D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush);
+                      Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush);
 }
 } // namespace controls_detail
 } // namespace msimeui

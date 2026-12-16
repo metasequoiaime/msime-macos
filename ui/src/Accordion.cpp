@@ -118,13 +118,13 @@ void Accordion::Arrange(const RectF &finalRect)
 
 void Accordion::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
     }
 
-    ID2D1SolidColorBrush *chevronBrush = deviceResources.GetSolidColorBrush(D2D1::ColorF(0x64748B));
+    QuartzSolidColorBrush *chevronBrush = deviceResources.GetSolidColorBrush(Quartz::ColorF(0x64748B));
     if (!chevronBrush)
     {
         return;
@@ -134,27 +134,27 @@ void Accordion::Render(DeviceResources &deviceResources)
     {
         const bool pressed = pressed_ && index == pressedIndex_;
         FillRoundedRect(deviceResources, headerRects_[index], kAccordionCornerRadius,
-                        pressed ? D2D1::ColorF(0xE0F2FE) : D2D1::ColorF(0xF8FAFC), D2D1::ColorF(0xCBD5E1), 1.0f);
+                        pressed ? Quartz::ColorF(0xE0F2FE) : Quartz::ColorF(0xF8FAFC), Quartz::ColorF(0xCBD5E1), 1.0f);
         RectF titleRect = headerRects_[index];
         titleRect.x += kAccordionHeaderHorizontalPadding;
         titleRect.width = std::max(0.0f, titleRect.width - kAccordionHeaderHorizontalPadding - 36.0f);
-        DrawLabel(deviceResources, sections_[index].title, 15.0f, true, D2D1::ColorF(0x0F172A), titleRect,
-                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        DrawLabel(deviceResources, sections_[index].title, 15.0f, true, Quartz::ColorF(0x0F172A), titleRect,
+                  CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
 
         const float centerX = headerRects_[index].x + headerRects_[index].width - 22.0f;
         const float centerY = headerRects_[index].y + headerRects_[index].height * 0.5f;
         if (sections_[index].expanded)
         {
-            target->DrawLine(D2D1::Point2F(centerX - 4.0f, centerY - 2.0f), D2D1::Point2F(centerX, centerY + 2.0f),
+            target->DrawLine(Quartz::Point2F(centerX - 4.0f, centerY - 2.0f), Quartz::Point2F(centerX, centerY + 2.0f),
                              chevronBrush, 1.8f);
-            target->DrawLine(D2D1::Point2F(centerX, centerY + 2.0f), D2D1::Point2F(centerX + 4.0f, centerY - 2.0f),
+            target->DrawLine(Quartz::Point2F(centerX, centerY + 2.0f), Quartz::Point2F(centerX + 4.0f, centerY - 2.0f),
                              chevronBrush, 1.8f);
         }
         else
         {
-            target->DrawLine(D2D1::Point2F(centerX - 2.0f, centerY - 4.0f), D2D1::Point2F(centerX + 2.0f, centerY),
+            target->DrawLine(Quartz::Point2F(centerX - 2.0f, centerY - 4.0f), Quartz::Point2F(centerX + 2.0f, centerY),
                              chevronBrush, 1.8f);
-            target->DrawLine(D2D1::Point2F(centerX + 2.0f, centerY), D2D1::Point2F(centerX - 2.0f, centerY + 4.0f),
+            target->DrawLine(Quartz::Point2F(centerX + 2.0f, centerY), Quartz::Point2F(centerX - 2.0f, centerY + 4.0f),
                              chevronBrush, 1.8f);
         }
 

@@ -12,7 +12,6 @@
 #include "mvi_utils.h"
 
 #include <windows.h>
-#include <shellscalingapi.h>
 #include <algorithm>
 #include <cmath>
 
@@ -37,42 +36,30 @@ struct VoiceOverlayAnchor
     int bottom_margin_px() const noexcept
     {
         const UINT effective = dpi == 0 ? kVoiceOverlayDefaultDpi : dpi;
-        return MulDiv(kVoiceOverlayBottomMarginDip, static_cast<int>(effective),
-                      static_cast<int>(kVoiceOverlayDefaultDpi));
+        // MulDiv(a, b, c): rounded a * b / c (all operands here are positive).
+        return static_cast<int>((static_cast<long long>(kVoiceOverlayBottomMarginDip) * effective +
+                                 kVoiceOverlayDefaultDpi / 2) /
+                                kVoiceOverlayDefaultDpi);
     }
 };
 
-// Safe from a background/control thread. GetForegroundWindow/GetMonitorInfo/GetDpiForMonitor do not
-// require a message pump. The foreground monitor is sampled once per call so rcWork and DPI always
-// describe the same display, including displays with negative virtual-screen coordinates.
+// Safe from a background/control thread. macOS: the screen of the focused client's front window
+// (see mvi_utils.h), in top-left-origin points; DPI is always 96 because points are the logical
+// unit here (docs/PORTING.md). rcWork excludes the menu bar and the Dock.
 inline VoiceOverlayAnchor CaptureVoiceOverlayAnchor()
 {
     VoiceOverlayAnchor anchor;
-    const HMONITOR monitor = mvi_utils::GetForegroundMonitor();
-    MONITORINFO info{};
-    info.cbSize = sizeof(info);
-    if (!monitor || !GetMonitorInfoW(monitor, &info))
-        return anchor;
-
-    UINT dpi_x = kVoiceOverlayDefaultDpi;
-    UINT dpi_y = kVoiceOverlayDefaultDpi;
-    if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y)) || dpi_x == 0)
-    {
-        dpi_x = GetDpiForSystem();
-        if (dpi_x == 0)
-            dpi_x = kVoiceOverlayDefaultDpi;
-    }
-
-    anchor.work = info.rcWork;
-    anchor.full = info.rcMonitor;
-    anchor.dpi = dpi_x;
-    anchor.valid = info.rcWork.right > info.rcWork.left && info.rcWork.bottom > info.rcWork.top;
+    const mvi_utils::MonitorMetrics metrics = mvi_utils::GetForegroundMonitorMetrics();
+    anchor.work = metrics.work;
+    anchor.full = metrics.full;
+    anchor.dpi = kVoiceOverlayDefaultDpi;
+    anchor.valid = metrics.work.right > metrics.work.left && metrics.work.bottom > metrics.work.top;
     return anchor;
 }
 
-// Refresh a previously captured anchor after the system reports a display/DPI layout change. The
-// monitor is chosen from the anchor's own saved full rectangle with MONITOR_DEFAULTTONEAREST, never
-// from GetForegroundWindow: ordinary focus changes during recognition must not move the overlays.
+// Refresh a previously captured anchor after the system reports a display layout change. The
+// screen is chosen from the anchor's own saved full rectangle (nearest screen), never from the
+// focused window: ordinary focus changes during recognition must not move the overlays.
 // Callers hold their anchor mutex across read-refresh-write so a newer recording anchor cannot be
 // overwritten by a stale refresh.
 inline VoiceOverlayAnchor RefreshVoiceOverlayAnchorForDisplayChange(const VoiceOverlayAnchor &anchor)
@@ -83,26 +70,13 @@ inline VoiceOverlayAnchor RefreshVoiceOverlayAnchorForDisplayChange(const VoiceO
     RECT reference = anchor.full;
     if (reference.right <= reference.left || reference.bottom <= reference.top)
         reference = anchor.work;
-    const HMONITOR monitor = MonitorFromRect(&reference, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO info{};
-    info.cbSize = sizeof(info);
-    if (!monitor || !GetMonitorInfoW(monitor, &info))
-        return anchor;
+    const mvi_utils::MonitorMetrics metrics = mvi_utils::GetMonitorMetricsForRect(reference);
 
     VoiceOverlayAnchor refreshed = anchor;
-    refreshed.work = info.rcWork;
-    refreshed.full = info.rcMonitor;
-
-    UINT dpi_x = anchor.dpi;
-    UINT dpi_y = anchor.dpi;
-    if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y)) || dpi_x == 0)
-    {
-        dpi_x = GetDpiForSystem();
-        if (dpi_x == 0)
-            dpi_x = kVoiceOverlayDefaultDpi;
-    }
-    refreshed.dpi = dpi_x;
-    refreshed.valid = info.rcWork.right > info.rcWork.left && info.rcWork.bottom > info.rcWork.top;
+    refreshed.work = metrics.work;
+    refreshed.full = metrics.full;
+    refreshed.dpi = kVoiceOverlayDefaultDpi;
+    refreshed.valid = metrics.work.right > metrics.work.left && metrics.work.bottom > metrics.work.top;
     return refreshed;
 }
 

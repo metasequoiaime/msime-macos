@@ -27,19 +27,19 @@ void Separator::Arrange(const RectF &finalRect)
 
 void Separator::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
     }
 
-    ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(D2D1::ColorF(0xE2E8F0));
+    QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(Quartz::ColorF(0xE2E8F0));
     if (!brush)
     {
         return;
     }
     const float centerY = bounds_.y + bounds_.height * 0.5f;
-    target->DrawLine(D2D1::Point2F(bounds_.x, centerY), D2D1::Point2F(bounds_.x + bounds_.width, centerY), brush,
+    target->DrawLine(Quartz::Point2F(bounds_.x, centerY), Quartz::Point2F(bounds_.x + bounds_.width, centerY), brush,
                      std::max(bounds_.height, 1.0f));
 }
 } // namespace msimeui

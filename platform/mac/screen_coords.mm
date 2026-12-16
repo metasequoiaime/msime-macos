@@ -1,6 +1,7 @@
 #include "screen_coords.h"
 
 #import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -75,5 +76,76 @@ double BackingScaleForPoint(double x, double y)
 {
     NSScreen *screen = ScreenForTopLeftPoint(x, y);
     return screen ? screen.backingScaleFactor : 2.0;
+}
+
+std::vector<ScreenRect> AllScreenRects(bool work_area)
+{
+    std::vector<ScreenRect> rects;
+    @autoreleasepool
+    {
+        for (NSScreen *screen in [NSScreen screens])
+        {
+            const NSRect frame = work_area ? screen.visibleFrame : screen.frame;
+            rects.push_back(FromCocoaRect(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height));
+        }
+    }
+    return rects;
+}
+
+bool CursorPosition(double &x, double &y)
+{
+    // CGEvent 的位置本来就是左上原点的全局坐标，不用翻转。
+    CGEventRef event = CGEventCreate(nullptr);
+    if (event == nullptr)
+        return false;
+    const CGPoint point = CGEventGetLocation(event);
+    CFRelease(event);
+    x = point.x;
+    y = point.y;
+    return true;
+}
+
+bool IsFrontmostApplicationFullscreen()
+{
+    @autoreleasepool
+    {
+        NSRunningApplication *front = [NSWorkspace sharedWorkspace].frontmostApplication;
+        if (front == nil)
+            return false;
+        const pid_t pid = front.processIdentifier;
+        CFArrayRef windows =
+            CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+                                       kCGNullWindowID);
+        if (windows == nullptr)
+            return false;
+        const std::vector<ScreenRect> screens = AllScreenRects(false);
+        bool fullscreen = false;
+        for (NSDictionary *info in (__bridge NSArray *)windows)
+        {
+            if ([info[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid ||
+                [info[(__bridge NSString *)kCGWindowLayer] intValue] != 0)
+                continue;
+            CGRect bounds{};
+            if (!CGRectMakeWithDictionaryRepresentation(
+                    (__bridge CFDictionaryRef)info[(__bridge NSString *)kCGWindowBounds], &bounds))
+                continue;
+            constexpr double kTolerance = 2.0; // 与参考实现 CoversMonitor 的 1~2px 容差一致
+            for (const ScreenRect &screen : screens)
+            {
+                if (std::abs(bounds.origin.x - screen.x) <= kTolerance &&
+                    std::abs(bounds.origin.y - screen.y) <= kTolerance &&
+                    std::abs(bounds.size.width - screen.width) <= kTolerance &&
+                    std::abs(bounds.size.height - screen.height) <= kTolerance)
+                {
+                    fullscreen = true;
+                    break;
+                }
+            }
+            // 窗口按前后顺序排列：只看这个 app 最前面的普通窗口。
+            break;
+        }
+        CFRelease(windows);
+        return fullscreen;
+    }
 }
 } // namespace msime::mac

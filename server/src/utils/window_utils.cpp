@@ -1,136 +1,186 @@
 #include "window_utils.h"
 #include "config/ime_config.h"
 #include "defines/globals.h"
-#include "ipc/ipc.h"
-#include "global/globals.h"
+#include "platform/mac/screen_coords.h"
+#include "platform/mac/system_settings.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <mutex>
 #include <utility>
-#include <winuser.h>
-#include <dwmapi.h>
-#include <shellscalingapi.h>
-#include <shellapi.h>
+#include <vector>
 
-#pragma comment(lib, "Shcore.lib")
+// macOS 版。参考实现这一文件全是 Win32 的显示器 / 窗口 / DWM 调用；这里把它们换成
+// platform/mac/screen_coords.h（NSScreen，左上原点 point），候选窗定位、半屏上限、贴边这些
+// 纯计算原样保留。DPI 规则见 docs/PORTING.md：1 point = 1 DIP，缩放恒为 1。
 
 namespace
 {
 double g_max_vertical_container_height_dip = ::DEFAULT_WINDOW_HEIGHT_DIP;
 
-MonitorCoordinates MonitorCoordinatesFromHandle(HMONITOR hMonitor)
+std::mutex &HooksMutex()
 {
+    static std::mutex mutex;
+    return mutex;
+}
+
+WindowUtilsHwndHooks &Hooks()
+{
+    static WindowUtilsHwndHooks hooks;
+    return hooks;
+}
+
+bool QueryWindowRect(HWND hwnd, RECT &rect)
+{
+    std::function<bool(HWND, RECT &)> query;
+    {
+        std::lock_guard<std::mutex> lock(HooksMutex());
+        query = Hooks().get_window_rect;
+    }
+    return hwnd && query && query(hwnd, rect);
+}
+
+RECT ToRect(const msime::mac::ScreenRect &area)
+{
+    RECT rect{};
+    rect.left = static_cast<LONG>(std::lround(area.x));
+    rect.top = static_cast<LONG>(std::lround(area.y));
+    rect.right = static_cast<LONG>(std::lround(area.x + area.width));
+    rect.bottom = static_cast<LONG>(std::lround(area.y + area.height));
+    return rect;
+}
+
+MonitorCoordinates ToCoordinates(const msime::mac::ScreenRect &area)
+{
+    const RECT rect = ToRect(area);
     MonitorCoordinates coordinates{};
-    if (!hMonitor)
-    {
-        return coordinates;
-    }
-
-    MONITORINFO monitorInfo = {sizeof(monitorInfo)};
-    if (!GetMonitorInfo(hMonitor, &monitorInfo))
-    {
-        return coordinates;
-    }
-
-    coordinates.left = monitorInfo.rcMonitor.left;
-    coordinates.top = monitorInfo.rcMonitor.top;
-    coordinates.right = monitorInfo.rcMonitor.right;
-    coordinates.bottom = monitorInfo.rcMonitor.bottom;
+    coordinates.left = rect.left;
+    coordinates.top = rect.top;
+    coordinates.right = rect.right;
+    coordinates.bottom = rect.bottom;
     return coordinates;
 }
 
-MonitorCoordinates MonitorWorkAreaCoordinatesFromHandle(HMONITOR hMonitor)
+// 参考实现的 MonitorWorkAreaCoordinatesFromHandle(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST))：
+// 候选窗要避开菜单栏与 Dock，所以取可见区域。
+MonitorCoordinates MonitorWorkAreaCoordinatesFromPoint(POINT pt)
 {
-    MonitorCoordinates coordinates{};
-    if (!hMonitor)
-    {
-        return coordinates;
-    }
-
-    MONITORINFO monitorInfo = {sizeof(monitorInfo)};
-    if (!GetMonitorInfo(hMonitor, &monitorInfo))
-    {
-        return coordinates;
-    }
-
-    // Candidate windows must avoid the taskbar and other app bars. Using the
-    // full monitor rectangle makes a candidate near the bottom look as though
-    // it still fits, so it remains below the caret and overlaps the taskbar.
-    coordinates.left = monitorInfo.rcWork.left;
-    coordinates.top = monitorInfo.rcWork.top;
-    coordinates.right = monitorInfo.rcWork.right;
-    coordinates.bottom = monitorInfo.rcWork.bottom;
-    return coordinates;
+    return ToCoordinates(msime::mac::WorkAreaForPoint(pt.x, pt.y));
 }
 
-FLOAT ScaleFromMonitor(HMONITOR hMonitor)
+MonitorCoordinates MonitorCoordinatesFromPoint(POINT pt)
 {
-    if (!hMonitor)
-    {
-        return GetForegroundWindowScale();
-    }
-
-    UINT dpiX = USER_DEFAULT_SCREEN_DPI;
-    UINT dpiY = USER_DEFAULT_SCREEN_DPI;
-    if (FAILED(GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) || dpiX == 0)
-    {
-        return GetForegroundWindowScale();
-    }
-    return static_cast<FLOAT>(dpiX) / static_cast<FLOAT>(USER_DEFAULT_SCREEN_DPI);
-}
-} // namespace
-
-namespace
-{
-const RECT &ScreenAreaRect(const MONITORINFO &info, ScreenArea area)
-{
-    return area == ScreenArea::WorkArea ? info.rcWork : info.rcMonitor;
+    return ToCoordinates(msime::mac::MonitorAreaForPoint(pt.x, pt.y));
 }
 
-struct VisibleRegionBuilder
+void OffsetRectBy(RECT &rect, int dx, int dy)
 {
-    HRGN region = nullptr;
-    ScreenArea area = ScreenArea::WorkArea;
-};
-
-BOOL CALLBACK AddMonitorAreaToRegion(HMONITOR monitor, HDC, LPRECT, LPARAM data)
-{
-    auto *builder = reinterpret_cast<VisibleRegionBuilder *>(data);
-    MONITORINFO info{sizeof(info)};
-    if (!GetMonitorInfo(monitor, &info))
-    {
-        return TRUE;
-    }
-
-    HRGN areaRegion = CreateRectRgnIndirect(&ScreenAreaRect(info, builder->area));
-    if (areaRegion)
-    {
-        CombineRgn(builder->region, builder->region, areaRegion, RGN_OR);
-        DeleteObject(areaRegion);
-    }
-    return TRUE;
+    rect.left += dx;
+    rect.right += dx;
+    rect.top += dy;
+    rect.bottom += dy;
 }
 
+// 最近的屏幕：中心点落在某块屏上就是它，否则取距离最近的（MONITOR_DEFAULTTONEAREST）。
+int NearestScreenIndex(const std::vector<RECT> &screens, POINT pt)
+{
+    int best = -1;
+    long long best_distance = 0;
+    for (size_t index = 0; index < screens.size(); ++index)
+    {
+        const RECT &screen = screens[index];
+        if (pt.x >= screen.left && pt.x < screen.right && pt.y >= screen.top && pt.y < screen.bottom)
+        {
+            return static_cast<int>(index);
+        }
+        const long long dx = (std::max)({static_cast<long long>(screen.left) - pt.x, 0LL,
+                                         static_cast<long long>(pt.x) - (screen.right - 1)});
+        const long long dy = (std::max)({static_cast<long long>(screen.top) - pt.y, 0LL,
+                                         static_cast<long long>(pt.y) - (screen.bottom - 1)});
+        const long long distance = dx * dx + dy * dy;
+        if (best < 0 || distance < best_distance)
+        {
+            best = static_cast<int>(index);
+            best_distance = distance;
+        }
+    }
+    return best;
+}
+
+std::vector<RECT> ScreenRects(ScreenArea area)
+{
+    std::vector<RECT> rects;
+    for (const auto &screen : msime::mac::AllScreenRects(area == ScreenArea::WorkArea))
+    {
+        rects.push_back(ToRect(screen));
+    }
+    return rects;
+}
+
+// 参考实现用 GDI 区域求「窗口矩形减去全部屏幕区域的并集是否为空」。这里做同样的矩形差集：
+// 逐块屏幕从剩余碎片里挖掉，剩下的碎片为空就是被完整覆盖。
 bool IsRectInsideVisibleScreens(const RECT &rect, ScreenArea area)
 {
-    HRGN visibleRegion = CreateRectRgn(0, 0, 0, 0);
-    HRGN windowRegion = CreateRectRgnIndirect(&rect);
-    HRGN outsideRegion = CreateRectRgn(0, 0, 0, 0);
-    bool inside = true;
-    if (visibleRegion && windowRegion && outsideRegion)
+    const std::vector<RECT> screens = ScreenRects(area);
+    if (screens.empty())
     {
-        VisibleRegionBuilder builder{visibleRegion, area};
-        EnumDisplayMonitors(nullptr, nullptr, AddMonitorAreaToRegion, reinterpret_cast<LPARAM>(&builder));
-        inside = CombineRgn(outsideRegion, windowRegion, visibleRegion, RGN_DIFF) == NULLREGION;
+        return true;
     }
-    if (visibleRegion)
-        DeleteObject(visibleRegion);
-    if (windowRegion)
-        DeleteObject(windowRegion);
-    if (outsideRegion)
-        DeleteObject(outsideRegion);
-    return inside;
+    std::vector<RECT> remaining{rect};
+    for (const RECT &screen : screens)
+    {
+        std::vector<RECT> next;
+        for (const RECT &piece : remaining)
+        {
+            const LONG left = (std::max)(piece.left, screen.left);
+            const LONG top = (std::max)(piece.top, screen.top);
+            const LONG right = (std::min)(piece.right, screen.right);
+            const LONG bottom = (std::min)(piece.bottom, screen.bottom);
+            if (left >= right || top >= bottom)
+            {
+                next.push_back(piece);
+                continue;
+            }
+            if (piece.top < top)
+                next.push_back(RECT{piece.left, piece.top, piece.right, top});
+            if (bottom < piece.bottom)
+                next.push_back(RECT{piece.left, bottom, piece.right, piece.bottom});
+            if (piece.left < left)
+                next.push_back(RECT{piece.left, top, left, bottom});
+            if (right < piece.right)
+                next.push_back(RECT{right, top, piece.right, bottom});
+        }
+        remaining = std::move(next);
+        if (remaining.empty())
+        {
+            return true;
+        }
+    }
+    return remaining.empty();
 }
 } // namespace
+
+void SetWindowUtilsHwndHooks(WindowUtilsHwndHooks hooks)
+{
+    std::lock_guard<std::mutex> lock(HooksMutex());
+    Hooks() = std::move(hooks);
+}
+
+bool GetMonitorAreasFromHandle(HMONITOR monitor, MonitorCoordinates *monitor_area, MonitorCoordinates *work_area)
+{
+    const auto index = reinterpret_cast<std::uintptr_t>(monitor);
+    const auto monitors = msime::mac::AllScreenRects(false);
+    const auto works = msime::mac::AllScreenRects(true);
+    if (index == 0 || index > monitors.size() || index > works.size())
+    {
+        return false;
+    }
+    if (monitor_area)
+        *monitor_area = ToCoordinates(monitors[index - 1]);
+    if (work_area)
+        *work_area = ToCoordinates(works[index - 1]);
+    return true;
+}
 
 bool KeepRectOnVisibleScreens(RECT &rect, ScreenArea area, HMONITOR *monitor, const RECT &offscreenInsets)
 {
@@ -150,18 +200,20 @@ bool KeepRectOnVisibleScreens(RECT &rect, ScreenArea area, HMONITOR *monitor, co
     // beyond every screen must come back towards where it was pushed.
     const POINT center{content.left + (content.right - content.left) / 2,
                        content.top + (content.bottom - content.top) / 2};
-    const HMONITOR target = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO info{sizeof(info)};
-    if (!target || !GetMonitorInfo(target, &info))
+    // macOS：MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) + GetMonitorInfo 换成屏幕列表里
+    // 离中心点最近的那一块；HMONITOR 交回「序号 + 1」（GetMonitorAreasFromHandle 换回区域）。
+    const std::vector<RECT> screens = ScreenRects(area);
+    const int target = NearestScreenIndex(screens, center);
+    if (target < 0)
     {
         return false;
     }
     if (monitor)
     {
-        *monitor = target;
+        *monitor = reinterpret_cast<HMONITOR>(static_cast<std::uintptr_t>(target) + 1);
     }
 
-    const RECT &bounds = ScreenAreaRect(info, area);
+    const RECT &bounds = screens[static_cast<size_t>(target)];
     const int width = content.right - content.left;
     const int height = content.bottom - content.top;
     const int maxX = (std::max)(static_cast<int>(bounds.left), static_cast<int>(bounds.right) - width);
@@ -172,88 +224,33 @@ bool KeepRectOnVisibleScreens(RECT &rect, ScreenArea area, HMONITOR *monitor, co
     {
         return false;
     }
-    OffsetRect(&rect, x - content.left, y - content.top);
+    OffsetRectBy(rect, x - content.left, y - content.top);
     return true;
 }
 
-void ClipWindowToVisibleScreens(HWND hwnd, ScreenArea area, HRGN shape)
+void ClipWindowToVisibleScreens(HWND /*hwnd*/, ScreenArea /*area*/, HRGN /*shape*/)
 {
-    RECT rect{};
-    if (!hwnd || !GetWindowRect(hwnd, &rect))
-    {
-        return;
-    }
-    HRGN visible = CreateRectRgn(0, 0, 0, 0);
-    HRGN clipped = CreateRectRgnIndirect(&rect);
-    HRGN whole = CreateRectRgnIndirect(&rect);
-    HRGN current = CreateRectRgn(0, 0, 0, 0);
-    if (visible && clipped && whole && current)
-    {
-        VisibleRegionBuilder builder{visible, area};
-        EnumDisplayMonitors(nullptr, nullptr, AddMonitorAreaToRegion, reinterpret_cast<LPARAM>(&builder));
-        const int kind = CombineRgn(clipped, clipped, visible, RGN_AND);
-        const bool hasRegion = GetWindowRgn(hwnd, current) != ERROR;
-        // Nothing visible means the host is mid-drag between screens; the
-        // clamp at the end of the drag brings it back, so leave it alone.
-        if (kind != NULLREGION)
-        {
-            const bool whollyVisible = kind == ERROR || EqualRgn(clipped, whole);
-            OffsetRgn(clipped, -rect.left, -rect.top);
-            // A shaped window keeps its shape, trimmed to the visible part.
-            if (shape && whollyVisible)
-            {
-                CombineRgn(clipped, shape, nullptr, RGN_COPY);
-            }
-            else if (shape)
-            {
-                CombineRgn(clipped, clipped, shape, RGN_AND);
-            }
-            if (whollyVisible && !shape)
-            {
-                if (hasRegion)
-                {
-                    SetWindowRgn(hwnd, nullptr, TRUE);
-                }
-            }
-            // SetWindowRgn repaints, and it runs on every move during a drag.
-            else if (!hasRegion || !EqualRgn(current, clipped))
-            {
-                // The system owns the region once it is set.
-                if (SetWindowRgn(hwnd, clipped, TRUE))
-                {
-                    clipped = nullptr;
-                }
-            }
-        }
-    }
-    for (HRGN region : {visible, clipped, whole, current})
-    {
-        if (region)
-        {
-            DeleteObject(region);
-        }
-    }
+    // macOS：参考实现用 SetWindowRgn 把伸出屏幕边缘、盖住任务栏的那部分窗口裁掉不画。NSWindow
+    // 伸出屏幕的部分本来就不显示，也不会盖住菜单栏（窗口层级在菜单栏之下）或抢走 Dock 的点击，
+    // 所以这里是空操作。窗口自己的不规则形状由 window 模块用透明背景实现。
 }
 
 bool SystemAnimationsEnabled()
 {
-    BOOL enabled = TRUE;
-    if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0))
-    {
-        return true;
-    }
-    return enabled != FALSE;
+    // SPI_GETCLIENTAREAANIMATION 的对应物：「辅助功能 → 显示 → 减弱动态效果」。
+    return msime::mac::SystemAnimationsEnabled();
 }
 
 bool IsWindowInMoveSizeLoop(HWND hwnd)
 {
-    // Ask USER32 instead of mirroring WM_ENTERSIZEMOVE/WM_EXITSIZEMOVE in a
-    // flag: a mirrored flag stays set forever if the HWND is torn down while
-    // the loop runs and never sees WM_EXITSIZEMOVE.
-    const DWORD thread = hwnd ? GetWindowThreadProcessId(hwnd, nullptr) : 0;
-    GUITHREADINFO info{sizeof(info)};
-    return thread != 0 && GetGUIThreadInfo(thread, &info) && (info.flags & GUI_INMOVESIZE) != 0 &&
-           info.hwndMoveSize == hwnd;
+    // 参考实现问 USER32（GUI_INMOVESIZE）而不是自己镜像 WM_ENTERSIZEMOVE。macOS 由 window 模块
+    // 在拖动开始 / 结束时自己记，经 SetWindowUtilsHwndHooks 交给这里。
+    std::function<bool(HWND)> query;
+    {
+        std::lock_guard<std::mutex> lock(HooksMutex());
+        query = Hooks().is_in_move_size_loop;
+    }
+    return hwnd && query && query(hwnd);
 }
 
 POINT PlaceResizedHost(HWND hwnd, int width, int height, const RECT *suggestedRect, const RECT &offscreenInsets,
@@ -266,11 +263,14 @@ POINT PlaceResizedHost(HWND hwnd, int width, int height, const RECT *suggestedRe
     }
     else
     {
-        GetWindowRect(hwnd, &target);
+        QueryWindowRect(hwnd, target);
     }
     // Keep the visible part still when the margin around it changes size;
     // anchoring the host's own top-left would shift it by the difference.
-    const bool insetsChanged = previousInsets && !suggestedRect && !EqualRect(previousInsets, &offscreenInsets);
+    const bool insetsChanged = previousInsets && !suggestedRect &&
+                               !(previousInsets->left == offscreenInsets.left && previousInsets->top == offscreenInsets.top &&
+                                 previousInsets->right == offscreenInsets.right &&
+                                 previousInsets->bottom == offscreenInsets.bottom);
     if (insetsChanged)
     {
         target.left += previousInsets->left - offscreenInsets.left;
@@ -291,53 +291,26 @@ POINT PlaceResizedHost(HWND hwnd, int width, int height, const RECT *suggestedRe
     return {target.left, target.top};
 }
 
-FLOAT GetWindowScale(HWND hwnd)
+// macOS：1 point = 1 DIP（docs/PORTING.md），Retina 的 backing scale 由 CoreGraphics 处理，
+// 业务代码看到的缩放恒为 1。
+FLOAT GetWindowScale(HWND /*hwnd*/)
 {
-    // GetDpiForWindow returns 0 for an invalid HWND. A 0 scale silently collapses
-    // every host window to 0x0, which hides the floating toolbar, so fall back
-    // to the system DPI instead.
-    UINT dpi = hwnd ? GetDpiForWindow(hwnd) : 0;
-    if (dpi == 0)
-    {
-        dpi = GetDpiForSystem();
-    }
-    if (dpi == 0)
-    {
-        dpi = USER_DEFAULT_SCREEN_DPI;
-    }
-    FLOAT scale = dpi / 96.0f;
-    return scale;
+    return 1.0f;
 }
 
 FLOAT GetForegroundWindowScale()
 {
-    // There is often no foreground window while the IME is being switched or
-    // right after logon, which is exactly when the server gets relaunched.
-    HWND hwnd = GetForegroundWindow();
-    FLOAT scale = GetWindowScale(hwnd);
-    return scale;
+    return 1.0f;
 }
 
-FLOAT GetScaleForPoint(POINT pt)
+FLOAT GetScaleForPoint(POINT /*pt*/)
 {
-    return ScaleFromMonitor(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST));
+    return 1.0f;
 }
 
 ResolvedCandidateScale ResolveCandidateScaleForCaret(POINT caret)
 {
-    // SM_REMOTESESSION is only set inside a real remote session; console and
-    // local logons never see it, so the local path is byte-for-byte unchanged.
-    // GetDpiForWindow returns 0 for an invalid/absent foreground HWND, which
-    // drops to the monitor path instead of trusting a bogus 0 scale.
-    if (GetSystemMetrics(SM_REMOTESESSION))
-    {
-        const UINT dpi = GetDpiForWindow(GetForegroundWindow());
-        if (dpi != 0)
-        {
-            return {static_cast<FLOAT>(dpi) / static_cast<FLOAT>(USER_DEFAULT_SCREEN_DPI),
-                    CandidateScaleSource::RdpForeground};
-        }
-    }
+    // 参考实现只在 RDP 会话里改用前台窗口的 DPI；macOS 没有这条路径。
     return {GetScaleForPoint(caret), CandidateScaleSource::Monitor};
 }
 
@@ -360,7 +333,7 @@ HalfScreenDipLimits QueryHalfScreenDipLimitsForPoint(POINT pt)
 HalfScreenDipLimits QueryHalfScreenDipLimitsForHwnd(HWND hwnd)
 {
     RECT windowRect{};
-    if (hwnd && GetWindowRect(hwnd, &windowRect))
+    if (hwnd && QueryWindowRect(hwnd, windowRect))
     {
         POINT anchor{windowRect.left + (windowRect.right - windowRect.left) / 2,
                      windowRect.top + (windowRect.bottom - windowRect.top) / 2};
@@ -403,45 +376,13 @@ double ClampHeightDipToHalfScreen(double heightDip, const HalfScreenDipLimits &l
 
 MonitorCoordinates GetMonitorCoordinatesFromPoint(POINT pt)
 {
-    return MonitorWorkAreaCoordinatesFromHandle(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST));
+    return MonitorWorkAreaCoordinatesFromPoint(pt);
 }
 
 bool IsForegroundD3DExclusiveFullscreen()
 {
-    // Long enough to keep a typing burst from asking the shell on every key, short against a game
-    // switching display modes, which takes seconds.
-    constexpr ULONGLONG kProbeTtlMs = 300;
-    static ULONGLONG lastProbeTick = 0;
-    static bool lastAnswer = false;
-
-    const ULONGLONG now = GetTickCount64();
-    if (lastProbeTick != 0 && now - lastProbeTick < kProbeTtlMs)
-    {
-        return lastAnswer;
-    }
-    // While a game drops out of exclusive mode or re-enters it, the shell reports QUNS_BUSY for a second or so with
-    // the same window in front; a frame shown then is what makes the mode switch back and forth. Treat that gap as
-    // still exclusive for the window that was last seen exclusive.
-    constexpr ULONGLONG kTransitionGraceMs = 5000;
-    static HWND lastExclusiveWindow = nullptr;
-    static ULONGLONG lastExclusiveTick = 0;
-
-    QUERY_USER_NOTIFICATION_STATE state{};
-    const bool queried = SUCCEEDED(SHQueryUserNotificationState(&state));
-    const HWND foreground = GetForegroundWindow();
-    if (queried && state == QUNS_RUNNING_D3D_FULL_SCREEN)
-    {
-        lastExclusiveWindow = foreground;
-        lastExclusiveTick = now;
-        lastAnswer = true;
-    }
-    else
-    {
-        lastAnswer = queried && state == QUNS_BUSY && foreground != nullptr && foreground == lastExclusiveWindow &&
-                     now - lastExclusiveTick < kTransitionGraceMs;
-    }
-    lastProbeTick = now;
-    return lastAnswer;
+    // macOS 没有 D3D 独占全屏：全屏的游戏也是普通窗口（或全屏空间），输入法面板照常能盖在上面。
+    return false;
 }
 
 //+---------------------------------------------------------------------------
@@ -452,13 +393,16 @@ bool IsForegroundD3DExclusiveFullscreen()
 
 MonitorCoordinates GetMonitorCoordinates()
 {
-    HWND hwnd = GetForegroundWindow();
-    HMONITOR hMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    if (!hMonitor)
+    // 参考实现取前台窗口所在显示器（MonitorFromWindow(GetForegroundWindow())）。别的进程的窗口在
+    // 这里拿不到，换成鼠标指针所在的屏幕：用户正在操作的那块屏。
+    double x = 0;
+    double y = 0;
+    if (!msime::mac::CursorPosition(x, y))
     {
-        return MonitorCoordinates{};
+        return GetMainMonitorCoordinates();
     }
-    return MonitorCoordinatesFromHandle(hMonitor);
+    POINT pt{static_cast<LONG>(std::lround(x)), static_cast<LONG>(std::lround(y))};
+    return MonitorCoordinatesFromPoint(pt);
 }
 
 /**
@@ -468,22 +412,13 @@ MonitorCoordinates GetMonitorCoordinates()
  */
 MonitorCoordinates GetMainMonitorCoordinates()
 {
-    MonitorCoordinates coordinates{};
-
-    HMONITOR hPrimary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
-
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(mi);
-
-    if (GetMonitorInfo(hPrimary, &mi))
+    // 主屏（菜单栏所在屏）的左上角就是全局坐标原点。
+    const auto screens = msime::mac::AllScreenRects(false);
+    if (screens.empty())
     {
-        coordinates.left = mi.rcMonitor.left;
-        coordinates.top = mi.rcMonitor.top;
-        coordinates.right = mi.rcMonitor.right;
-        coordinates.bottom = mi.rcMonitor.bottom;
+        return MonitorCoordinates{};
     }
-
-    return coordinates;
+    return ToCoordinates(screens.front());
 }
 
 /**
@@ -493,25 +428,17 @@ MonitorCoordinates GetMainMonitorCoordinates()
  */
 int GetTaskbarHeight()
 {
-    APPBARDATA abd{};
-    abd.cbSize = sizeof(abd);
-
-    if (!SHAppBarMessage(ABM_GETTASKBARPOS, &abd))
+    // 任务栏的对应物是 Dock：主屏完整区域与可见区域在底 / 左 / 右三边的差（顶边是菜单栏，不算）。
+    const auto monitors = msime::mac::AllScreenRects(false);
+    const auto works = msime::mac::AllScreenRects(true);
+    if (monitors.empty() || works.empty())
         return 0;
-
-    RECT &r = abd.rc;
-
-    switch (abd.uEdge)
-    {
-    case ABE_BOTTOM:
-    case ABE_TOP:
-        return r.bottom - r.top; // 高度
-    case ABE_LEFT:
-    case ABE_RIGHT:
-        return r.right - r.left; // 宽度（竖向任务栏）
-    }
-
-    return 0;
+    const RECT monitor = ToRect(monitors.front());
+    const RECT work = ToRect(works.front());
+    const int bottom = monitor.bottom - work.bottom;
+    const int left = work.left - monitor.left;
+    const int right = monitor.right - work.right;
+    return (std::max)({bottom, left, right, 0});
 }
 
 int AdjustCandidateWindowPosition(                  //
@@ -625,107 +552,10 @@ int AdjustWndPosition( //
     return 0;
 }
 
-bool CoversMonitor(HWND hwnd)
+bool CheckFullscreen(HWND /*hwnd*/)
 {
-    if (!IsWindow(hwnd) || IsIconic(hwnd) || !IsWindowVisible(hwnd))
-        return false;
-
-    if (hwnd == GetDesktopWindow() || hwnd == GetShellWindow())
-        return false;
-
-    RECT rcWin;
-    GetWindowRect(hwnd, &rcWin);
-
-    HMONITOR hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi{sizeof(mi)};
-    GetMonitorInfo(hMon, &mi);
-
-    RECT rcMon = mi.rcMonitor;
-
-    constexpr int tolerance = 2;                          // 容忍 1~2px
-    return abs(rcWin.left - rcMon.left) <= tolerance      //
-           && abs(rcWin.top - rcMon.top) <= tolerance     //
-           && abs(rcWin.right - rcMon.right) <= tolerance //
-           && abs(rcWin.bottom - rcMon.bottom) <= tolerance;
-}
-
-bool IsActuallyFullscreen(HWND hwnd)
-{
-    // 1. 基础合法性检查
-    if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd))
-        return false;
-
-    // 2. 过滤掉桌面、任务栏等系统窗口
-    //
-    // 后两个是 shell 自己的覆盖层，不是真正的全屏客户端：Alt-Tab / 任务视图 /
-    // 贴靠辅助用的 XAML 岛，以及前台切换过程中的中转窗口。它们都铺满整个显示器
-    // 且没有 WS_CAPTION，能干净地通过下面每一项检查，于是每按一次 Alt-Tab 工具栏
-    // 就会被藏一次——误判和"工具栏根本没弹出来"在现象上无法区分。
-    char className[256];
-    if (GetClassNameA(hwnd, className, sizeof(className)))
-    {
-        if (strcmp(className, "Progman") == 0 || strcmp(className, "WorkerW") == 0 ||
-            strcmp(className, "Shell_TrayWnd") == 0 || strcmp(className, "XamlExplorerHostIslandWindow") == 0 ||
-            strcmp(className, "ForegroundStaging") == 0)
-        {
-            return false;
-        }
-    }
-
-    // 3. 获取窗口真实的物理位置 (DWM 坐标)
-    // 使用 DWM 才能排除掉 Win10/11 窗口四周那种看不见的“隐形边框”
-    RECT rcWin;
-    HRESULT hr = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rcWin, sizeof(rcWin));
-    if (FAILED(hr))
-    {
-        // 如果 DWM 获取失败（比如句柄失效），回退到普通 Rect
-        if (!GetWindowRect(hwnd, &rcWin))
-            return false;
-    }
-
-    // 4. 获取窗口所在的显示器信息
-    HMONITOR hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi = {sizeof(mi)};
-    if (!GetMonitorInfo(hMon, &mi))
-        return false;
-
-    // 5. 核心逻辑判断
-    // 全屏窗口必须完全覆盖（甚至超出）屏幕的每一个边缘
-    // 注意：全屏窗口的坐标往往会比 rcMonitor 稍微大一点点（例如 -1, -1），所以用 <= 和 >=
-    bool coversMonitor = (rcWin.left <= mi.rcMonitor.left && rcWin.top <= mi.rcMonitor.top &&
-                          rcWin.right >= mi.rcMonitor.right && rcWin.bottom >= mi.rcMonitor.bottom);
-
-    if (!coversMonitor)
-        return false;
-
-    // 6. 排除“最大化”但不是“全屏”的情况
-    // 最大化窗口会被限制在 mi.rcWork (即避开任务栏后的区域)
-    // 真正的全屏会盖住任务栏
-    bool touchesWorkArea = (rcWin.left == mi.rcWork.left && rcWin.top == mi.rcWork.top &&
-                            rcWin.right == mi.rcWork.right && rcWin.bottom == mi.rcWork.bottom);
-
-    // 如果窗口和工作区完全重合，且工作区小于屏幕（有任务栏存在），那它只是最大化
-    if (touchesWorkArea)
-    {
-        if (mi.rcWork.bottom != mi.rcMonitor.bottom || mi.rcWork.right != mi.rcMonitor.right)
-        {
-            return false;
-        }
-    }
-
-    // 7. 样式检查：全屏窗口通常没有标题栏
-    LONG style = GetWindowLong(hwnd, GWL_STYLE);
-    if (style & WS_CAPTION)
-    {
-        // 特殊情况：有些窗口即使全屏也保留了样式位，但在屏幕外。
-        // 所以如果已经盖住了屏幕，样式只是辅助参考。
-        return false;
-    }
-
-    return true;
-}
-
-bool CheckFullscreen(HWND hwnd)
-{
-    return IsActuallyFullscreen(hwnd);
+    // 参考实现的 IsActuallyFullscreen 依次排除桌面 / 任务栏 / Alt-Tab 覆盖层、比对 DWM 外框与显示器、
+    // 排除最大化、看 WS_CAPTION。macOS 上对应的判断是「前台 app 最前面的普通层窗口铺满整块屏」：
+    // 桌面、Dock、菜单栏、调度中心都不在普通层，最大化（缩放）的窗口留出菜单栏不会铺满。
+    return msime::mac::IsFrontmostApplicationFullscreen();
 }

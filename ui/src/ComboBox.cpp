@@ -68,7 +68,7 @@ class ComboBoxPopupContent : public Visual
         for (const auto &item : items_)
         {
             const SizeF measured =
-                MeasureText(GetSharedDWriteFactory(), item, 15.0f, false, std::max(availableSize.width - 28.0f, 1.0f));
+                MeasureText(GetSharedCoreTextFactory(), item, 15.0f, false, std::max(availableSize.width - 28.0f, 1.0f));
             maxWidth = std::max(maxWidth, measured.width + 28.0f);
         }
 
@@ -88,7 +88,7 @@ class ComboBoxPopupContent : public Visual
 
     void Render(DeviceResources &deviceResources) override
     {
-        ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+        QuartzRenderTarget *target = deviceResources.GetRenderTarget();
         if (!target)
         {
             return;
@@ -112,7 +112,7 @@ class ComboBoxPopupContent : public Visual
 
             DrawLabel(deviceResources, items_[index], 15.0f, selected, theme.textPrimary,
                       {row.x + 14.0f, row.y, std::max(row.width - 28.0f, 0.0f), row.height},
-                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                      CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
         }
     }
 
@@ -309,7 +309,7 @@ SizeF ComboBox::Measure(const SizeF &availableSize)
     for (const auto &item : items_)
     {
         const SizeF measured =
-            MeasureText(GetSharedDWriteFactory(), item, 15.0f, false, std::max(availableSize.width - 44.0f, 1.0f));
+            MeasureText(GetSharedCoreTextFactory(), item, 15.0f, false, std::max(availableSize.width - 44.0f, 1.0f));
         textWidth = std::max(textWidth, measured.width + 44.0f);
     }
 
@@ -327,24 +327,24 @@ void ComboBox::Arrange(const RectF &finalRect)
 
 void ComboBox::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
     }
 
     const Theme &theme = ThemeManager::GetCurrent();
-    const D2D1_COLOR_F fill = pressed_ ? theme.surfaceMuted : theme.surface;
-    const D2D1_COLOR_F stroke = focused_ || open_ ? theme.primaryFocus : theme.border;
+    const QUARTZ_COLOR_F fill = pressed_ ? theme.surfaceMuted : theme.surface;
+    const QUARTZ_COLOR_F stroke = focused_ || open_ ? theme.primaryFocus : theme.border;
     FillRoundedRect(deviceResources, bounds_, kControlCornerRadius, fill, stroke, focused_ || open_ ? 2.0f : 1.0f);
 
     const std::wstring text = GetSelectedText().empty() ? L"Select an option" : GetSelectedText();
-    const D2D1_COLOR_F textColor = GetSelectedText().empty() ? theme.textSecondary : theme.textPrimary;
+    const QUARTZ_COLOR_F textColor = GetSelectedText().empty() ? theme.textSecondary : theme.textPrimary;
     DrawLabel(deviceResources, text, 15.0f, false, textColor,
               {bounds_.x + 16.0f, bounds_.y, std::max(bounds_.width - 44.0f, 0.0f), bounds_.height},
-              DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+              CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
 
-    ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(theme.textSecondary);
+    QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(theme.textSecondary);
     if (!brush)
     {
         return;
@@ -352,10 +352,10 @@ void ComboBox::Render(DeviceResources &deviceResources)
     const float centerX = bounds_.x + bounds_.width - 18.0f;
     const float centerY = bounds_.y + bounds_.height * 0.5f + (open_ ? -1.0f : 1.0f);
     const float direction = open_ ? -1.0f : 1.0f;
-    target->DrawLine(D2D1::Point2F(centerX - 5.0f, centerY - 3.0f * direction),
-                     D2D1::Point2F(centerX, centerY + 2.0f * direction), brush, 1.8f);
-    target->DrawLine(D2D1::Point2F(centerX, centerY + 2.0f * direction),
-                     D2D1::Point2F(centerX + 5.0f, centerY - 3.0f * direction), brush, 1.8f);
+    target->DrawLine(Quartz::Point2F(centerX - 5.0f, centerY - 3.0f * direction),
+                     Quartz::Point2F(centerX, centerY + 2.0f * direction), brush, 1.8f);
+    target->DrawLine(Quartz::Point2F(centerX, centerY + 2.0f * direction),
+                     Quartz::Point2F(centerX + 5.0f, centerY - 3.0f * direction), brush, 1.8f);
 }
 
 void ComboBox::Attach(Window *window)

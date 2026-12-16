@@ -1,0 +1,63 @@
+#!/bin/sh
+# Verify an offline build in a temporary profile. No installation or input source changes.
+set -eu
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+build="$(cd "${BUILD_DIR:-$repo/build-release}" && pwd)"
+app="${APP_DIR:-$build/app}/MetasequoiaIME.app"
+ime="$app/Contents/MacOS/MetasequoiaIME"
+settings="$app/Contents/Helpers/MetasequoiaImeSettings.app/Contents/MacOS/MetasequoiaImeSettings"
+panels="$build/server/msime_panels_snapshot.app/Contents/MacOS/msime_panels_snapshot"
+for file in "$ime" "$settings" "$panels" "$build/bin/msime_window_smoke"; do
+    [ -x "$file" ] || { echo "Missing $file. Run BUILD_TESTS=1 BUNDLE_DICTIONARIES=1 scripts/build.sh" >&2; exit 1; }
+    if otool -L "$file" | grep -Eq '/opt/homebrew/|/usr/local/'; then
+        echo "Non-system dylib in $file" >&2
+        exit 1
+    fi
+done
+plutil -lint "$app/Contents/Info.plist" "$app/Contents/Helpers/MetasequoiaImeSettings.app/Contents/Info.plist"
+codesign --verify --deep --strict "$app"
+for file in "$ime" "$settings"; do
+    for arch in $(lipo -archs "$file"); do
+        minos="$(vtool -arch "$arch" -show-build "$file" | awk '$1 == "minos" {print $2; exit}')"
+        [ "$minos" = "${MACOSX_DEPLOYMENT_TARGET:-13.0}" ] || { echo "Unexpected minimum macOS $minos in $file ($arch)" >&2; exit 1; }
+    done
+done
+if grep -q 'UNVERIFIED-DEMO-ONLY' "$app"/Contents/Resources/skins/*/skin.toml; then
+    echo 'Development-only skin in app' >&2
+    exit 1
+fi
+profile="$(mktemp -d)"
+trap 'rm -rf "$profile"' EXIT
+export METASEQUOIA_IME_DATA_DIR="$profile/水杉数据" METASEQUOIA_IME_CONFIG_DIR="$profile/水杉数据"
+export METASEQUOIA_IME_AUX_PORT_NAME="com.metasequoiaime.preview.$$" METASEQUOIA_IME_SETTINGS_INSTANCE="preview-$$"
+unset METASEQUOIA_IME_SETTINGS_APP MSIME_PANELS_SNAPSHOT_KEEP
+mkdir -p "$METASEQUOIA_IME_DATA_DIR"
+"$ime" --check-bundle
+cd "$METASEQUOIA_IME_DATA_DIR"
+for file in msime.db others.db english.db dict_japanese.dat msime-zhuyin.db; do test -s "$file"; done
+sqlite3 msime.db 'CREATE TABLE verify_preservation (id INTEGER);'
+printf '\n# preserve-local-settings\n' >> config.toml
+"$ime" --check-bundle
+sqlite3 msime.db 'SELECT * FROM verify_preservation;'
+grep -q 'preserve-local-settings' config.toml
+/usr/bin/python3 -I -c 'from pathlib import Path; p=Path("config.toml"); p.write_text(p.read_text().replace("caret_state_indicator = false", "caret_state_indicator = true"))'
+cd "$repo"
+output="$(mktemp -d "$build/preview-XXXXXX")"
+mkdir "$output/settings"
+"$build/bin/msime_window_smoke" "$output"
+"$panels" "$output"
+"$settings" --snapshot-pages "$output/settings"
+/usr/bin/python3 -I - "$output" <<'PY'
+import pathlib, struct, sys
+root = pathlib.Path(sys.argv[1])
+expected = ['candidate', 'toolbar', 'menu', 'caret_state', 'msime-panel-emoji', 'msime-panel-handwriting',
+            'msime-panel-keyboard', 'msime-voice-overlay-0', 'msime-voice-overlay-1']
+pages = list((root / 'settings').glob('*.png'))
+if len(pages) < 16:
+    raise SystemExit(f'Only {len(pages)} settings pages rendered')
+for name in pages + [root / (stem + '.png') for stem in expected]:
+    data = name.read_bytes()
+    if data[:8] != b'\x89PNG\r\n\x1a\n' or min(struct.unpack('>II', data[16:24])) < 10:
+        raise SystemExit(f'Invalid snapshot {name}')
+print(f'Verified {len(pages)} settings pages and {len(expected)} IME windows in {root}')
+PY

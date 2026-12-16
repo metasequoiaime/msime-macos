@@ -1,10 +1,11 @@
 #include "settings/native/native_page_dictionary_panel.h"
+#include "settings/foreign_dictionary.h"
 
 #include "ipc/candidate_display_text.h"
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Window.h"
 
-#include <shobjidl.h>
+#include "settings/mac/settings_dialogs_mac.h"
 #include <windows.h>
 
 #include <algorithm>
@@ -14,7 +15,7 @@
 #include <iterator>
 #include <sstream>
 
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace native_settings
 {
@@ -34,7 +35,7 @@ TextStyle CellStyle()
 TextStyle HeaderStyle()
 {
     TextStyle style = CellStyle();
-    style.weight = DWRITE_FONT_WEIGHT_MEDIUM;
+    style.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
     return style;
 }
 
@@ -48,33 +49,33 @@ TextStyle ActionStyle()
 
 // Single-line text clipped with an ellipsis (text-overflow: ellipsis).
 void DrawCell(msimeui::DeviceResources &dr, const std::wstring &text, const TextStyle &style, const RectF &rect,
-              const D2D1_COLOR_F &color, bool center)
+              const QUARTZ_COLOR_F &color, bool center)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
-    IDWriteFactory *factory = DWriteFactory();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    CoreTextFactory *factory = DWriteFactory();
     if (!target || !factory || text.empty() || rect.width <= 0.0f)
         return;
-    ComPtr<IDWriteTextFormat> format;
+    AppleRef<CoreTextFormat> format;
     const std::wstring &family = style.family.empty() ? UiFontFamily() : style.family;
-    if (FAILED(factory->CreateTextFormat(family.c_str(), nullptr, style.weight, DWRITE_FONT_STYLE_NORMAL,
-                                         DWRITE_FONT_STRETCH_NORMAL, style.size, L"zh-cn", format.GetAddressOf())))
+    if (FAILED(factory->CreateTextFormat(family.c_str(), nullptr, style.weight, CORETEXT_FONT_STYLE_NORMAL,
+                                         CORETEXT_FONT_STRETCH_NORMAL, style.size, L"zh-cn", format.GetAddressOf())))
         return;
-    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    format->SetTextAlignment(center ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING);
-    format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    ComPtr<IDWriteInlineObject> ellipsis;
+    format->SetWordWrapping(CORETEXT_WORD_WRAPPING_NO_WRAP);
+    format->SetTextAlignment(center ? CORETEXT_TEXT_ALIGNMENT_CENTER : CORETEXT_TEXT_ALIGNMENT_LEADING);
+    format->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
+    AppleRef<CoreTextInlineObject> ellipsis;
     if (!center && SUCCEEDED(factory->CreateEllipsisTrimmingSign(format.Get(), ellipsis.GetAddressOf())))
     {
-        DWRITE_TRIMMING trimming = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        CORETEXT_TRIMMING trimming = {CORETEXT_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
         format->SetTrimming(&trimming, ellipsis.Get());
     }
-    ComPtr<IDWriteTextLayout> layout;
+    AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.Get(), rect.width,
                                          rect.height, layout.GetAddressOf())))
         return;
-    if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color))
-        target->DrawTextLayout(D2D1::Point2F(rect.x, rect.y), layout.Get(), brush,
-                               D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color))
+        target->DrawTextLayout(Quartz::Point2F(rect.x, rect.y), layout.Get(), brush,
+                               QUARTZ_DRAW_TEXT_OPTIONS_CLIP | QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 }
 
 msimeui::ScrollViewer::Appearance TableScrollbar()
@@ -294,7 +295,7 @@ std::shared_ptr<Label> MakeDialogTitle(const std::wstring &title)
 {
     TextStyle style;
     style.size = 20.0f;
-    style.weight = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    style.weight = CORETEXT_FONT_WEIGHT_SEMI_BOLD;
     auto label = std::make_shared<Label>(title, style);
     // margin-bottom 20px collapses with the first field's 14px margin-top.
     label->SetMargin({0.0f, 0.0f, 0.0f, 6.0f});
@@ -470,7 +471,7 @@ void DictTableBody::Render(msimeui::DeviceResources &dr)
         {
             const RectF action = ActionRect(r, remove);
             const bool hot = hovered_.first == r && hovered_.second == remove;
-            D2D1_COLOR_F color = p.textMuted;
+            QUARTZ_COLOR_F color = p.textMuted;
             if (hot)
                 color = remove ? p.dangerHover : p.text;
             DrawCell(dr, remove ? L"删除" : L"编辑", ActionStyle(), action, color, true);
@@ -557,7 +558,8 @@ float DictTableScroll::MaxHeight() const
     // max-height: clamp(180px, calc(100vh - 350px), 550px)
     RECT client{};
     GetClientRect(host_.Hwnd(), &client);
-    const float scale = static_cast<float>(GetDpiForWindow(host_.Hwnd())) / 96.0f;
+    // macOS：客户区本来就是 point（DIP），DPI 恒为 96。
+    const float scale = 1.0f;
     const float viewport = static_cast<float>(client.bottom - client.top) / std::max(scale, 0.01f);
     return std::clamp(viewport - 350.0f, 180.0f, 550.0f);
 }
@@ -619,28 +621,12 @@ msimeui::Visual *DictTableScroll::FindFocusableAt(const PointF &point)
 std::optional<std::wstring> PickAndReadTextFile(HWND owner, bool allowYaml, bool &readFailed)
 {
     readFailed = false;
-    std::filesystem::path selected;
-    ComPtr<IFileOpenDialog> dialog;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+    // macOS：IFileOpenDialog → NSOpenPanel（settings/mac/settings_dialogs_mac.h）。
+    const std::filesystem::path selected =
+        allowYaml ? settings_mac::PromptOpenFile(owner, L"", {"txt", "yaml", "yml"})
+                  : settings_mac::PromptOpenFile(owner, L"", {"txt"});
+    if (selected.empty())
         return std::nullopt;
-    const COMDLG_FILTERSPEC withYaml[] = {{L"词库文件 (*.txt;*.yaml;*.yml)", L"*.txt;*.yaml;*.yml"},
-                                          {L"所有文件", L"*.*"}};
-    const COMDLG_FILTERSPEC textOnly[] = {{L"文本文件 (*.txt)", L"*.txt"}, {L"所有文件", L"*.*"}};
-    if (allowYaml)
-        dialog->SetFileTypes(ARRAYSIZE(withYaml), withYaml);
-    else
-        dialog->SetFileTypes(ARRAYSIZE(textOnly), textOnly);
-    DWORD options = 0;
-    if (SUCCEEDED(dialog->GetOptions(&options)))
-        dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
-    ComPtr<IShellItem> item;
-    if (FAILED(dialog->Show(owner)) || FAILED(dialog->GetResult(&item)))
-        return std::nullopt;
-    PWSTR path = nullptr;
-    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-        return std::nullopt;
-    selected = path;
-    CoTaskMemFree(path);
 
     std::ifstream file(selected, std::ios::binary);
     if (!file)
@@ -661,21 +647,10 @@ std::optional<std::wstring> PickAndReadTextFile(HWND owner, bool allowYaml, bool
 
 bool SaveTextFile(HWND owner, const std::wstring &filename, const std::string &content)
 {
-    ComPtr<IFileSaveDialog> dialog;
-    if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+    // macOS：IFileSaveDialog → NSSavePanel。
+    const std::filesystem::path target = settings_mac::PromptSaveFile(owner, L"", filename, {"txt"});
+    if (target.empty())
         return false;
-    const COMDLG_FILTERSPEC filters[] = {{L"文本文件 (*.txt)", L"*.txt"}, {L"所有文件", L"*.*"}};
-    dialog->SetFileTypes(ARRAYSIZE(filters), filters);
-    dialog->SetDefaultExtension(L"txt");
-    dialog->SetFileName(filename.c_str());
-    ComPtr<IShellItem> item;
-    if (FAILED(dialog->Show(owner)) || FAILED(dialog->GetResult(&item)))
-        return false;
-    PWSTR path = nullptr;
-    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-        return false;
-    const std::filesystem::path target = path;
-    CoTaskMemFree(path);
     std::ofstream file(target, std::ios::binary | std::ios::trunc);
     if (!file)
         return false;
@@ -917,6 +892,16 @@ void DictionaryPanel::SyncPager()
 void DictionaryPanel::Import(const std::string &action)
 {
     const std::string target = dictionary_;
+    if (const auto *format = ForeignDictionary::FindFormat(action))
+    {
+        const auto file = action == "rime" ? settings_mac::PromptOpenFile(context_.host.Hwnd(), format->label,
+                                                                        {"yaml", "yml", "txt"})
+                                            : settings_mac::PromptOpenFile(context_.host.Hwnd(), format->label,
+                                                                        {action == "libimebin" ? "dict" : "txt"});
+        if (!file.empty())
+            Post("importForeign", {{"dictionary", target}, {"format", action}, {"path", file.string()}});
+        return;
+    }
     bool failed = false;
     const auto content =
         PickAndReadTextFile(context_.host.Hwnd(), kind_ == Kind::Dictionary && action == "import", failed);
@@ -1106,7 +1091,7 @@ void DictionaryPanel::OnResponse(const Json &message)
         SyncPager();
     }
 
-    const bool isImport = context.action == "import" || context.action == "importHans";
+    const bool isImport = context.action == "import" || context.action == "importHans" || context.action == "importForeign";
     const bool isExport = context.action == "export";
     (void)isImport;
     if (isExport && ok && message.contains("content") && message["content"].is_string() &&

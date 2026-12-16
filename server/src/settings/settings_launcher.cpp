@@ -1,122 +1,148 @@
 #include "settings_launcher.h"
 
-#include <Windows.h>
-#include <filesystem>
+#include "platform/mac/app_paths.h"
+#include "platform/mac/main_thread.h"
+#include "platform/mac/workspace.h"
 
-#pragma comment(lib, "Shell32.lib")
+#include <array>
+#include <cstdlib>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace
 {
-constexpr wchar_t kSettingsWindowClass[] = L"MetasequoiaImeSettingsWindow";
-constexpr wchar_t kEmojiPanelWindowClass[] = L"msimeui.EmojiPanel";
-constexpr wchar_t kKeyboardPanelWindowClass[] = L"msimeui.KeyboardDemo";
-constexpr wchar_t kHandwritingPanelWindowClass[] = L"msimeui.HandwritingDemo";
-constexpr UINT kActivateSettings = WM_APP + 1;
-constexpr UINT kOpenSettingsAbout = WM_APP + 2;
-constexpr UINT kQuitSettings = WM_APP + 5;
+constexpr char kSettingsAppName[] = "MetasequoiaImeSettings.app";
 
-bool OpenSiblingApplication(const wchar_t *executable_name, const wchar_t *window_class)
+struct PanelHandlers
 {
-    if (window_class)
-    {
-        if (const HWND existing_window = FindWindowW(window_class, nullptr))
-        {
-            ShowWindow(existing_window, SW_SHOWNORMAL);
-            return SetForegroundWindow(existing_window) != FALSE;
-        }
-    }
+    std::function<bool()> open;
+    std::function<bool()> close;
+};
 
-    std::wstring module_path(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, module_path.data(), static_cast<DWORD>(module_path.size()));
-    if (length == 0 || length >= module_path.size())
-    {
-        return false;
-    }
-    module_path.resize(length);
+std::mutex g_panel_mutex;
+std::array<PanelHandlers, 3> g_panels;
 
-    const std::filesystem::path application_path = std::filesystem::path(module_path).parent_path() / executable_name;
-    const HINSTANCE result = ShellExecuteW(nullptr, L"open", application_path.c_str(), nullptr,
-                                           application_path.parent_path().c_str(), SW_SHOWNORMAL);
-    return reinterpret_cast<INT_PTR>(result) > 32;
+PanelHandlers HandlersFor(InProcessPanel panel)
+{
+    std::lock_guard<std::mutex> lock(g_panel_mutex);
+    return g_panels[static_cast<size_t>(panel)];
 }
 
-bool CloseApplication(const wchar_t *window_class)
+bool RunPanel(InProcessPanel panel, bool open)
 {
-    const HWND application_window = FindWindowW(window_class, nullptr);
-    return !application_window || PostMessageW(application_window, WM_CLOSE, 0, 0) != FALSE;
-}
-
-// 设置窗口被关闭后只是隐藏，进程会再留一段时间。重新打开必须把消息投给它自己处理，
-// 不能在这边直接 ShowWindow：那样它的延迟退出定时器不会取消，窗口会在用户面前被销毁，
-// 而且 SW_SHOWNORMAL 还会把之前最大化的窗口还原掉。
-bool ActivateSettingsWindow(HWND window, UINT message)
-{
-    PostMessageW(window, message, 0, 0);
-    SetForegroundWindow(window);
+    const PanelHandlers handlers = HandlersFor(panel);
+    const std::function<bool()> &action = open ? handlers.open : handlers.close;
+    if (!action)
+        // 关闭一个从没打开过的面板算成功，与参考实现 CloseApplication 找不到窗口时一致。
+        return !open;
+    // 参考实现是 ShellExecute / PostMessage(WM_CLOSE)，都是异步的；面板在主线程上建，投递过去。
+    msime::mac::RunOnMainThread([action] { (void)action(); });
     return true;
+}
+
+bool SettingsRunning()
+{
+    return !msime::mac::workspace::RunningApplicationPids(kSettingsBundleId).empty();
+}
+
+// 设置窗口被关闭后只是隐藏，进程会再留一段时间。重新打开必须把消息投给它自己处理，不能在这边
+// 直接激活窗口：那样它的延迟退出定时器不会取消（参考实现 ActivateSettingsWindow 的同一条理由）。
+bool ActivateSettings(const char *notification)
+{
+    msime::mac::workspace::PostDistributedNotification(notification);
+    msime::mac::workspace::ActivateRunningApplication(kSettingsBundleId);
+    return true;
+}
+
+bool LaunchSettings(const std::vector<std::string> &arguments)
+{
+    const std::string path = FindSettingsApplicationPath();
+    if (path.empty())
+        return false;
+    return msime::mac::workspace::LaunchApplication(path, arguments, true);
 }
 } // namespace
 
+std::string FindSettingsApplicationPath()
+{
+    std::error_code ec;
+    if (const char *override_path = std::getenv("METASEQUOIA_IME_SETTINGS_APP");
+        override_path != nullptr && override_path[0] == '/' && std::filesystem::exists(override_path, ec))
+        return override_path;
+    const std::filesystem::path bundle = msime::mac::EnclosingAppBundle();
+    if (!bundle.empty())
+    {
+        for (const char *folder : {"Applications", "Helpers", "Resources", "MacOS"})
+        {
+            const std::filesystem::path candidate = bundle / "Contents" / folder / kSettingsAppName;
+            if (std::filesystem::exists(candidate, ec))
+                return candidate.string();
+        }
+    }
+    const std::filesystem::path sibling = msime::mac::ExecutableDirectory() / kSettingsAppName;
+    if (std::filesystem::exists(sibling, ec))
+        return sibling.string();
+    return msime::mac::workspace::ApplicationPathForBundleId(kSettingsBundleId);
+}
+
+void SetInProcessPanelHandlers(InProcessPanel panel, std::function<bool()> open, std::function<bool()> close)
+{
+    std::lock_guard<std::mutex> lock(g_panel_mutex);
+    g_panels[static_cast<size_t>(panel)] = {std::move(open), std::move(close)};
+}
+
 bool OpenSettingsApplication()
 {
-    if (const HWND existing_window = FindWindowW(kSettingsWindowClass, nullptr))
-        return ActivateSettingsWindow(existing_window, kActivateSettings);
-
-    return OpenSiblingApplication(L"MetasequoiaImeSettings.exe", nullptr);
+    if (SettingsRunning())
+        return ActivateSettings(kSettingsActivateNotification);
+    return LaunchSettings({});
 }
 
 bool OpenSettingsAboutApplication()
 {
-    if (const HWND existing_window = FindWindowW(kSettingsWindowClass, nullptr))
-        return ActivateSettingsWindow(existing_window, kOpenSettingsAbout);
-
-    std::wstring module_path(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, module_path.data(), static_cast<DWORD>(module_path.size()));
-    if (length == 0 || length >= module_path.size())
-        return false;
-    module_path.resize(length);
-
-    const std::filesystem::path application_path =
-        std::filesystem::path(module_path).parent_path() / L"MetasequoiaImeSettings.exe";
-    const HINSTANCE result = ShellExecuteW(nullptr, L"open", application_path.c_str(), L"--about",
-                                           application_path.parent_path().c_str(), SW_SHOWNORMAL);
-    return reinterpret_cast<INT_PTR>(result) > 32;
+    if (SettingsRunning())
+        return ActivateSettings(kSettingsAboutNotification);
+    return LaunchSettings({"--about"});
 }
 
-// 这是真正要求退出的通道（Server 自己也要终止），所以发 kQuitSettings 而不是 WM_CLOSE
+// 这是真正要求退出的通道（Server 自己也要终止），所以发 quit 而不是让窗口关闭
 // ——后者现在只把窗口隐藏起来，会把设置进程留在 Server 之后。
 bool CloseSettingsApplication()
 {
-    const HWND application_window = FindWindowW(kSettingsWindowClass, nullptr);
-    return !application_window || PostMessageW(application_window, kQuitSettings, 0, 0) != FALSE;
+    if (!SettingsRunning())
+        return true;
+    msime::mac::workspace::PostDistributedNotification(kSettingsQuitNotification);
+    return true;
 }
 
 bool OpenEmojiPanelApplication()
 {
-    return OpenSiblingApplication(L"MetasequoiaImeEmojiPanel.exe", kEmojiPanelWindowClass);
+    return RunPanel(InProcessPanel::Emoji, true);
 }
 
 bool CloseEmojiPanelApplication()
 {
-    return CloseApplication(kEmojiPanelWindowClass);
+    return RunPanel(InProcessPanel::Emoji, false);
 }
 
 bool OpenKeyboardPanelApplication()
 {
-    return OpenSiblingApplication(L"MetasequoiaImeKeyboardPanel.exe", kKeyboardPanelWindowClass);
+    return RunPanel(InProcessPanel::Keyboard, true);
 }
 
 bool CloseKeyboardPanelApplication()
 {
-    return CloseApplication(kKeyboardPanelWindowClass);
+    return RunPanel(InProcessPanel::Keyboard, false);
 }
 
 bool OpenHandwritingPanelApplication()
 {
-    return OpenSiblingApplication(L"MetasequoiaImeHandwritingPanel.exe", kHandwritingPanelWindowClass);
+    return RunPanel(InProcessPanel::Handwriting, true);
 }
 
 bool CloseHandwritingPanelApplication()
 {
-    return CloseApplication(kHandwritingPanelWindowClass);
+    return RunPanel(InProcessPanel::Handwriting, false);
 }

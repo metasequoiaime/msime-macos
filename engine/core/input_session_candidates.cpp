@@ -31,7 +31,21 @@ std::string InputSession::position_context(bool english, bool wubi) const
     if (local_input_mode_ == LocalInputMode::SuperJianpin)
         return local_modes::jianpin_ranking_context(local_preedit_.substr(1), scheme(), shuangpin_profile_);
     if (wubi)
-        return engine_.get_request().raw_input;
+    {
+        // 86 五笔沿用原来的上下文（就是码本身），已有的固定位置和调频计数不受影响；98、新世纪同一个码
+        // 对应的是另一组字，加上版本名前缀分开记，免得在一版里固定的位置串到另一版。
+        const auto profile = wubi_input_options().profile;
+        if (profile == WubiProfile::Wubi86)
+            return engine_.get_request().raw_input;
+        return std::string(wubi_profile_name(profile)) + ":" + engine_.get_request().raw_input;
+    }
+    if (scheme() == SchemeType::Zhuyin)
+    {
+        // 注音候选的键是带调注音音节，加上 "zhuyin:" 前缀与拼音/五笔上下文隔离，防止互相串位。
+        const auto &req = engine_.get_request();
+        const std::string &key = req.normalized_input.empty() ? req.raw_input : req.normalized_input;
+        return "zhuyin:" + key;
+    }
     std::string context = get_quanpin();
     if (context.empty())
         context = get_pinyin_segmentation();
@@ -159,13 +173,14 @@ KeyResult InputSession::remove_candidate(std::size_t index)
     const bool english = selected.source == CandidateSource::EnglishDictionary;
     if (!english &&
         ((selected.source != CandidateSource::Database && selected.source != CandidateSource::UserDatabase) ||
-         scheme() == SchemeType::JapaneseRomaji || HelpcodeUtils::count_utf8_chars(selected.word) <= 1))
+         scheme() == SchemeType::JapaneseRomaji || scheme() == SchemeType::Zhuyin ||
+         HelpcodeUtils::count_utf8_chars(selected.word) <= 1))
         return {};
 
     const bool wubi = is_wubi_native_candidate(selected) && local_input_mode_ != LocalInputMode::SuperJianpin;
-    const auto kind = english
-                          ? user_dictionary::DictionaryKind::English
-                          : (wubi ? user_dictionary::DictionaryKind::Wubi : user_dictionary::DictionaryKind::Pinyin);
+    const auto kind = english ? user_dictionary::DictionaryKind::English
+                              : (wubi ? user_dictionary::wubi_dictionary_kind(wubi_input_options().profile)
+                                      : user_dictionary::DictionaryKind::Pinyin);
     // A displayed pinyin candidate already carries its exact dictionary key. Re-segmenting it
     // (or expanding shuangpin again) can delete a different pronunciation of the same word.
     const auto &key = english || wubi ? selected.pinyin : selected.canonical_pinyin;

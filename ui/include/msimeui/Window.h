@@ -56,8 +56,8 @@ class Window
     // running after this window goes away.
     void SetQuitOnDestroy(bool quit);
     // Replaces ThemeManager's windowBackground as the color each frame is cleared to.
-    void SetBackgroundColor(const D2D1_COLOR_F &color);
-    void SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE mode);
+    void SetBackgroundColor(const QUARTZ_COLOR_F &color);
+    void SetTextAntialiasMode(QUARTZ_TEXT_ANTIALIAS_MODE mode);
     // Presents through a DirectComposition swap chain instead of an HWND render target.
     // Needed by windows whose frame is drawn by the app over DWM's extended frame, where
     // an HWND target's output is not composited; it also avoids the redirection copy.
@@ -118,8 +118,8 @@ class Window
     bool adoptedHwnd_ = false;
     bool quitOnDestroy_ = true;
     bool hasBackgroundColor_ = false;
-    D2D1_COLOR_F backgroundColor_ = {};
-    D2D1_TEXT_ANTIALIAS_MODE textAntialiasMode_ = D2D1_TEXT_ANTIALIAS_MODE_DEFAULT;
+    QUARTZ_COLOR_F backgroundColor_ = {};
+    QUARTZ_TEXT_ANTIALIAS_MODE textAntialiasMode_ = QUARTZ_TEXT_ANTIALIAS_MODE_DEFAULT;
     bool painting_ = false;
     bool composition_ = false;
     bool animationRequested_ = false;

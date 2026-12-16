@@ -1,384 +1,283 @@
 #include "system_audio_muter.h"
 #include "utils/common_utils.h"
 
-#include <audiopolicy.h>
-#include <mmdeviceapi.h>
-#include <windows.h>
+#include <CoreAudio/CoreAudio.h>
+#include <CoreFoundation/CoreFoundation.h>
 
-#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
+// macOS port of the WASAPI session muter. One saved record per muted device:
+//   <device uid>\t<m|v>\t<previous mute 0/1 or previous volume scalar per channel...>
 namespace
 {
-struct MutedSession
+struct SavedDevice
 {
-    ISimpleAudioVolume *volume = nullptr;
-    std::wstring identifier;
-    bool was_muted = false;
+    std::string uid;
+    bool used_mute = true;
+    std::uint32_t was_muted = 0;
+    // Element 0 (main) first, then channels 1..n; used only when the device has no mute control.
+    std::vector<std::pair<AudioObjectPropertyElement, Float32>> volumes;
 };
 
-class SessionNotification;
-
 std::mutex g_mutex;
-std::vector<MutedSession> g_muted;
-IAudioSessionManager2 *g_manager = nullptr;
-SessionNotification *g_notification = nullptr;
+std::condition_variable g_cv;
 bool g_active = false;
-bool g_com_owned = false;
+std::uint64_t g_generation = 0;
+std::vector<SavedDevice> g_saved;
 
-std::wstring StateFilePath()
+std::string StateFilePath()
 {
-    return CommonUtils::get_ime_data_path_w() + L"\\voice_system_audio_mute_state.txt";
+    return CommonUtils::get_ime_data_path() + "/voice_system_audio_mute_state.txt";
 }
 
-void PersistStateLocked()
+AudioObjectPropertyAddress Address(AudioObjectPropertySelector selector,
+                                   AudioObjectPropertyScope scope = kAudioObjectPropertyScopeGlobal,
+                                   AudioObjectPropertyElement element = kAudioObjectPropertyElementMain)
 {
-    std::ofstream output(StateFilePath().c_str(), std::ios::binary | std::ios::trunc);
+    return AudioObjectPropertyAddress{selector, scope, element};
+}
+
+AudioDeviceID DefaultOutputDevice()
+{
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof(device);
+    const auto address = Address(kAudioHardwarePropertyDefaultOutputDevice);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr)
+        return kAudioObjectUnknown;
+    return device;
+}
+
+std::string DeviceUid(AudioDeviceID device)
+{
+    CFStringRef uid = nullptr;
+    UInt32 size = sizeof(uid);
+    const auto address = Address(kAudioDevicePropertyDeviceUID);
+    if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, &uid) != noErr || !uid)
+        return {};
+    char buffer[512]{};
+    const bool ok = CFStringGetCString(uid, buffer, sizeof(buffer), kCFStringEncodingUTF8);
+    CFRelease(uid);
+    return ok ? std::string(buffer) : std::string();
+}
+
+AudioDeviceID DeviceForUid(const std::string &uid)
+{
+    CFStringRef cf_uid = CFStringCreateWithCString(nullptr, uid.c_str(), kCFStringEncodingUTF8);
+    if (!cf_uid)
+        return kAudioObjectUnknown;
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof(device);
+    const auto address = Address(kAudioHardwarePropertyTranslateUIDToDevice);
+    const OSStatus status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof(cf_uid), &cf_uid,
+                                                       &size, &device);
+    CFRelease(cf_uid);
+    return status == noErr ? device : kAudioObjectUnknown;
+}
+
+bool Settable(AudioDeviceID device, const AudioObjectPropertyAddress &address)
+{
+    Boolean settable = false;
+    return AudioObjectHasProperty(device, &address) &&
+           AudioObjectIsPropertySettable(device, &address, &settable) == noErr && settable;
+}
+
+bool SetMute(AudioDeviceID device, std::uint32_t muted)
+{
+    const auto address = Address(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput);
+    UInt32 value = muted;
+    return AudioObjectSetPropertyData(device, &address, 0, nullptr, sizeof(value), &value) == noErr;
+}
+
+bool SetVolume(AudioDeviceID device, AudioObjectPropertyElement element, Float32 value)
+{
+    const auto address =
+        Address(kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopeOutput, element);
+    return AudioObjectSetPropertyData(device, &address, 0, nullptr, sizeof(value), &value) == noErr;
+}
+
+void PersistLocked()
+{
+    std::ofstream output(StateFilePath(), std::ios::binary | std::ios::trunc);
     if (!output)
         return;
-    for (const MutedSession &session : g_muted)
+    for (const SavedDevice &saved : g_saved)
     {
-        if (session.identifier.empty())
-            continue;
-        const int bytes = WideCharToMultiByte(CP_UTF8, 0, session.identifier.c_str(), -1, nullptr, 0, nullptr, nullptr);
-        if (bytes <= 1)
-            continue;
-        std::string utf8(static_cast<size_t>(bytes - 1), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, session.identifier.c_str(), -1, utf8.data(), bytes, nullptr, nullptr);
-        output << (session.was_muted ? '1' : '0') << '\t' << utf8 << '\n';
+        output << saved.uid << '\t' << (saved.used_mute ? 'm' : 'v');
+        if (saved.used_mute)
+            output << '\t' << saved.was_muted;
+        for (const auto &[element, volume] : saved.volumes)
+            output << '\t' << element << ':' << volume;
+        output << '\n';
     }
 }
 
 void ClearStateFile()
 {
-    DeleteFileW(StateFilePath().c_str());
+    std::remove(StateFilePath().c_str());
 }
 
-std::wstring SessionIdentifier(IAudioSessionControl *session)
+void RestoreDevice(const SavedDevice &saved)
 {
-    IAudioSessionControl2 *control = nullptr;
-    if (FAILED(session->QueryInterface(__uuidof(IAudioSessionControl2), reinterpret_cast<void **>(&control))) ||
-        !control)
-        return {};
-    LPWSTR identifier = nullptr;
-    std::wstring result;
-    if (SUCCEEDED(control->GetSessionInstanceIdentifier(&identifier)) && identifier)
-    {
-        result = identifier;
-        CoTaskMemFree(identifier);
-    }
-    control->Release();
-    return result;
-}
-
-bool IsCurrentProcessSession(IAudioSessionControl *session)
-{
-    IAudioSessionControl2 *control = nullptr;
-    if (FAILED(session->QueryInterface(__uuidof(IAudioSessionControl2), reinterpret_cast<void **>(&control))) ||
-        !control)
-        return false;
-    DWORD process_id = 0;
-    const HRESULT result = control->GetProcessId(&process_id);
-    control->Release();
-    return SUCCEEDED(result) && process_id == GetCurrentProcessId();
-}
-
-bool HasIdentifierLocked(const std::wstring &identifier)
-{
-    if (identifier.empty())
-        return false;
-    for (const MutedSession &session : g_muted)
-    {
-        if (session.identifier == identifier)
-            return true;
-    }
-    return false;
-}
-
-void MuteSession(IAudioSessionControl *session)
-{
-    if (!session || IsCurrentProcessSession(session))
+    const AudioDeviceID device = DeviceForUid(saved.uid);
+    if (device == kAudioObjectUnknown)
         return;
-
-    ISimpleAudioVolume *volume = nullptr;
-    if (FAILED(session->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void **>(&volume))) || !volume)
-        return;
-
-    BOOL muted = FALSE;
-    if (FAILED(volume->GetMute(&muted)) || muted != FALSE)
+    if (saved.used_mute)
     {
-        volume->Release();
+        SetMute(device, saved.was_muted);
         return;
     }
+    for (const auto &[element, volume] : saved.volumes)
+        SetVolume(device, element, volume);
+}
 
-    const std::wstring identifier = SessionIdentifier(session);
+// Reads the device state and records it before changing anything.
+void MuteDefaultDeviceLocked()
+{
+    const AudioDeviceID device = DefaultOutputDevice();
+    if (device == kAudioObjectUnknown)
+        return;
+    SavedDevice saved;
+    saved.uid = DeviceUid(device);
+    if (saved.uid.empty())
+        return;
+    const auto mute_address = Address(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput);
+    if (Settable(device, mute_address))
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        if (!g_active || HasIdentifierLocked(identifier))
-        {
-            volume->Release();
+        UInt32 muted = 0;
+        UInt32 size = sizeof(muted);
+        if (AudioObjectGetPropertyData(device, &mute_address, 0, nullptr, &size, &muted) != noErr)
             return;
-        }
-        if (FAILED(volume->SetMute(TRUE, nullptr)))
+        if (muted != 0)
+            return; // Already silent; nothing to restore later.
+        saved.used_mute = true;
+        saved.was_muted = 0;
+        g_saved.push_back(saved);
+        PersistLocked();
+        if (!SetMute(device, 1))
         {
-            volume->Release();
-            return;
+            g_saved.pop_back();
+            PersistLocked();
         }
-        g_muted.push_back({volume, identifier, false});
-        PersistStateLocked();
+        return;
     }
-}
-
-void MuteExistingSessions(IAudioSessionManager2 *manager)
-{
-    IAudioSessionEnumerator *enumerator = nullptr;
-    if (FAILED(manager->GetSessionEnumerator(&enumerator)) || !enumerator)
-        return;
-    int count = 0;
-    if (SUCCEEDED(enumerator->GetCount(&count)))
+    // No mute control: zero the main and per-channel volume scalars that are settable.
+    saved.used_mute = false;
+    for (AudioObjectPropertyElement element = 0; element <= 8; ++element)
     {
-        for (int i = 0; i < count; ++i)
-        {
-            IAudioSessionControl *session = nullptr;
-            if (SUCCEEDED(enumerator->GetSession(i, &session)) && session)
-            {
-                MuteSession(session);
-                session->Release();
-            }
-        }
-    }
-    enumerator->Release();
-}
-
-IAudioSessionManager2 *CreateSessionManager()
-{
-    IMMDeviceEnumerator *enumerator = nullptr;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
-                                reinterpret_cast<void **>(&enumerator))) ||
-        !enumerator)
-        return nullptr;
-
-    IMMDevice *device = nullptr;
-    const HRESULT device_result = enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, &device);
-    enumerator->Release();
-    if (FAILED(device_result) || !device)
-        return nullptr;
-
-    IAudioSessionManager2 *manager = nullptr;
-    const HRESULT manager_result =
-        device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(&manager));
-    device->Release();
-    if (FAILED(manager_result))
-        return nullptr;
-    return manager;
-}
-
-void RestoreSessions(IAudioSessionManager2 *manager, const std::vector<MutedSession> &sessions)
-{
-    if (!manager)
-        return;
-    IAudioSessionEnumerator *enumerator = nullptr;
-    if (FAILED(manager->GetSessionEnumerator(&enumerator)) || !enumerator)
-        return;
-
-    int count = 0;
-    enumerator->GetCount(&count);
-    for (int i = 0; i < count; ++i)
-    {
-        IAudioSessionControl *session = nullptr;
-        if (FAILED(enumerator->GetSession(i, &session)) || !session)
+        const auto address = Address(kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopeOutput, element);
+        if (!Settable(device, address))
             continue;
-        const std::wstring identifier = SessionIdentifier(session);
-        ISimpleAudioVolume *volume = nullptr;
-        if (!identifier.empty() &&
-            SUCCEEDED(session->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void **>(&volume))) &&
-            volume)
-        {
-            for (const MutedSession &muted : sessions)
-            {
-                if (muted.identifier == identifier)
-                {
-                    volume->SetMute(muted.was_muted ? TRUE : FALSE, nullptr);
-                    break;
-                }
-            }
-            volume->Release();
-        }
-        session->Release();
+        Float32 volume = 0;
+        UInt32 size = sizeof(volume);
+        if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, &volume) == noErr)
+            saved.volumes.emplace_back(element, volume);
     }
-    enumerator->Release();
+    if (saved.volumes.empty())
+        return;
+    g_saved.push_back(saved);
+    PersistLocked();
+    for (const auto &entry : saved.volumes)
+        SetVolume(device, entry.first, 0.0f);
 }
 
 void RestoreFromDisk()
 {
-    std::ifstream input(StateFilePath().c_str(), std::ios::binary);
+    std::ifstream input(StateFilePath(), std::ios::binary);
     if (!input)
         return;
-
-    std::vector<MutedSession> recorded;
+    std::vector<SavedDevice> recorded;
     std::string line;
     while (std::getline(input, line))
     {
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (line.empty())
+        std::vector<std::string> fields;
+        std::size_t start = 0;
+        for (;;)
+        {
+            const std::size_t tab = line.find('\t', start);
+            fields.push_back(line.substr(start, tab == std::string::npos ? std::string::npos : tab - start));
+            if (tab == std::string::npos)
+                break;
+            start = tab + 1;
+        }
+        if (fields.size() < 2 || fields[0].empty())
             continue;
-        const size_t tab = line.find('\t');
-        if (tab == std::string::npos || tab + 1 >= line.size())
-            continue;
-        MutedSession session;
-        session.was_muted = line[0] == '1';
-        const int wide_count = MultiByteToWideChar(CP_UTF8, 0, line.c_str() + tab + 1, -1, nullptr, 0);
-        if (wide_count <= 1)
-            continue;
-        session.identifier.assign(static_cast<size_t>(wide_count - 1), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, line.c_str() + tab + 1, -1, session.identifier.data(), wide_count);
-        recorded.push_back(std::move(session));
+        SavedDevice saved;
+        saved.uid = fields[0];
+        saved.used_mute = fields[1] == "m";
+        std::size_t index = 2;
+        if (saved.used_mute)
+        {
+            if (fields.size() < 3)
+                continue;
+            saved.was_muted = fields[2] == "1" ? 1 : 0;
+            index = 3;
+        }
+        for (; index < fields.size(); ++index)
+        {
+            const std::size_t colon = fields[index].find(':');
+            if (colon == std::string::npos)
+                continue;
+            try
+            {
+                saved.volumes.emplace_back(static_cast<AudioObjectPropertyElement>(std::stoul(fields[index].substr(0, colon))),
+                                           std::stof(fields[index].substr(colon + 1)));
+            }
+            catch (...)
+            {
+            }
+        }
+        recorded.push_back(std::move(saved));
     }
     input.close();
-    if (recorded.empty())
-    {
-        ClearStateFile();
-        return;
-    }
-
-    IAudioSessionManager2 *manager = CreateSessionManager();
-    if (manager)
-    {
-        RestoreSessions(manager, recorded);
-        manager->Release();
-    }
+    for (const SavedDevice &saved : recorded)
+        RestoreDevice(saved);
     ClearStateFile();
-}
-
-void ReleaseMutedLocked()
-{
-    for (MutedSession &session : g_muted)
-    {
-        if (!session.volume)
-            continue;
-        session.volume->SetMute(session.was_muted ? TRUE : FALSE, nullptr);
-        session.volume->Release();
-        session.volume = nullptr;
-    }
-    g_muted.clear();
-}
-
-class SessionNotification final : public IAudioSessionNotification
-{
-  public:
-    SessionNotification() = default;
-
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **object) override
-    {
-        if (!object)
-            return E_POINTER;
-        if (riid == IID_IUnknown || riid == __uuidof(IAudioSessionNotification))
-        {
-            *object = static_cast<IAudioSessionNotification *>(this);
-            AddRef();
-            return S_OK;
-        }
-        *object = nullptr;
-        return E_NOINTERFACE;
-    }
-
-    ULONG STDMETHODCALLTYPE AddRef() override
-    {
-        return ref_count_.fetch_add(1) + 1;
-    }
-
-    ULONG STDMETHODCALLTYPE Release() override
-    {
-        const ULONG remaining = ref_count_.fetch_sub(1) - 1;
-        if (remaining == 0)
-            delete this;
-        return remaining;
-    }
-
-    HRESULT STDMETHODCALLTYPE OnSessionCreated(IAudioSessionControl *session) override
-    {
-        MuteSession(session);
-        return S_OK;
-    }
-
-  private:
-    ~SessionNotification() = default;
-    std::atomic<ULONG> ref_count_{1};
-};
-
-void TeardownActiveMute()
-{
-    IAudioSessionManager2 *manager = nullptr;
-    SessionNotification *notification = nullptr;
-    bool com_owned = false;
-    {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        if (!g_active)
-            return;
-        g_active = false;
-        manager = g_manager;
-        g_manager = nullptr;
-        notification = g_notification;
-        g_notification = nullptr;
-        com_owned = g_com_owned;
-        g_com_owned = false;
-        ReleaseMutedLocked();
-    }
-    ClearStateFile();
-    if (manager && notification)
-        manager->UnregisterSessionNotification(notification);
-    if (notification)
-        notification->Release();
-    if (manager)
-        manager->Release();
-    if (com_owned)
-        CoUninitialize();
 }
 } // namespace
 
-void VoiceInput::MuteOtherSystemAudio()
+void VoiceInput::MuteOtherSystemAudio(unsigned delay_ms)
 {
     RestoreOtherSystemAudio();
-
-    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    const bool com_owned = init == S_OK;
-    if (FAILED(init) && init != RPC_E_CHANGED_MODE && init != S_FALSE)
-        return;
-
-    IAudioSessionManager2 *manager = CreateSessionManager();
-    if (!manager)
-    {
-        if (com_owned)
-            CoUninitialize();
-        return;
-    }
-
-    SessionNotification *notification = new SessionNotification();
+    std::uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_active = true;
-        g_manager = manager;
-        g_notification = notification;
-        g_com_owned = com_owned;
+        generation = ++g_generation;
+        if (delay_ms == 0)
+        {
+            MuteDefaultDeviceLocked();
+            return;
+        }
     }
-
-    manager->RegisterSessionNotification(notification);
-    MuteExistingSessions(manager);
+    // Wait for the start cue without holding up the control thread. Restore bumps the generation
+    // and wakes this waiter, so a short recording never mutes after it already ended.
+    std::thread([generation, delay_ms] {
+        std::unique_lock<std::mutex> lock(g_mutex);
+        g_cv.wait_for(lock, std::chrono::milliseconds(delay_ms), [generation] { return g_generation != generation; });
+        if (g_active && g_generation == generation)
+            MuteDefaultDeviceLocked();
+    }).detach();
 }
 
 void VoiceInput::RestoreOtherSystemAudio()
 {
-    TeardownActiveMute();
-
-    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    const bool com_owned = init == S_OK;
-    if (FAILED(init) && init != RPC_E_CHANGED_MODE && init != S_FALSE)
-        return;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        ++g_generation;
+        g_active = false;
+        for (const SavedDevice &saved : g_saved)
+            RestoreDevice(saved);
+        g_saved.clear();
+    }
+    g_cv.notify_all();
+    // Anything still on disk was left by a previous process.
+    std::lock_guard<std::mutex> lock(g_mutex);
     RestoreFromDisk();
-    if (com_owned)
-        CoUninitialize();
 }

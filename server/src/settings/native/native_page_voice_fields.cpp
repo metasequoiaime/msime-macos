@@ -33,7 +33,7 @@ bool Hit(msimeui::Window *window, const msimeui::Visual &visual, const POINT &po
 }
 
 // color-mix(in srgb, <color> <amount>, transparent)
-D2D1_COLOR_F Mix(D2D1_COLOR_F color, float amount)
+QUARTZ_COLOR_F Mix(QUARTZ_COLOR_F color, float amount)
 {
     color.a *= amount;
     return color;
@@ -64,24 +64,24 @@ void CALLBACK TimeoutProc(HWND, UINT, UINT_PTR id, DWORD)
 float InputLineHeight(const TextStyle &style)
 {
     std::wstring family = style.family.empty() ? UiFontFamily() : style.family;
-    DWRITE_FONT_WEIGHT weight = style.weight;
+    CORETEXT_FONT_WEIGHT weight = style.weight;
     if (family == L"Noto Sans SC Medium")
     {
         family = L"Noto Sans SC";
-        weight = DWRITE_FONT_WEIGHT_MEDIUM;
+        weight = CORETEXT_FONT_WEIGHT_MEDIUM;
     }
-    Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
-    Microsoft::WRL::ComPtr<IDWriteFontFamily> fontFamily;
-    Microsoft::WRL::ComPtr<IDWriteFont> font;
+    msimeui::apple::AppleRef<CoreTextFontCollection> fonts;
+    msimeui::apple::AppleRef<CoreTextFontFamily> fontFamily;
+    msimeui::apple::AppleRef<CoreTextFont> font;
     UINT32 index = 0;
     BOOL exists = FALSE;
     if (!DWriteFactory() || FAILED(DWriteFactory()->GetSystemFontCollection(fonts.GetAddressOf())) ||
         FAILED(fonts->FindFamilyName(family.c_str(), &index, &exists)) || !exists ||
         FAILED(fonts->GetFontFamily(index, fontFamily.GetAddressOf())) ||
-        FAILED(fontFamily->GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+        FAILED(fontFamily->GetFirstMatchingFont(weight, CORETEXT_FONT_STRETCH_NORMAL, CORETEXT_FONT_STYLE_NORMAL,
                                                 font.GetAddressOf())))
         return 0.0f;
-    DWRITE_FONT_METRICS metrics{};
+    CORETEXT_FONT_METRICS metrics{};
     font->GetMetrics(&metrics);
     if (metrics.designUnitsPerEm == 0)
         return 0.0f;
@@ -105,7 +105,7 @@ TextStyle FieldTextStyle(float size, bool medium)
         if (hasMedium && UiFontFamily() == L"Noto Sans SC")
             style.family = L"Noto Sans SC Medium";
         else
-            style.weight = DWRITE_FONT_WEIGHT_MEDIUM;
+            style.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
     }
     return style;
 }
@@ -140,7 +140,7 @@ class InputBox::Reveal : public msimeui::Visual
         const Palette &p = CurrentPalette();
         if (hovered_)
             FillRounded(dr, bounds_, 5.0f, Mix(p.text, 0.08f));
-        const D2D1_COLOR_F color = hovered_ ? p.text : p.textMuted;
+        const QUARTZ_COLOR_F color = hovered_ ? p.text : p.textMuted;
         const std::string markup = TintSvg(owner_->revealed_ ? kEyeHideSvg : kEyeShowSvg, color);
         DrawSvg(dr, markup, {bounds_.x + 7.0f, bounds_.y + 7.0f, 18.0f, 18.0f});
     }
@@ -209,7 +209,7 @@ class InputBox::Scroller : public msimeui::Visual
             if (Fluent())
             {
                 // Chrome's Fluent bar: rounded triangles in the buttons, a 9px pill thumb.
-                const D2D1_COLOR_F color = FluentColor(p, hovered_ || dragging_ == Drag::Thumb);
+                const QUARTZ_COLOR_F color = FluentColor(p, hovered_ || dragging_ == Drag::Thumb);
                 FillRounded(dr, thumb, thumb.width * 0.5f, color);
                 DrawArrow(dr, UpButtonRect(), true, color);
                 DrawArrow(dr, DownButtonRect(), false, color);
@@ -226,8 +226,8 @@ class InputBox::Scroller : public msimeui::Visual
             const RectF r = ResizerRect();
             const float right = r.x + r.width - 2.0f;
             const float bottom = r.y + r.height - 2.0f;
-            const D2D1_COLOR_F light = p.light ? D2D1::ColorF(0x6E6E6E) : D2D1::ColorF(0xC8C8C8);
-            const D2D1_COLOR_F dark = p.light ? D2D1::ColorF(0xFFFFFF) : D2D1::ColorF(0x101010);
+            const QUARTZ_COLOR_F light = p.light ? Quartz::ColorF(0x6E6E6E) : Quartz::ColorF(0xC8C8C8);
+            const QUARTZ_COLOR_F dark = p.light ? Quartz::ColorF(0xFFFFFF) : Quartz::ColorF(0x101010);
             for (const float length : {9.0f, 5.0f})
             {
                 DrawLine(dr, {right - length + 1.0f, bottom + 1.0f}, {right + 1.0f, bottom - length + 1.0f}, dark);
@@ -347,11 +347,11 @@ class InputBox::Scroller : public msimeui::Visual
     {
         return owner_->box_->GetScrollInfo().maxOffset > 0.0f;
     }
-    static D2D1_COLOR_F FluentColor(const Palette &p, bool hovered)
+    static QUARTZ_COLOR_F FluentColor(const Palette &p, bool hovered)
     {
         if (p.light)
-            return hovered ? D2D1::ColorF(0x5C5C5C) : D2D1::ColorF(0x868686);
-        return hovered ? D2D1::ColorF(0xBEBEBE) : D2D1::ColorF(0x9F9F9F);
+            return hovered ? Quartz::ColorF(0x5C5C5C) : Quartz::ColorF(0x868686);
+        return hovered ? Quartz::ColorF(0xBEBEBE) : Quartz::ColorF(0x9F9F9F);
     }
     // The 15px corner square under the bar.
     RectF ResizerRect() const
@@ -392,16 +392,16 @@ class InputBox::Scroller : public msimeui::Visual
         }
         return {bounds_.x, y, bounds_.width, length};
     }
-    static void DrawArrow(msimeui::DeviceResources &dr, const RectF &button, bool up, const D2D1_COLOR_F &color)
+    static void DrawArrow(msimeui::DeviceResources &dr, const RectF &button, bool up, const QUARTZ_COLOR_F &color)
     {
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color);
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color);
         if (!target || !brush)
             return;
-        Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+        msimeui::apple::AppleRef<QuartzFactory> factory;
         target->GetFactory(factory.GetAddressOf());
-        Microsoft::WRL::ComPtr<ID2D1PathGeometry> path;
-        Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+        msimeui::apple::AppleRef<QuartzPathGeometry> path;
+        msimeui::apple::AppleRef<QuartzGeometrySink> sink;
         if (!factory || FAILED(factory->CreatePathGeometry(path.GetAddressOf())) ||
             FAILED(path->Open(sink.GetAddressOf())))
             return;
@@ -412,14 +412,14 @@ class InputBox::Scroller : public msimeui::Visual
         const float rise = 3.0f;
         const float tipY = up ? cy - rise : cy + rise;
         const float baseY = up ? cy + rise : cy - rise;
-        sink->BeginFigure(D2D1::Point2F(cx, tipY), D2D1_FIGURE_BEGIN_FILLED);
-        sink->AddLine(D2D1::Point2F(cx + half, baseY));
-        sink->AddLine(D2D1::Point2F(cx - half, baseY));
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink->BeginFigure(Quartz::Point2F(cx, tipY), QUARTZ_FIGURE_BEGIN_FILLED);
+        sink->AddLine(Quartz::Point2F(cx + half, baseY));
+        sink->AddLine(Quartz::Point2F(cx - half, baseY));
+        sink->EndFigure(QUARTZ_FIGURE_END_CLOSED);
         sink->Close();
-        Microsoft::WRL::ComPtr<ID2D1StrokeStyle> round;
-        factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
-                                                               D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+        msimeui::apple::AppleRef<QuartzStrokeStyle> round;
+        factory->CreateStrokeStyle(Quartz::StrokeStyleProperties(QUARTZ_CAP_STYLE_ROUND, QUARTZ_CAP_STYLE_ROUND,
+                                                               QUARTZ_CAP_STYLE_ROUND, QUARTZ_LINE_JOIN_ROUND),
                                    nullptr, 0, round.GetAddressOf());
         target->FillGeometry(path.Get(), brush);
         target->DrawGeometry(path.Get(), brush, 1.0f, round.Get());
@@ -800,12 +800,12 @@ void PlainButton::Render(msimeui::DeviceResources &dr)
     const bool hot = (hovered_ || pressed_) && !disabled_;
     if (disabled_)
         PushOpacity(dr, style_.disabledOpacity);
-    auto pick = [&p](D2D1_COLOR_F (*color)(const Palette &)) { return color ? color(p) : D2D1::ColorF(0, 0.0f); };
-    const D2D1_COLOR_F fill = hot && style_.hoverFill ? pick(style_.hoverFill) : pick(style_.fill);
+    auto pick = [&p](QUARTZ_COLOR_F (*color)(const Palette &)) { return color ? color(p) : Quartz::ColorF(0, 0.0f); };
+    const QUARTZ_COLOR_F fill = hot && style_.hoverFill ? pick(style_.hoverFill) : pick(style_.fill);
     FillRounded(dr, bounds_, style_.radius, fill);
     if (style_.border)
         StrokeRounded(dr, bounds_, style_.radius, pick(style_.border), 1.0f);
-    const D2D1_COLOR_F text = hot && style_.hoverText ? pick(style_.hoverText) : pick(style_.text);
+    const QUARTZ_COLOR_F text = hot && style_.hoverText ? pick(style_.hoverText) : pick(style_.text);
     DrawTextInRect(dr, text_, style_.font, bounds_, text, true);
     if (disabled_)
         PopOpacity(dr);

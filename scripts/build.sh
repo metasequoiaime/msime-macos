@@ -1,0 +1,43 @@
+#!/bin/sh
+# 配置并编译 Release 版的 MetasequoiaIME.app（与输入源工具）。
+#   scripts/build.sh            产物：$BUILD_DIR/app/MetasequoiaIME.app（BUILD_DIR 默认 build-release）
+#   BUNDLE_DICTIONARIES=1 scripts/build.sh   在构建目录下载和校验出厂词库，随 app 一起分发
+set -eu
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+build="${BUILD_DIR:-$repo/build-release}"
+cmake -S "$repo" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DMSIME_VOICE_OVERLAYS=ON \
+    -DBUILD_TESTING="$( [ "${BUILD_TESTS:-0}" = 1 ] && echo ON || echo OFF )"
+cmake --build "$build" --target MetasequoiaIME msime-input-source
+if [ "${BUILD_TESTS:-0}" = 1 ]; then
+    cmake --build "$build"
+fi
+app="$build/app/MetasequoiaIME.app"
+resources="$app/Contents/Resources"
+if [ "${BUNDLE_DICTIONARIES:-0}" = 1 ]; then
+    # This cache is private to the build. Never package the user's data directory.
+    factory="$build/factory-dictionaries"
+    "$repo/scripts/fetch-dictionaries.sh" "$factory"
+    /usr/bin/python3 -I - "$repo/macos/product-lock.json" "$factory" <<'PY'
+import hashlib, json, pathlib, sys
+assets = json.load(open(sys.argv[1]))['dictionary']['assets']
+for name, digest in assets.items():
+    if name == 'SHA256SUMS.txt':
+        continue
+    if hashlib.sha256((pathlib.Path(sys.argv[2]) / name).read_bytes()).hexdigest() != digest:
+        raise SystemExit(f'Invalid factory dictionary asset {name}')
+PY
+    mkdir -p "$resources/dictionaries"
+    for file in msime.db english.db others.db dict_japanese.dat dictionary-manifest.json msime-zhuyin.db; do
+        cp "$factory/$file" "$resources/dictionaries/"
+    done
+    cp "$factory/mozc_dictionary_oss_README.txt" "$factory/msime-libchewing_data_LICENSE.txt" "$resources/"
+else
+    rm -rf "$resources/dictionaries"
+fi
+cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.txt" "$resources/"
+# Seal resources after staging dictionaries. Sign nested code first.
+identity="${SIGN_IDENTITY:--}"
+codesign --force --timestamp=none --sign "$identity" "$app/Contents/Helpers/MetasequoiaImeSettings.app"
+codesign --force --timestamp=none --sign "$identity" "$app"
+codesign --verify --deep --strict "$app"
+echo "built: $app"

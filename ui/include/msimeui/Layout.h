@@ -4,12 +4,12 @@
 #include "ScrollAxis.h"
 #include "Types.h"
 
-#include <dwrite.h>
+#include "msimeui/apple/CoreTextLayout.h"
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
-#include <wrl/client.h>
+#include "msimeui/apple/AppleRef.h"
 
 namespace msimeui
 {
@@ -270,9 +270,9 @@ class ScrollViewer : public Visual
         float cornerRadius = 4.0f;
         bool drawTrack = true;
         // Alpha 0 falls back to ThemeManager's track / thumb colors.
-        D2D1_COLOR_F trackColor = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F thumbColor = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F thumbHoverColor = D2D1::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F trackColor = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F thumbColor = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F thumbHoverColor = Quartz::ColorF(0, 0.0f);
         // Thumb turns to the hover color only while the pointer is over the thumb
         // itself (WebKit) rather than anywhere over the track.
         bool hoverThumbOnly = false;
@@ -436,15 +436,15 @@ class ShadowCache
   public:
     // `scale` shrinks the shadow geometry, `opacity` dims every pass. Returns false when
     // nothing could be drawn (no device context behind `target`).
-    bool Render(ID2D1RenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes, size_t count,
+    bool Render(QuartzRenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes, size_t count,
                 float scale = 1.0f, float opacity = 1.0f);
     void Reset();
 
   private:
-    // What the bitmap can be drawn on: the Direct2D device behind a device context (a
+    // What the bitmap can be drawn on: the Quartz device behind a device context (a
     // drawing surface hands out a new context every frame), else the render target itself.
-    Microsoft::WRL::ComPtr<IUnknown> owner_;
-    Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap_;
+    msimeui::apple::AppleRef<IUnknown> owner_;
+    msimeui::apple::AppleRef<QuartzBitmap> bitmap_;
     // Size of the box the bitmap was blurred for, not of the box drawn now.
     SizeF size_ = {};
     float radius_ = 0.0f;
@@ -474,7 +474,7 @@ struct NineSlice
 // one DIP per image pixel, as DeviceResources creates them. Slices larger than the image are
 // clamped to it, and when two opposite widths do not fit into the box they are all scaled down
 // by the same factor, as CSS does. Part edges land on device pixels so the parts meet seamlessly.
-void DrawNineSlice(ID2D1RenderTarget *target, ID2D1Bitmap *bitmap, const RectF &destination, const NineSlice &nineSlice,
+void DrawNineSlice(QuartzRenderTarget *target, QuartzBitmap *bitmap, const RectF &destination, const NineSlice &nineSlice,
                    float opacity = 1.0f);
 
 class Card : public Panel
@@ -511,9 +511,9 @@ class Card : public Panel
     void Render(DeviceResources &deviceResources) override;
 
   private:
-    void RenderShadow(ID2D1RenderTarget *target);
-    void RenderBackgroundImage(DeviceResources &deviceResources, ID2D1RenderTarget *target,
-                               const D2D1_ROUNDED_RECT &shape);
+    void RenderShadow(QuartzRenderTarget *target);
+    void RenderBackgroundImage(DeviceResources &deviceResources, QuartzRenderTarget *target,
+                               const QUARTZ_ROUNDED_RECT &shape);
 
     Brush brush_;
     Thickness padding_ = {};
@@ -537,23 +537,23 @@ class Card : public Panel
 class TextBlock : public Visual
 {
   public:
-    TextBlock(std::wstring text, float fontSize, D2D1_COLOR_F color, bool bold = false);
+    TextBlock(std::wstring text, float fontSize, QUARTZ_COLOR_F color, bool bold = false);
     void SetText(std::wstring text);
-    void SetColor(D2D1_COLOR_F color);
+    void SetColor(QUARTZ_COLOR_F color);
     void SetFontSize(float fontSize);
-    void SetTextAlignment(DWRITE_TEXT_ALIGNMENT alignment);
+    void SetTextAlignment(CORETEXT_TEXT_ALIGNMENT alignment);
     void SetFontFamily(std::wstring fontFamily);
     void SetFallbackFontFamilies(std::vector<std::wstring> families);
     void SetTextLayoutPadding(Thickness padding);
     void SetLetterSpacing(float dips);
     void SetCaretIndex(size_t index);
-    void SetCaretColor(D2D1_COLOR_F color);
+    void SetCaretColor(QUARTZ_COLOR_F color);
     void ClearCaret();
     // Fills the block's bounds behind the text. Alpha 0 draws nothing.
-    void SetBackground(D2D1_COLOR_F fill, float cornerRadius);
+    void SetBackground(QUARTZ_COLOR_F fill, float cornerRadius);
     // A horizontal rule along the bottom edge, below the text. The block grows
     // by the rule's width; width <= 0 or alpha 0 removes it.
-    void SetBottomRule(D2D1_COLOR_F color, float width);
+    void SetBottomRule(QUARTZ_COLOR_F color, float width);
 
     SizeF Measure(const SizeF &availableSize) override;
     void Arrange(const RectF &finalRect) override;
@@ -567,10 +567,10 @@ class TextBlock : public Visual
 
     std::wstring text_;
     float fontSize_ = 16.0f;
-    D2D1_COLOR_F color_ = D2D1::ColorF(0x111111);
-    D2D1_COLOR_F caretColor_ = D2D1::ColorF(0x6B69D6);
+    QUARTZ_COLOR_F color_ = Quartz::ColorF(0x111111);
+    QUARTZ_COLOR_F caretColor_ = Quartz::ColorF(0x6B69D6);
     bool bold_ = false;
-    DWRITE_TEXT_ALIGNMENT textAlignment_ = DWRITE_TEXT_ALIGNMENT_LEADING;
+    CORETEXT_TEXT_ALIGNMENT textAlignment_ = CORETEXT_TEXT_ALIGNMENT_LEADING;
     std::wstring fontFamilyOverride_;
     std::vector<std::wstring> fallbackFontFamilies_;
     bool hasCustomFontFallback_ = false;
@@ -578,19 +578,19 @@ class TextBlock : public Visual
     float letterSpacing_ = 0.0f;
     bool showCaret_ = false;
     size_t caretIndex_ = 0;
-    D2D1_COLOR_F background_ = D2D1::ColorF(0, 0.0f);
+    QUARTZ_COLOR_F background_ = Quartz::ColorF(0, 0.0f);
     float backgroundRadius_ = 0.0f;
-    D2D1_COLOR_F bottomRuleColor_ = D2D1::ColorF(0, 0.0f);
+    QUARTZ_COLOR_F bottomRuleColor_ = Quartz::ColorF(0, 0.0f);
     float bottomRuleWidth_ = 0.0f;
     SizeF measured_ = {};
     std::wstring cachedFontFamily_;
     float cachedLayoutWidth_ = -1.0f;
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> cachedTextLayout_;
+    msimeui::apple::AppleRef<CoreTextLayout> cachedTextLayout_;
     // The format (family, size, weight, alignment, fallback) outlives text and
     // caret changes; building it, and a custom fallback chain in particular,
     // cost more than the layout itself on every keystroke.
     std::wstring cachedFormatFamily_;
-    Microsoft::WRL::ComPtr<IDWriteTextFormat> cachedTextFormat_;
+    msimeui::apple::AppleRef<CoreTextFormat> cachedTextFormat_;
 };
 
 class Spacer : public Visual

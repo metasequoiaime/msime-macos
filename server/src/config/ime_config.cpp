@@ -1224,6 +1224,8 @@ SchemeType ParseScheme(const std::string &value)
     {
         return SchemeType::Quanpin;
     }
+    if (value == "zhuyin" && IsZhuyinDictionaryAvailable())
+        return SchemeType::Zhuyin;
     if (value == "wubi")
     {
         return SchemeType::Wubi;

@@ -23,6 +23,7 @@
 #include "utils/ime_utils.h"
 #include "log/candidate_diag_log.h"
 #include "voice-input/voice_input_service.h"
+#include "window/mac/window_platform_mac.h"
 
 using namespace ime_windows_detail;
 
@@ -41,7 +42,8 @@ ULONGLONG g_last_rendered_candidate_tick = 0;
 // Server-side caret lookup for compositions whose TSF anchor stays unresolved.
 // The generation changes on every hide, so a lookup finishing after its
 // composition ended is dropped.
-const UINT WM_CANDIDATE_CARET_FALLBACK = RegisterWindowMessageW(L"WM_CANDIDATE_CARET_FALLBACK");
+// macOS：进程内私有消息号（参考实现用 RegisterWindowMessageW 取），与 RegisterCandidateWindowMessage 的那一段相邻。
+const UINT WM_CANDIDATE_CARET_FALLBACK = WM_USER + 0x303;
 uint32_t g_caret_fallback_generation = 0;
 bool g_caret_fallback_armed = false;
 int g_caret_fallback_attempts = 0;
@@ -93,13 +95,15 @@ void PinCandidateToScreenCorner(HWND hwnd)
     {
         return;
     }
-    MONITORINFO monitorInfo{sizeof(monitorInfo)};
-    if (!GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &monitorInfo))
+    // macOS：前台窗口所在屏 = 前台 app 最前面的普通窗口所在屏，取不到时用主屏（MONITOR_DEFAULTTOPRIMARY）。
+    // 整屏的左上角在菜单栏下面会被遮住，用可见区域的左上角。
+    RECT monitorWork{};
+    if (!WindowPlatform::FrontmostWindowScreenAreas(nullptr, &monitorWork))
     {
         return;
     }
-    const POINT corner{monitorInfo.rcMonitor.left + kCandidateCornerFallbackInsetPx,
-                       monitorInfo.rcMonitor.top + kCandidateCornerFallbackInsetPx};
+    const POINT corner{monitorWork.left + kCandidateCornerFallbackInsetPx,
+                       monitorWork.top + kCandidateCornerFallbackInsetPx};
     g_caret_fallback_valid = true;
     g_caret_fallback_pinned = true;
     g_caret_fallback_anchor = corner;
@@ -156,7 +160,7 @@ bool IsCandidateHostPaintedVisible(HWND hwnd)
     {
         return false;
     }
-    return !IsHostWindowCloaked(hwnd) && MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) != nullptr;
+    return !IsHostWindowCloaked(hwnd) && WindowPlatform::IsRectOnAnyScreen(windowRect);
 }
 
 bool CandidateCaretNeedsStableFollow(HWND hwnd, POINT caret)
@@ -168,7 +172,7 @@ bool CandidateCaretNeedsStableFollow(HWND hwnd, POINT caret)
     }
 
     POINT previous{g_last_placed_caret_x, g_last_placed_caret_y};
-    if (MonitorFromPoint(previous, MONITOR_DEFAULTTONEAREST) != MonitorFromPoint(caret, MONITOR_DEFAULTTONEAREST))
+    if (WindowPlatform::ScreenIndexForPoint(previous) != WindowPlatform::ScreenIndexForPoint(caret))
     {
         return true;
     }
@@ -253,8 +257,7 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
         // repaint what the newer one is about to repaint. Under load the worker
         // drains a backlog and posts several at once; painting every one of them
         // is what turns a queue stall into visible strobing.
-        MSG supersedingShow{};
-        if (PeekMessage(&supersedingShow, hwnd, WM_SHOW_MAIN_WINDOW, WM_SHOW_MAIN_WINDOW, PM_NOREMOVE))
+        if (HasPendingImeWindowMessage(hwnd, WM_SHOW_MAIN_WINDOW))
         {
             CAND_DIAG_LOGF(L"candidate-frame path=superseded");
             return 0;
@@ -972,10 +975,8 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
         break;
     }
 
-    case WM_DESTROY: {
-        PostQuitMessage(0);
-        break;
-    }
+    // macOS：参考实现在 WM_DESTROY 里 PostQuitMessage 结束 Server 的消息循环；这里的消息循环属于
+    // NSApplication（与 IMK 共用），候选窗宿主也不会被销毁，不退出。
     default:
         return DefWindowProc(hwnd, message, wParam, lParam);
     }

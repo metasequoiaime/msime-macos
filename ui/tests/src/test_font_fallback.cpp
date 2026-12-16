@@ -1,15 +1,15 @@
 #include "tests/includes/test_framework.h"
 #include "msimeui/Fonts.h"
 #include "msimeui/Layout.h"
-#include <dwrite_2.h>
-#include <wrl/client.h>
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/apple/AppleRef.h"
 #include <cwchar>
 
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace
 {
-class TextSource : public IDWriteTextAnalysisSource
+class TextSource : public CoreTextAnalysisSource
 {
   public:
     explicit TextSource(const wchar_t *text) : text_(text)
@@ -18,7 +18,7 @@ class TextSource : public IDWriteTextAnalysisSource
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **object) override
     {
         *object = nullptr;
-        if (iid != __uuidof(IUnknown) && iid != __uuidof(IDWriteTextAnalysisSource))
+        if (iid != __uuidof(IUnknown) && iid != __uuidof(CoreTextAnalysisSource))
             return E_NOINTERFACE;
         *object = this;
         return S_OK;
@@ -43,9 +43,9 @@ class TextSource : public IDWriteTextAnalysisSource
         *text = *length ? text_.c_str() : nullptr;
         return S_OK;
     }
-    DWRITE_READING_DIRECTION STDMETHODCALLTYPE GetParagraphReadingDirection() override
+    CORETEXT_READING_DIRECTION STDMETHODCALLTYPE GetParagraphReadingDirection() override
     {
-        return DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
+        return CORETEXT_READING_DIRECTION_LEFT_TO_RIGHT;
     }
     HRESULT STDMETHODCALLTYPE GetLocaleName(UINT32 position, UINT32 *length, const WCHAR **name) override
     {
@@ -54,7 +54,7 @@ class TextSource : public IDWriteTextAnalysisSource
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetNumberSubstitution(UINT32 position, UINT32 *length,
-                                                    IDWriteNumberSubstitution **substitution) override
+                                                    CoreTextNumberSubstitution **substitution) override
     {
         *length = static_cast<UINT32>(text_.size()) - position;
         *substitution = nullptr;
@@ -67,31 +67,31 @@ class TextSource : public IDWriteTextAnalysisSource
 
 std::wstring MappedFamily(const wchar_t *text, const std::vector<std::wstring> &families)
 {
-    ComPtr<IDWriteFactory> factory;
-    REQUIRE(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+    AppleRef<CoreTextFactory> factory;
+    REQUIRE(SUCCEEDED(CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                                           reinterpret_cast<IUnknown **>(factory.GetAddressOf()))));
-    ComPtr<IDWriteTextFormat> format;
+    AppleRef<CoreTextFormat> format;
     REQUIRE(
-        SUCCEEDED(factory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                            DWRITE_FONT_STRETCH_NORMAL, 16, L"en-us", &format)));
+        SUCCEEDED(factory->CreateTextFormat(L"Segoe UI", nullptr, CORETEXT_FONT_WEIGHT_NORMAL, CORETEXT_FONT_STYLE_NORMAL,
+                                            CORETEXT_FONT_STRETCH_NORMAL, 16, L"en-us", &format)));
     msimeui::ApplyFontFallback(factory.Get(), format.Get(), families);
-    ComPtr<IDWriteTextFormat1> format1;
+    AppleRef<CoreTextFormat1> format1;
     REQUIRE(SUCCEEDED(format.As(&format1)));
-    ComPtr<IDWriteFontFallback> fallback;
+    AppleRef<CoreTextFontFallback> fallback;
     REQUIRE(SUCCEEDED(format1->GetFontFallback(&fallback)));
     REQUIRE(fallback != nullptr);
     TextSource source(text);
     UINT32 mapped = 0;
     FLOAT scale = 0;
-    ComPtr<IDWriteFont> font;
+    AppleRef<CoreTextFont> font;
     REQUIRE(SUCCEEDED(fallback->MapCharacters(&source, 0, static_cast<UINT32>(wcslen(text)), nullptr, L"Segoe UI",
-                                              DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                              DWRITE_FONT_STRETCH_NORMAL, &mapped, &font, &scale)));
+                                              CORETEXT_FONT_WEIGHT_NORMAL, CORETEXT_FONT_STYLE_NORMAL,
+                                              CORETEXT_FONT_STRETCH_NORMAL, &mapped, &font, &scale)));
     REQUIRE(mapped > 0);
     REQUIRE(font != nullptr);
-    ComPtr<IDWriteFontFamily> family;
+    AppleRef<CoreTextFontFamily> family;
     REQUIRE(SUCCEEDED(font->GetFontFamily(&family)));
-    ComPtr<IDWriteLocalizedStrings> names;
+    AppleRef<CoreTextLocalizedStrings> names;
     REQUIRE(SUCCEEDED(family->GetFamilyNames(&names)));
     UINT32 index = 0;
     BOOL exists = FALSE;
@@ -108,11 +108,12 @@ TEST_CASE(font_fallback_respects_order_missing_fonts_and_system_fallback)
 {
     REQUIRE(MappedFamily(L"A", {L"MSIME nonexistent font", L"Arial", L"Courier New"}) == L"Arial");
     REQUIRE(MappedFamily(L"A", {L"Courier New", L"Arial"}) == L"Courier New");
-    REQUIRE(MappedFamily(L"\U0001F600", {L"Arial"}) == L"Segoe UI Emoji");
+    // macOS 的系统回退把彩色表情交给 Apple Color Emoji（参考实现是 Segoe UI Emoji）。
+    REQUIRE(MappedFamily(L"\U0001F600", {L"Arial"}) == L"Apple Color Emoji");
     REQUIRE(!MappedFamily(L"\u0627", {}).empty());
 
     // MapCharacters evaluates fallback mappings. Text layout itself checks the primary font first.
-    msimeui::TextBlock text(L"WWWiii", 16, D2D1::ColorF(0));
+    msimeui::TextBlock text(L"WWWiii", 16, Quartz::ColorF(0));
     text.SetFontFamily(L"Segoe UI");
     text.SetFallbackFontFamilies({});
     const auto primarySize = text.Measure({1000, 1000});

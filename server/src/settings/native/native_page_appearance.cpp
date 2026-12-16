@@ -5,10 +5,14 @@
 #include "msimeui/Fonts.h"
 #include "msimeui/Window.h"
 
-#include <commdlg.h>
-#include <d2d1.h>
-#include <dwrite.h>
-#include <wrl/client.h>
+#include "settings/mac/settings_dialogs_mac.h"
+#include "platform/mac/system_settings.h"
+
+#include <cmath>
+#include <optional>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/apple/AppleRef.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +28,7 @@ namespace native_settings
 {
 namespace
 {
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 // FALLBACK_CJK_FONTS + FALLBACK_ENGLISH_FONTS, used until the snapshot brings the
 // system font list.
@@ -53,11 +57,8 @@ std::vector<std::wstring> StringArray(const Json *value)
 
 bool SystemPrefersLight()
 {
-    DWORD value = 0;
-    DWORD size = sizeof(value);
-    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                        L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS &&
-           value != 0;
+    // macOS：注册表 AppsUseLightTheme → 系统外观（AppleInterfaceStyle）。
+    return msime::mac::IsSystemAppearanceLight();
 }
 
 // theme.ts resolveTheme(): a surface theme of dark/light wins, otherwise the global mode.
@@ -400,7 +401,7 @@ class FallbackFontEditor
 class ColorSwatch : public msimeui::Visual
 {
   public:
-    void SetColor(D2D1_COLOR_F color)
+    void SetColor(QUARTZ_COLOR_F color)
     {
         color_ = color;
         InvalidateVisual();
@@ -452,7 +453,7 @@ class ColorSwatch : public msimeui::Visual
     }
 
   private:
-    D2D1_COLOR_F color_ = Hex(0xE9E8E8);
+    QUARTZ_COLOR_F color_ = Hex(0xE9E8E8);
     std::function<void()> onClick_;
     bool pressed_ = false;
 };
@@ -578,21 +579,18 @@ VisualPtr BuildAppearancePage(PageContext &context)
         addRow(MakeRow(L"候选文字颜色", L"", colorControl));
         swatch->SetOnClick([model, host, swatchWeak = std::weak_ptr<ColorSwatch>(swatch)]() {
             const std::string current = model->GetString("appearance.cand_text_color", "auto");
-            D2D1_COLOR_F color{};
+            QUARTZ_COLOR_F color{};
             if (current == "auto" || !ParseCssColor(current, color))
                 color = ResolveLight(*model, "appearance.theme_cand") ? Hex(0x1A1A1A) : Hex(0xE9E8E8);
-            static COLORREF custom[16] = {};
-            CHOOSECOLORW dialog{sizeof(dialog)};
-            dialog.hwndOwner = host->Hwnd();
-            dialog.rgbResult =
-                RGB(static_cast<int>(std::lround(color.r * 255.0f)), static_cast<int>(std::lround(color.g * 255.0f)),
-                    static_cast<int>(std::lround(color.b * 255.0f)));
-            dialog.lpCustColors = custom;
-            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-            if (!ChooseColorW(&dialog))
+            // macOS：ChooseColorW → NSColorPanel（settings/mac/settings_dialogs_mac.h），关闭面板即确定。
+            const std::uint32_t initial = (static_cast<std::uint32_t>(std::lround(color.r * 255.0f)) << 16) |
+                                          (static_cast<std::uint32_t>(std::lround(color.g * 255.0f)) << 8) |
+                                          static_cast<std::uint32_t>(std::lround(color.b * 255.0f));
+            const std::optional<std::uint32_t> picked = settings_mac::ChooseColor(host->Hwnd(), initial);
+            if (!picked)
                 return;
-            const D2D1_COLOR_F chosen = {GetRValue(dialog.rgbResult) / 255.0f, GetGValue(dialog.rgbResult) / 255.0f,
-                                         GetBValue(dialog.rgbResult) / 255.0f, 1.0f};
+            const QUARTZ_COLOR_F chosen = {((*picked >> 16) & 0xFF) / 255.0f, ((*picked >> 8) & 0xFF) / 255.0f,
+                                           (*picked & 0xFF) / 255.0f, 1.0f};
             model->Update("appearance.cand_text_color", ToCssHex(chosen));
         });
         reset->SetOnClick([model]() { model->Update("appearance.cand_text_color", "auto"); });
@@ -634,7 +632,7 @@ VisualPtr BuildAppearancePage(PageContext &context)
             fallback->Sync(fallbacks, fontList);
 
             const std::string color = model->GetString("appearance.cand_text_color", "auto");
-            D2D1_COLOR_F parsed{};
+            QUARTZ_COLOR_F parsed{};
             const bool automatic = color == "auto" || !ParseCssColor(color, parsed);
             if (automatic)
                 parsed = ResolveLight(*model, "appearance.theme_cand") ? Hex(0x1A1A1A) : Hex(0xE9E8E8);

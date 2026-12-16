@@ -7,6 +7,7 @@
 #include "../providers/provider_registry.h"
 #include "../schemes/input_scheme.h"
 #include "../schemes/wubi_scheme.h"
+#include "../schemes/zhuyin_scheme.h"
 #include "../contracts/mid_sentence_helpcode.h"
 #include "../shuangpin/shuangpin_profile.h"
 #include <memory>
@@ -59,6 +60,8 @@ class ImeSession
     // 带 0~2 个辅码时，返回去掉辅码后的纯双拼（手动分隔符 ' 原样保留），否则返回空。开关关着、不是双拼、
     // 或 typed 不满足形状规则时同样返回空。只做一次独立查询，不动当前组合。
     std::optional<std::string> direct_helpcode_end_trigger_prefix(const std::string &typed);
+    // 同上，但不看引导键的开关：翻页键触发辅助码也要把直接辅助码的输入整理成纯双拼再接末尾段，与引导键各自独立。
+    std::optional<std::string> direct_helpcode_plain_prefix(const std::string &typed);
     void set_quanpin_helpcode_enabled(bool enabled);
     void set_quanpin_autocorrect_types(unsigned autocorrect_types);
     void set_fuzzy_pinyin_options(metasequoia::FuzzyPinyinOptions options)
@@ -89,6 +92,7 @@ class ImeSession
     void replace_wubi_raw_input(const std::string &raw_input, const std::string &raw_input_with_cases,
                                 bool literal_input = false);
     void replace_japanese_raw_input(const std::string &raw_input, const std::string &raw_input_with_cases);
+    void replace_zhuyin_raw_input(const std::string &raw_input, const std::string &raw_input_with_cases);
     // Writes back to whichever scheme is composing. Committing a pinyin answer out of a longer
     // mixed composition has to shorten the live composition, and the pinyin-shaped caller would
     // otherwise address a scheme that is not the active one and be ignored.
@@ -114,6 +118,11 @@ class ImeSession
     int cache_dynamic_candidate_for_current_request(const std::string &word, CandidateSource source);
     int apply_dynamic_candidate(const std::string &word, CandidateSource source);
     std::optional<WordItem> find_candidate(SchemeType scheme, const std::string &key, const std::string &value);
+    // 按词反查当前五笔版本的全码（候选注解用）。不查候选、不影响后续查询的状态，词不在码表时返回 nullopt。
+    std::optional<std::string> wubi_full_code_for_word(const std::string &word)
+    {
+        return provider_registry_.wubi_full_code_for_word(word);
+    }
 
     SchemeType current_scheme_type() const;
     const std::string &get_preedit() const;
@@ -124,6 +133,20 @@ class ImeSession
     {
         return wubi_scheme_ != nullptr && wubi_scheme_->has_complete_code();
     }
+    ZhuyinScheme *zhuyin_scheme() noexcept
+    {
+        return zhuyin_scheme_;
+    }
+    const ZhuyinScheme *zhuyin_scheme() const noexcept
+    {
+        return zhuyin_scheme_;
+    }
+    bool zhuyin_list_open() const noexcept
+    {
+        return zhuyin_scheme_ != nullptr && zhuyin_scheme_->list_open();
+    }
+    bool select_zhuyin_candidate(std::size_t index);
+    std::string take_zhuyin_committed();
     const std::vector<WordItem> &get_candidates() const;
     // 只判断还能不能展开首字母候选，不查库也不改候选；候选窗据此决定满页末页的下一页箭头。
     bool can_expand_initial_candidates() const;
@@ -158,7 +181,8 @@ class ImeSession
     void configure_quanpin_scheme(IInputScheme *scheme) const;
     // 换方案或改纠错开关时把掩码绑到当前方案上，和 bind_shuangpin_scheme 同一模式。
     void bind_quanpin_scheme();
-    std::unique_ptr<IInputScheme> create_scheme(SchemeType scheme_type) const;
+    void bind_zhuyin_scheme();
+    std::unique_ptr<IInputScheme> create_scheme(SchemeType scheme_type);
 
   private:
     ProviderRegistry provider_registry_;
@@ -183,4 +207,5 @@ class ImeSession
     metasequoia::WubiInputOptions wubi_options_;
     // Resolved when the scheme changes rather than on every keystroke.
     WubiScheme *wubi_scheme_ = nullptr;
+    ZhuyinScheme *zhuyin_scheme_ = nullptr;
 };

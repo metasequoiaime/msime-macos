@@ -8,8 +8,8 @@
 #include "msimeui/Layout.h"
 #include "msimeui/ScrollAxis.h"
 
-#include <dwrite.h>
-#include <wrl/client.h>
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/apple/AppleRef.h"
 
 #include <functional>
 #include <memory>
@@ -33,19 +33,19 @@ using msimeui::Thickness;
 // ---------------------------------------------------------------------------------
 // Drawing helpers shared by the controls and the pages.
 // ---------------------------------------------------------------------------------
-IDWriteFactory *DWriteFactory();
-D2D1_RECT_F ToD2D(const RectF &rect);
+CoreTextFactory *DWriteFactory();
+QUARTZ_RECT_F ToD2D(const RectF &rect);
 bool Contains(const RectF &rect, const PointF &point);
 RectF Inflate(const RectF &rect, float amount);
 RectF Deflate(const RectF &rect, const Thickness &thickness);
-void FillRect(msimeui::DeviceResources &dr, const RectF &rect, const D2D1_COLOR_F &color);
-void FillRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius, const D2D1_COLOR_F &color);
+void FillRect(msimeui::DeviceResources &dr, const RectF &rect, const QUARTZ_COLOR_F &color);
+void FillRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius, const QUARTZ_COLOR_F &color);
 // Stroke drawn inside `rect`, like a CSS border.
-void StrokeRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius, const D2D1_COLOR_F &color,
+void StrokeRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius, const QUARTZ_COLOR_F &color,
                    float width = 1.0f);
-void DrawLine(msimeui::DeviceResources &dr, PointF from, PointF to, const D2D1_COLOR_F &color, float width = 1.0f);
+void DrawLine(msimeui::DeviceResources &dr, PointF from, PointF to, const QUARTZ_COLOR_F &color, float width = 1.0f);
 // CSS `border-right + border-bottom` chevron rotated by `degrees` around its center.
-void DrawChevron(msimeui::DeviceResources &dr, PointF center, float size, float degrees, const D2D1_COLOR_F &color,
+void DrawChevron(msimeui::DeviceResources &dr, PointF center, float size, float degrees, const QUARTZ_COLOR_F &color,
                  float strokeWidth = 2.0f);
 // Wraps PushLayer for CSS `opacity` on a subtree. Pair with PopOpacity.
 void PushOpacity(msimeui::DeviceResources &dr, float opacity);
@@ -58,27 +58,27 @@ void DrawSvg(msimeui::DeviceResources &dr, const std::string &markup, const Rect
 class ScopedTextAntialias
 {
   public:
-    ScopedTextAntialias(msimeui::DeviceResources &dr, D2D1_TEXT_ANTIALIAS_MODE mode);
+    ScopedTextAntialias(msimeui::DeviceResources &dr, QUARTZ_TEXT_ANTIALIAS_MODE mode);
     ~ScopedTextAntialias();
     ScopedTextAntialias(const ScopedTextAntialias &) = delete;
     ScopedTextAntialias &operator=(const ScopedTextAntialias &) = delete;
 
   private:
-    ID2D1RenderTarget *target_ = nullptr;
-    D2D1_TEXT_ANTIALIAS_MODE previous_ = D2D1_TEXT_ANTIALIAS_MODE_DEFAULT;
+    QuartzRenderTarget *target_ = nullptr;
+    QUARTZ_TEXT_ANTIALIAS_MODE previous_ = QUARTZ_TEXT_ANTIALIAS_MODE_DEFAULT;
 };
 
 // Text style for a run of CSS text.
 struct TextStyle
 {
     float size = kFontBody;
-    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+    CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL;
     // Empty is the page font (UiFontFamily()).
     std::wstring family;
     // CSS line-height as a multiple of the font size; 0 is `normal`.
     float lineHeight = 0.0f;
     bool wrap = false;
-    DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING;
+    CORETEXT_TEXT_ALIGNMENT align = CORETEXT_TEXT_ALIGNMENT_LEADING;
     // -webkit-text-stroke width; the page uses 0.25px to fake a Medium weight.
     float stroke = 0.0f;
     float letterSpacing = 0.0f;
@@ -99,15 +99,15 @@ class TextLayout
         return style_;
     }
     // Layout for a maximum width (ignored for unwrapped text).
-    IDWriteTextLayout *Get(float maxWidth);
+    CoreTextLayout *Get(float maxWidth);
     SizeF Measure(float maxWidth);
-    void Draw(msimeui::DeviceResources &dr, PointF origin, const D2D1_COLOR_F &color, float maxWidth);
+    void Draw(msimeui::DeviceResources &dr, PointF origin, const QUARTZ_COLOR_F &color, float maxWidth);
 
   private:
     std::wstring text_;
     TextStyle style_;
     float width_ = -1.0f;
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout_;
+    msimeui::apple::AppleRef<CoreTextLayout> layout_;
 };
 
 // Width of single-line text, rounded up like a CSS box.
@@ -115,7 +115,7 @@ float MeasureTextWidth(const std::wstring &text, const TextStyle &style);
 float LineHeight(const TextStyle &style);
 // Draws single-line text vertically centered in `rect`, clipped to it.
 void DrawTextInRect(msimeui::DeviceResources &dr, const std::wstring &text, const TextStyle &style, const RectF &rect,
-                    const D2D1_COLOR_F &color, bool center = false);
+                    const QUARTZ_COLOR_F &color, bool center = false);
 
 // A color that eases to its new value, like a CSS `transition` on a color property.
 class ColorTransition
@@ -124,13 +124,13 @@ class ColorTransition
     ColorTransition() = default;
     explicit ColorTransition(double durationMs, msimeui::Easing easing = msimeui::Easing::Ease());
     // Snaps on the first call.
-    void SetTarget(const D2D1_COLOR_F &target, msimeui::Window *window);
+    void SetTarget(const QUARTZ_COLOR_F &target, msimeui::Window *window);
     // Value for this frame; asks the window for another frame while moving.
-    D2D1_COLOR_F Value(msimeui::Window *window);
+    QUARTZ_COLOR_F Value(msimeui::Window *window);
 
   private:
-    D2D1_COLOR_F from_ = {};
-    D2D1_COLOR_F to_ = {};
+    QUARTZ_COLOR_F from_ = {};
+    QUARTZ_COLOR_F to_ = {};
     msimeui::Tween progress_{1.0f};
     double durationMs_ = 200.0;
     msimeui::Easing easing_ = msimeui::Easing::Ease();
@@ -151,7 +151,7 @@ enum class TextRole
     Danger,    // --danger-text
     Custom,
 };
-D2D1_COLOR_F RoleColor(TextRole role);
+QUARTZ_COLOR_F RoleColor(TextRole role);
 
 class Label : public msimeui::Visual
 {
@@ -161,12 +161,12 @@ class Label : public msimeui::Visual
     void SetText(std::wstring text);
     const std::wstring &GetText() const;
     void SetRole(TextRole role);
-    void SetColor(D2D1_COLOR_F color);
+    void SetColor(QUARTZ_COLOR_F color);
     void SetStyle(TextStyle style);
     void SetOpacity(float opacity);
     // Pointer cursor and click handler, for link-like labels.
     void SetOnClick(std::function<void()> handler);
-    void SetHoverColor(D2D1_COLOR_F color);
+    void SetHoverColor(QUARTZ_COLOR_F color);
 
     SizeF Measure(const SizeF &availableSize) override;
     void Arrange(const RectF &finalRect) override;
@@ -180,8 +180,8 @@ class Label : public msimeui::Visual
   private:
     TextLayout layout_;
     TextRole role_ = TextRole::Primary;
-    D2D1_COLOR_F color_ = {};
-    D2D1_COLOR_F hoverColor_ = {};
+    QUARTZ_COLOR_F color_ = {};
+    QUARTZ_COLOR_F hoverColor_ = {};
     float opacity_ = 1.0f;
     std::function<void()> onClick_;
     bool hovered_ = false;
@@ -545,7 +545,7 @@ class CompactMenuScrollbar
     bool Leave();
 
     // `hotColor` while IsHot.
-    void Render(msimeui::DeviceResources &dr, const D2D1_COLOR_F &color, const D2D1_COLOR_F &hotColor) const;
+    void Render(msimeui::DeviceResources &dr, const QUARTZ_COLOR_F &color, const QUARTZ_COLOR_F &hotColor) const;
 
   private:
     msimeui::ScrollExtent Extent() const;
@@ -603,7 +603,7 @@ class Dropdown : public msimeui::Visual
         // Placeholder of the searchable box while it is empty.
         std::wstring placeholder;
         // font-weight inherited from the surrounding element (toggle label and menu items).
-        DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+        CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL;
     };
 
     Dropdown(std::vector<DropdownOption> options, Options settings);
@@ -786,9 +786,9 @@ class Button : public msimeui::Visual
     HCURSOR GetCursor() const override;
 
   private:
-    D2D1_COLOR_F FillColor() const;
-    D2D1_COLOR_F BorderColor() const;
-    D2D1_COLOR_F TextColor() const;
+    QUARTZ_COLOR_F FillColor() const;
+    QUARTZ_COLOR_F BorderColor() const;
+    QUARTZ_COLOR_F TextColor() const;
 
     std::wstring text_;
     ButtonKind kind_ = ButtonKind::Secondary;
@@ -961,7 +961,7 @@ class SvgImage : public msimeui::Visual
     SvgImage(std::string markup, float width, float height);
     void SetMarkup(std::string markup);
     // Draws `currentColor` and every fill in this color (alpha 0 keeps the markup).
-    void SetTint(std::function<D2D1_COLOR_F()> tint);
+    void SetTint(std::function<QUARTZ_COLOR_F()> tint);
     void SetOpacity(float opacity);
 
     SizeF Measure(const SizeF &availableSize) override;
@@ -971,11 +971,11 @@ class SvgImage : public msimeui::Visual
   private:
     std::string markup_;
     std::string tinted_;
-    D2D1_COLOR_F tintedFor_ = {};
+    QUARTZ_COLOR_F tintedFor_ = {};
     float width_ = 0.0f;
     float height_ = 0.0f;
     float opacity_ = 1.0f;
-    std::function<D2D1_COLOR_F()> tint_;
+    std::function<QUARTZ_COLOR_F()> tint_;
 };
 
 // Bitmap file (PNG/JPEG) drawn at a fixed size with high-quality scaling.
@@ -1003,5 +1003,5 @@ std::wstring AssetPath(const std::wstring &relativePath);
 // which is how the page turns its white icons dark in the light theme.
 std::string InvertSvgColors(const std::string &markup, float brightness);
 // Replaces `currentColor` and fill/stroke colors with `color`.
-std::string TintSvg(const std::string &markup, const D2D1_COLOR_F &color);
+std::string TintSvg(const std::string &markup, const QUARTZ_COLOR_F &color);
 } // namespace native_settings

@@ -1,7 +1,7 @@
 #pragma once
 
-// Windows cue playback remains in the platform host. Its miniaudio declarations
-// and implementation now come from the engine's VoiceCapture dependency.
+// Cue playback stays in the platform host. Its miniaudio declarations and implementation come
+// from the engine's VoiceCapture dependency (CoreAudio backend on macOS; mp3 via dr_mp3).
 
 #include <string>
 

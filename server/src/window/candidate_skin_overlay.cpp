@@ -33,7 +33,7 @@ void CandidateSkinOverlay::Render(msimeui::DeviceResources &deviceResources)
     {
         return;
     }
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -41,8 +41,8 @@ void CandidateSkinOverlay::Render(msimeui::DeviceResources &deviceResources)
     for (const Item &item : items_)
     {
         // 动图按动画时钟取当前帧，并把下一次换帧时间报给宿主。
-        D2D1_SIZE_F sourceSize = {};
-        ID2D1Bitmap *bitmap = deviceResources.GetImageFrame(item.path, &sourceSize);
+        QUARTZ_SIZE_F sourceSize = {};
+        QuartzBitmap *bitmap = deviceResources.GetImageFrame(item.path, &sourceSize);
         if (!bitmap || sourceSize.width <= 0.0f || sourceSize.height <= 0.0f)
         {
             continue;
@@ -101,8 +101,8 @@ void CandidateSkinOverlay::Render(msimeui::DeviceResources &deviceResources)
         const float drawHeight = sourceSize.height * scale;
         const float left = x + (width - drawWidth) * 0.5f;
         const float top = y + (height - drawHeight) * 0.5f;
-        const D2D1_RECT_F destination = D2D1::RectF(left, top, left + drawWidth, top + drawHeight);
-        const D2D1_RECT_F source = D2D1::RectF(0.0f, 0.0f, sourceSize.width, sourceSize.height);
-        target->DrawBitmap(bitmap, destination, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+        const QUARTZ_RECT_F destination = Quartz::RectF(left, top, left + drawWidth, top + drawHeight);
+        const QUARTZ_RECT_F source = Quartz::RectF(0.0f, 0.0f, sourceSize.width, sourceSize.height);
+        target->DrawBitmap(bitmap, destination, 1.0f, QUARTZ_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
     }
 }

@@ -8,9 +8,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <d2d1.h>
-#include <dwmapi.h>
-#include <windowsx.h>
+#include "msimeui/apple/QuartzGraphics.h"
+
+#include "msimeui/mac/HostWindow.h"
+#include "screen_coords.h"
 
 namespace msimeui
 {
@@ -20,15 +21,18 @@ POINT GetInitialWindowOrigin(int windowWidth, int windowHeight, WindowInitialPla
 {
     POINT origin = {CW_USEDEFAULT, CW_USEDEFAULT};
 
-    MONITORINFO monitorInfo = {};
-    monitorInfo.cbSize = sizeof(monitorInfo);
-    const HMONITOR monitor = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
-    if (!monitor || !GetMonitorInfoW(monitor, &monitorInfo))
+    // macOS：主屏（左上原点坐标里包含 (0,0) 的屏幕）去掉菜单栏和 Dock 的区域。
+    const msime::mac::ScreenRect work = msime::mac::WorkAreaForPoint(0.0, 0.0);
+    RECT workArea = {};
+    workArea.left = static_cast<LONG>(work.x);
+    workArea.top = static_cast<LONG>(work.y);
+    workArea.right = static_cast<LONG>(work.x + work.width);
+    workArea.bottom = static_cast<LONG>(work.y + work.height);
+    if (work.width <= 0 || work.height <= 0)
     {
         return origin;
     }
 
-    const RECT &workArea = monitorInfo.rcWork;
     const int workWidth = std::max(static_cast<int>(workArea.right - workArea.left), 0);
     const int workHeight = std::max(static_cast<int>(workArea.bottom - workArea.top), 0);
     const int clampedWidth = std::min(std::max(windowWidth, 0), workWidth);
@@ -52,7 +56,7 @@ POINT GetInitialWindowOrigin(int windowWidth, int windowHeight, WindowInitialPla
 
 Window::Window(std::wstring className, std::wstring title, int width, int height)
     : className_(std::move(className)), title_(std::move(title)), width_(width), height_(height),
-      instance_(GetModuleHandleW(nullptr))
+      instance_(nullptr)
 {
 }
 
@@ -60,39 +64,20 @@ Window::~Window() = default;
 
 bool Window::Create()
 {
-    HICON largeIcon = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
-                                                    GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
-    HICON smallIcon = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
-                                                    GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
-
-    WNDCLASSEXW windowClass = {};
-    windowClass.cbSize = sizeof(windowClass);
-    windowClass.lpfnWndProc = WindowProc;
-    windowClass.hInstance = instance_;
-    windowClass.hIcon = largeIcon;
-    windowClass.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    windowClass.hbrBackground = nullptr;
-    windowClass.lpszClassName = className_.c_str();
-    windowClass.hIconSm = smallIcon;
-    RegisterClassExW(&windowClass);
-
+    // Win32 的 RegisterClassExW + CreateWindowExW：macOS 上由宿主窗口层建 NSWindow / NSPanel，
+    // 消息照样经 WindowProc（WM_NCCREATE 的 lpCreateParams 是 this）。图标来自 app bundle，不需要设置。
     const POINT origin = GetInitialWindowOrigin(width_, height_, initialPlacement_, initialBottomMargin_);
-    hwnd_ = CreateWindowExW(extendedWindowStyle_, className_.c_str(), title_.c_str(), windowStyle_, origin.x, origin.y,
-                            width_, height_, nullptr, nullptr, instance_, this);
+    // 窗口比工作区还大时（参考实现的 demo 是 1500x1200 物理像素）缩到工作区里。
+    const msime::mac::ScreenRect work = msime::mac::WorkAreaForPoint(0.0, 0.0);
+    const int width = work.width > 0 ? std::min(width_, static_cast<int>(work.width)) : width_;
+    const int height = work.height > 0 ? std::min(height_, static_cast<int>(work.height)) : height_;
+    hwnd_ = mac::CreateHostWindow(extendedWindowStyle_, title_.c_str(), windowStyle_, origin.x, origin.y, width,
+                                  height, nullptr, WindowProc, this);
     if (hwnd_)
     {
         if (roundedCorners_)
         {
-            const DWM_WINDOW_CORNER_PREFERENCE preference = DWMWCP_ROUND;
-            DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
-        }
-        if (largeIcon)
-        {
-            SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(largeIcon));
-        }
-        if (smallIcon)
-        {
-            SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(smallIcon));
+            mac::SetHostCornerRadius(hwnd_, 8.0f);
         }
         StartCaretTimer();
     }
@@ -112,14 +97,14 @@ void Window::SetQuitOnDestroy(bool quit)
     quitOnDestroy_ = quit;
 }
 
-void Window::SetBackgroundColor(const D2D1_COLOR_F &color)
+void Window::SetBackgroundColor(const QUARTZ_COLOR_F &color)
 {
     backgroundColor_ = color;
     hasBackgroundColor_ = true;
     Invalidate();
 }
 
-void Window::SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE mode)
+void Window::SetTextAntialiasMode(QUARTZ_TEXT_ANTIALIAS_MODE mode)
 {
     textAntialiasMode_ = mode;
     Invalidate();
@@ -155,35 +140,8 @@ double Window::GetFrameTime() const
 
 double Window::NextFrameTimeMs() const
 {
-    const double now = NowMs();
-    if (!composition_)
-    {
-        return now;
-    }
-    // A composition swap chain shows the frame at the next vertical blank. Animating to
-    // that time instead of to when painting happened to start keeps the steps between
-    // frames even: the paint start wobbles by a few milliseconds after each DwmFlush,
-    // and at scrolling speed that is several pixels of judder.
-    DWM_TIMING_INFO timing = {};
-    timing.cbSize = sizeof(timing);
-    static const double frequency = [] {
-        LARGE_INTEGER value = {};
-        QueryPerformanceFrequency(&value);
-        return static_cast<double>(value.QuadPart);
-    }();
-    if (FAILED(DwmGetCompositionTimingInfo(nullptr, &timing)) || timing.qpcRefreshPeriod == 0 || frequency <= 0.0)
-    {
-        return now;
-    }
-    const double period = static_cast<double>(timing.qpcRefreshPeriod) * 1000.0 / frequency;
-    const double vblank = static_cast<double>(timing.qpcVBlank) * 1000.0 / frequency;
-    // qpcVBlank is the vertical blank the compositor is working towards, which may lie a
-    // period or two ahead; only its place on the refresh grid matters here.
-    if (period < 2.0 || period > 100.0 || std::fabs(vblank - now) > 1000.0)
-    {
-        return now;
-    }
-    return vblank + std::ceil((now - vblank) / period) * period;
+    // macOS：视图的 drawRect: 已经跟着显示刷新（Core Animation 的提交）走，帧时间就取开始绘制的时刻。
+    return NowMs();
 }
 
 void Window::RefreshHover()
@@ -286,15 +244,7 @@ int Window::Run(int nCmdShow)
 {
     ShowWindow(hwnd_, nCmdShow);
     UpdateWindow(hwnd_);
-
-    MSG msg = {};
-    while (GetMessageW(&msg, nullptr, 0, 0))
-    {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-
-    return static_cast<int>(msg.wParam);
+    return mac::RunMessageLoop();
 }
 
 HWND Window::GetHandle() const
@@ -337,7 +287,8 @@ float Window::GetDpi() const
     {
         return dpiOverride_;
     }
-    return hwnd_ ? static_cast<float>(GetDpiForWindow(hwnd_)) : 96.0f;
+    // 逻辑坐标就是 point，DPI 一律按 96（docs/PORTING.md）；Retina 的倍率由 CoreGraphics 处理。
+    return 96.0f;
 }
 
 PointF Window::ClientPixelsToDips(const POINT &point) const
@@ -692,15 +643,12 @@ LRESULT Window::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 
 void Window::OnPaint()
 {
-    PAINTSTRUCT paint = {};
-    BeginPaint(hwnd_, &paint);
-
     painting_ = true;
     animationRequested_ = false;
     frameTimeMs_ = NextFrameTimeMs();
     if (composition_ ? deviceResources_.EnsureForComposition(hwnd_) : deviceResources_.EnsureForWindow(hwnd_))
     {
-        ID2D1RenderTarget *target = deviceResources_.GetRenderTarget();
+        QuartzRenderTarget *target = deviceResources_.GetRenderTarget();
         deviceResources_.BeginFrame();
         target->BeginDraw();
         target->SetTextAntialiasMode(textAntialiasMode_);
@@ -719,7 +667,7 @@ void Window::OnPaint()
         {
             hr = deviceResources_.Present();
         }
-        if (hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+        if (hr == QUARTZERR_RECREATE_TARGET || hr == QUARTZERR_DEVICE_REMOVED || hr == QUARTZERR_DEVICE_RESET)
         {
             deviceResources_.DiscardTarget();
         }
@@ -730,7 +678,6 @@ void Window::OnPaint()
     }
     painting_ = false;
 
-    EndPaint(hwnd_, &paint);
     // Animated images change at their own frame times, far apart compared with the display
     // rate, so they get a one-shot timer for the next change instead of a frame loop.
     const auto imageDeadline = deviceResources_.GetNextAnimationDeadline();
@@ -748,13 +695,7 @@ void Window::OnPaint()
     }
     if (animationRequested_)
     {
-        // The HWND target presents in step with the display; a composition swap chain
-        // does not, so wait for the next composition to pace the animation at the
-        // refresh rate instead of spinning.
-        if (composition_)
-        {
-            DwmFlush();
-        }
+        // InvalidateRect 在绘制中会推迟到下一轮，下一帧跟着显示刷新到来。
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
 }

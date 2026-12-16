@@ -104,7 +104,7 @@ class ModelDownloader
     bool Import(const std::filesystem::path &source);
 
     // 弹出系统「打开文件」对话框，取消时返回空路径。须在 UI 线程调用。
-    std::filesystem::path PromptForFile(HWND owner) const;
+    std::filesystem::path PromptForFile(HWND owner) const; // macOS：NSOpenPanel，owner 被忽略
 
     // 删除模型目录。下载或导入中拒绝。文件被占用且 spec.deferred_delete 时留删除标记并返回 true。
     bool Delete();

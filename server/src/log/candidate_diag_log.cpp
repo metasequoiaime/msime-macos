@@ -2,7 +2,12 @@
 
 #include <windows.h>
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -10,6 +15,8 @@
 #include "config/ime_config.h"
 #include "diagnostic_log_naming.h"
 #include "msime_version.h"
+#include "platform/mac/app_paths.h"
+#include "platform/mac/string_convert.h"
 #include "utils/common_utils.h"
 
 namespace
@@ -40,15 +47,22 @@ std::wstring EnsureDirectory(const std::wstring &path)
 {
     if (path.empty())
         return {};
-    if (!CreateDirectoryW(path.c_str(), nullptr))
-    {
-        if (GetLastError() != ERROR_ALREADY_EXISTS)
-            return {};
-        const DWORD attributes = GetFileAttributesW(path.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
-            return {};
-    }
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path), ec);
+    if (!std::filesystem::is_directory(std::filesystem::path(path), ec))
+        return {};
     return path;
+}
+
+std::wstring JoinPath(const std::wstring &directory, const std::wstring &name)
+{
+    return (std::filesystem::path(directory) / std::filesystem::path(name)).wstring();
+}
+
+bool PathExists(const std::wstring &path)
+{
+    struct stat info{};
+    return ::lstat(msime::text::WideToUtf8(path).c_str(), &info) == 0;
 }
 
 const std::wstring &ResolveLogDirectoryUnlocked()
@@ -57,10 +71,12 @@ const std::wstring &ResolveLogDirectoryUnlocked()
         return g_log_directory;
     g_directory_resolved = true;
 
-    // The data directory follows the location picked during setup, so the logs
-    // stay next to the dictionaries instead of in the user's own folders. It is
-    // deliberately not the Desktop: that folder belongs to the user, may be
-    // synced to OneDrive and hides when it is redirected.
+    // macOS：日志按 docs/PORTING.md 写到 ~/Library/Logs/MetasequoiaIME（「控制台」app 直接可见）。
+    // 参考实现放在数据目录的 logs 下（跟随安装时选的位置）；这里把它降为后备。
+    g_log_directory = EnsureDirectory(DiagnosticLogNaming::DefaultDirectory());
+    if (!g_log_directory.empty())
+        return g_log_directory;
+
     const std::wstring data_directory = CommonUtils::get_ime_data_path_w();
     if (!data_directory.empty())
     {
@@ -74,26 +90,22 @@ const std::wstring &ResolveLogDirectoryUnlocked()
 
     // An offline redirected profile can leave the data directory unavailable;
     // diagnostics must still land somewhere the user can find and send.
-    wchar_t temp_path[MAX_PATH]{};
-    const DWORD temp_length = GetTempPathW(MAX_PATH, temp_path);
-    if (temp_length != 0 && temp_length < MAX_PATH)
-        g_log_directory = EnsureDirectory(std::wstring(temp_path) + L"metasequoiaime-logs");
+    g_log_directory = EnsureDirectory((msime::mac::TemporaryDirectory() / "metasequoiaime-logs").wstring());
     return g_log_directory;
 }
 
 bool RotateIfOversizedUnlocked(const std::wstring &path)
 {
-    WIN32_FILE_ATTRIBUTE_DATA attributes{};
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attributes))
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(std::filesystem::path(path), ec);
+    if (ec)
         return false;
-    const unsigned long long size =
-        (static_cast<unsigned long long>(attributes.nFileSizeHigh) << 32) | attributes.nFileSizeLow;
     if (size < kMaxLogBytes)
         return false;
 
     const std::wstring previous = path + L".1";
-    DeleteFileW(previous.c_str());
-    return MoveFileW(path.c_str(), previous.c_str()) != FALSE;
+    // rename(2) 直接替换旧的 .1，等价于参考实现的 DeleteFileW + MoveFileW。
+    return MoveFileExW(path.c_str(), previous.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
 }
 
 std::wstring Timestamp()
@@ -101,7 +113,7 @@ std::wstring Timestamp()
     SYSTEMTIME now{};
     GetLocalTime(&now);
     wchar_t buffer[40]{};
-    swprintf_s(buffer, L"%04u-%02u-%02u %02u:%02u:%02u.%03u", static_cast<unsigned>(now.wYear),
+    std::swprintf(buffer, std::size(buffer), L"%04u-%02u-%02u %02u:%02u:%02u.%03u", static_cast<unsigned>(now.wYear),
                static_cast<unsigned>(now.wMonth), static_cast<unsigned>(now.wDay), static_cast<unsigned>(now.wHour),
                static_cast<unsigned>(now.wMinute), static_cast<unsigned>(now.wSecond),
                static_cast<unsigned>(now.wMilliseconds));
@@ -114,20 +126,21 @@ void AppendRecordUnlocked(const std::wstring &path, const std::wstring &line)
                                 std::to_wstring(GetCurrentThreadId()) + L"] " + line + L"\r\n";
     const std::string utf8 = wstring_to_string(record);
 
-    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
+    // CreateFileW(FILE_APPEND_DATA, OPEN_ALWAYS) 的对应物：O_APPEND 保证两个进程同时写也不会互相覆盖。
+    const std::string native = msime::text::WideToUtf8(path);
+    const int fd = ::open(native.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    const bool created = fd >= 0;
+    const int file = created ? fd : ::open(native.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
+    if (file < 0)
         return;
-    if (GetLastError() != ERROR_ALREADY_EXISTS)
+    if (created)
     {
         const char bom[] = "\xEF\xBB\xBF";
-        DWORD written = 0;
-        WriteFile(file, bom, 3, &written, nullptr);
+        (void)::write(file, bom, 3);
     }
 
-    DWORD written = 0;
-    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    CloseHandle(file);
+    (void)::write(file, utf8.data(), utf8.size());
+    ::close(file);
 }
 
 std::wstring SessionHeaderLine()
@@ -144,20 +157,18 @@ std::wstring SessionHeaderLine()
 // removing one would silently restart that session's file.
 void PruneOldLogsUnlocked(const std::wstring &directory)
 {
-    WIN32_FIND_DATAW entry{};
-    const std::wstring pattern = directory + L"\\" + DiagnosticLogNaming::kFilePrefix + L"*";
-    HANDLE find = FindFirstFileW(pattern.c_str(), &entry);
-    if (find == INVALID_HANDLE_VALUE)
-        return;
-
     std::vector<std::wstring> names;
-    do
+    std::error_code ec;
+    for (const auto &entry : std::filesystem::directory_iterator(std::filesystem::path(directory), ec))
     {
-        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+        std::error_code type_error;
+        if (entry.is_directory(type_error))
             continue;
-        names.emplace_back(entry.cFileName);
-    } while (FindNextFileW(find, &entry));
-    FindClose(find);
+        const std::wstring name = entry.path().filename().wstring();
+        if (name.rfind(DiagnosticLogNaming::kFilePrefix, 0) != 0)
+            continue;
+        names.push_back(name);
+    }
 
     // The current file is not on disk yet when a channel opens, so leaving one
     // slot for it keeps the folder at the budget after the first write.
@@ -169,7 +180,7 @@ void PruneOldLogsUnlocked(const std::wstring &directory)
     {
         if (excess == 0)
             break;
-        const std::wstring path = directory + L"\\" + name;
+        const std::wstring path = JoinPath(directory, name);
         if (path == g_server_channel.path || path == g_tsf_channel.path)
             continue;
         if (DeleteFileW(path.c_str()))
@@ -191,8 +202,8 @@ std::wstring ResolveChannelPathUnlocked(ChannelState &state, const wchar_t *chan
     GetLocalTime(&now);
     for (unsigned sequence = 1; sequence <= kMaxNameAttempts; ++sequence)
     {
-        const std::wstring candidate = directory + L"\\" + DiagnosticLogNaming::FileNameFor(channel, now, sequence);
-        if (GetFileAttributesW(candidate.c_str()) == INVALID_FILE_ATTRIBUTES)
+        const std::wstring candidate = JoinPath(directory, DiagnosticLogNaming::FileNameFor(channel, now, sequence));
+        if (!PathExists(candidate))
         {
             state.path = candidate;
             break;

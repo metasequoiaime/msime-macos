@@ -5,27 +5,12 @@
 #include <mutex>
 #include <string>
 
-#include <dwrite.h>
-#include <wrl/client.h>
-
-using Microsoft::WRL::ComPtr;
+#include "platform/mac/fonts.h"
+#include "platform/mac/string_convert.h"
 
 namespace
 {
 constexpr wchar_t kCaretMarker = L'\uE000';
-
-ComPtr<IDWriteFactory> SharedDWriteFactory()
-{
-    static std::mutex mutex;
-    static ComPtr<IDWriteFactory> factory;
-    std::lock_guard<std::mutex> lock(mutex);
-    if (!factory)
-    {
-        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                            reinterpret_cast<IUnknown **>(factory.GetAddressOf()));
-    }
-    return factory;
-}
 
 double FallbackGlyphWidth(const std::wstring &text, float fontSizePx)
 {
@@ -36,43 +21,21 @@ double FallbackGlyphWidth(const std::wstring &text, float fontSizePx)
     return static_cast<double>(text.size()) * static_cast<double>(fontSizePx) * 0.92;
 }
 
+// macOS：参考实现用 DirectWrite 的 IDWriteTextLayout 量宽度（widthIncludingTrailingWhitespace），
+// 这里换成 CoreText 的 CTLine（platform/mac/fonts.h）。默认字体从 Microsoft YaHei 换成 PingFang SC。
 double MeasureTextWidthDip(const std::wstring &text, const std::wstring &fontFamily, float fontSizePx)
 {
     if (text.empty() || fontSizePx <= 0.0f)
     {
         return 0.0;
     }
-    const ComPtr<IDWriteFactory> factory = SharedDWriteFactory();
-    if (!factory)
+    const std::string family = fontFamily.empty() ? std::string("PingFang SC") : msime::text::WideToUtf8(fontFamily);
+    const double width = msime::mac::fonts::MeasureTextWidth(text, family, static_cast<double>(fontSizePx));
+    if (width < 0.0)
     {
         return FallbackGlyphWidth(text, fontSizePx);
     }
-
-    const std::wstring family = fontFamily.empty() ? std::wstring(L"Microsoft YaHei") : fontFamily;
-    ComPtr<IDWriteTextFormat> format;
-    if (FAILED(factory->CreateTextFormat(family.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                         DWRITE_FONT_STRETCH_NORMAL, fontSizePx, L"en-us", &format)) ||
-        !format)
-    {
-        return FallbackGlyphWidth(text, fontSizePx);
-    }
-
-    ComPtr<IDWriteTextLayout> layout;
-    const float layoutWidth = 8192.0f;
-    const float layoutHeight = fontSizePx * 4.0f;
-    if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.Get(), layoutWidth,
-                                         layoutHeight, &layout)) ||
-        !layout)
-    {
-        return FallbackGlyphWidth(text, fontSizePx);
-    }
-
-    DWRITE_TEXT_METRICS metrics{};
-    if (FAILED(layout->GetMetrics(&metrics)))
-    {
-        return FallbackGlyphWidth(text, fontSizePx);
-    }
-    return static_cast<double>(metrics.widthIncludingTrailingWhitespace);
+    return width;
 }
 
 double ClampPositive(double value, double cap)

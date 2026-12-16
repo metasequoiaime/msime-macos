@@ -16,12 +16,12 @@ using skinpreview::FlushCard;
 const char *const kToolbarItems[6] = {"fullwidth", "punctuation",     "character_set",
                                       "emoji",     "screen_keyboard", "settings"};
 
-D2D1_COLOR_F DividerColor()
+QUARTZ_COLOR_F DividerColor()
 {
     return CurrentPalette().divider;
 }
 
-D2D1_COLOR_F BorderColor()
+QUARTZ_COLOR_F BorderColor()
 {
     return CurrentPalette().border;
 }
@@ -41,9 +41,9 @@ std::shared_ptr<Label> PreviewLabel(float marginBottom)
     return label;
 }
 
-D2D1_COLOR_F ParseTextOverride(const std::string &value)
+QUARTZ_COLOR_F ParseTextOverride(const std::string &value)
 {
-    D2D1_COLOR_F color = {};
+    QUARTZ_COLOR_F color = {};
     if (value.empty() || value == "auto" || !ParseCssColor(value, color))
         return {};
     return color;
@@ -80,15 +80,15 @@ class RequiredOption : public msimeui::Visual
         const RectF box = {bounds_.x + 4.0f + 4.0f, bounds_.y + (bounds_.height - 24.0f) * 0.5f + 3.0f, 18.0f, 18.0f};
         PushOpacity(dr, 0.72f);
         FillRounded(dr, box, 2.0f, p.checkboxChecked);
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        if (ID2D1SolidColorBrush *white = dr.GetSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f)))
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        if (QuartzSolidColorBrush *white = dr.GetSolidColorBrush(Quartz::ColorF(1.0f, 1.0f, 1.0f, 1.0f)))
         {
-            D2D1_MATRIX_3X2_F previous;
+            QUARTZ_MATRIX_3X2_F previous;
             target->GetTransform(&previous);
-            target->SetTransform(D2D1::Matrix3x2F::Rotation(45.0f) *
-                                 D2D1::Matrix3x2F::Translation(box.x + 9.0f, box.y + 8.5f) * previous);
-            target->FillRectangle(D2D1::RectF(1.0f, -5.5f, 3.0f, 5.5f), white);
-            target->FillRectangle(D2D1::RectF(-3.0f, 3.5f, 3.0f, 5.5f), white);
+            target->SetTransform(Quartz::Matrix3x2F::Rotation(45.0f) *
+                                 Quartz::Matrix3x2F::Translation(box.x + 9.0f, box.y + 8.5f) * previous);
+            target->FillRectangle(Quartz::RectF(1.0f, -5.5f, 3.0f, 5.5f), white);
+            target->FillRectangle(Quartz::RectF(-3.0f, 3.5f, 3.0f, 5.5f), white);
             target->SetTransform(previous);
         }
         PopOpacity(dr);

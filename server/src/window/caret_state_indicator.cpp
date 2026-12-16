@@ -6,6 +6,11 @@
 #include "utils/window_utils.h"
 #include "window/small_windows.h"
 #include "window/candidate_skin_palette.h"
+#include "window/mac/window_platform_mac.h"
+
+#include "msimeui/apple/AppleRef.h"
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/apple/QuartzGraphics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -92,11 +97,7 @@ bool PositionWindow(HWND hwnd, POINT caret, bool topmost, bool show)
     const int caretLineHeight = PixelSize(kCaretLineHeightDip, g_state.dpi);
 
     RECT work{};
-    MONITORINFO info{sizeof(info)};
-    const HMONITOR monitor = MonitorFromPoint(caret, MONITOR_DEFAULTTONEAREST);
-    if (monitor && GetMonitorInfoW(monitor, &info))
-        work = info.rcWork;
-    else
+    if (!WindowPlatform::ScreenAreasForPoint(caret, nullptr, &work))
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
 
     const std::string &position = GetConfiguredCaretStateIndicatorPosition();
@@ -118,9 +119,21 @@ bool PositionWindow(HWND hwnd, POINT caret, bool topmost, bool show)
     return SetWindowPos(hwnd, insertAfter, x, *y, width, height, flags) != FALSE;
 }
 
-void DrawSlot(HDC dc, const wchar_t *text, int length, RECT rect)
+using msimeui::apple::AppleRef;
+
+QUARTZ_COLOR_F ColorFromColorRef(COLORREF color)
 {
-    DrawTextW(dc, text, length, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    return QUARTZ_COLOR_F{static_cast<float>(color & 0xFF) / 255.0f, static_cast<float>((color >> 8) & 0xFF) / 255.0f,
+                          static_cast<float>((color >> 16) & 0xFF) / 255.0f, 1.0f};
+}
+
+// GDI 的 DrawTextW(DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX) 的对应物。
+void DrawSlot(QuartzRenderTarget *target, CoreTextFormat *format, QuartzBrush *brush, const wchar_t *text, int length,
+              RECT rect)
+{
+    const QUARTZ_RECT_F layout{static_cast<float>(rect.left), static_cast<float>(rect.top),
+                               static_cast<float>(rect.right), static_cast<float>(rect.bottom)};
+    target->DrawText(text, static_cast<UINT32>(length), format, &layout, brush);
 }
 } // namespace
 
@@ -168,25 +181,63 @@ bool HandleTimer(HWND hwnd, WPARAM timerId)
     return true;
 }
 
-void Paint(HWND hwnd, HDC dc)
+void Paint(HWND hwnd)
 {
     RECT rc{};
     GetClientRect(hwnd, &rc);
     const CandidateSkinPalette palette =
         g_paletteCache.valid ? g_paletteCache.palette : ResolveCandidateSkinPalette("fluent", false, "auto");
-    HBRUSH background = CreateSolidBrush(FlattenCandidateColor(palette.surface, palette.surface));
-    FillRect(dc, &rc, background);
-    DeleteObject(background);
-    HBRUSH border = CreateSolidBrush(FlattenCandidateColor(palette.border, palette.surface));
-    FrameRect(dc, &rc, border);
-    DeleteObject(border);
 
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, FlattenCandidateColor(palette.text, palette.surface));
-    HFONT font =
-        CreateFontW(-PixelSize(kFontSizeDip, g_state.dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                    OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
-    const HGDIOBJ previousFont = font ? SelectObject(dc, font) : nullptr;
+    // macOS：GDI（FillRect / FrameRect / DrawTextW）换成 Quartz 窗口渲染目标；颜色仍先按 GDI 的方式压平成不透明色，
+    // 与参考实现一致。工厂与文本格式跨帧复用，渲染目标每帧现建（只在 drawRect: 期间有效）。
+    static AppleRef<QuartzFactory> factory;
+    static AppleRef<CoreTextFactory> textFactory;
+    static AppleRef<CoreTextFormat> textFormat;
+    static UINT textFormatDpi = 0;
+    if (!factory && FAILED(QuartzCreateFactory(QUARTZ_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf())))
+        return;
+    if (!textFactory && FAILED(CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
+                                                     reinterpret_cast<IUnknown **>(textFactory.GetAddressOf()))))
+        return;
+    if (!textFormat || textFormatDpi != g_state.dpi)
+    {
+        textFormat.Reset();
+        if (FAILED(textFactory->CreateTextFormat(L"Microsoft YaHei UI", nullptr, CORETEXT_FONT_WEIGHT_NORMAL,
+                                                 CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL,
+                                                 static_cast<FLOAT>(PixelSize(kFontSizeDip, g_state.dpi)), L"zh-cn",
+                                                 textFormat.GetAddressOf())))
+            return;
+        textFormat->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_CENTER);
+        textFormat->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
+        textFormat->SetWordWrapping(CORETEXT_WORD_WRAPPING_NO_WRAP);
+        textFormatDpi = g_state.dpi;
+    }
+    AppleRef<QuartzHwndRenderTarget> target;
+    if (FAILED(factory->CreateHwndRenderTarget(
+            Quartz::RenderTargetProperties(),
+            Quartz::HwndRenderTargetProperties(hwnd, Quartz::SizeU(static_cast<UINT32>((std::max)(rc.right, LONG{1})),
+                                                                   static_cast<UINT32>((std::max)(rc.bottom, LONG{1})))),
+            target.GetAddressOf())))
+        return;
+
+    AppleRef<QuartzSolidColorBrush> background;
+    AppleRef<QuartzSolidColorBrush> border;
+    AppleRef<QuartzSolidColorBrush> text;
+    target->CreateSolidColorBrush(ColorFromColorRef(FlattenCandidateColor(palette.surface, palette.surface)),
+                                  background.GetAddressOf());
+    target->CreateSolidColorBrush(ColorFromColorRef(FlattenCandidateColor(palette.border, palette.surface)),
+                                  border.GetAddressOf());
+    target->CreateSolidColorBrush(ColorFromColorRef(FlattenCandidateColor(palette.text, palette.surface)),
+                                  text.GetAddressOf());
+    if (!background || !border || !text)
+        return;
+
+    target->BeginDraw();
+    const QUARTZ_RECT_F full{0.0f, 0.0f, static_cast<float>(rc.right), static_cast<float>(rc.bottom)};
+    target->FillRectangle(&full, background.Get());
+    // FrameRect：内侧 1 像素的边框。
+    const QUARTZ_RECT_F frame{0.5f, 0.5f, static_cast<float>(rc.right) - 0.5f, static_cast<float>(rc.bottom) - 0.5f};
+    target->DrawRectangle(&frame, border.Get(), 1.0f);
 
     const FanyImeUi::CaretStateBadge &badge = g_state.badge;
     if (badge.HasModeSlot())
@@ -197,17 +248,15 @@ void Paint(HWND hwnd, HDC dc)
         RECT textRect = rc;
         textRect.right =
             (std::max)(rc.left, modeRect.left - PixelSize(FanyImeUi::kCaretStatePunctuationModeGapDip, g_state.dpi));
-        DrawSlot(dc, badge.text.c_str(), static_cast<int>(badge.text.size()), textRect);
-        DrawSlot(dc, &badge.mode, 1, modeRect);
+        DrawSlot(target.Get(), textFormat.Get(), text.Get(), badge.text.c_str(), static_cast<int>(badge.text.size()),
+                 textRect);
+        DrawSlot(target.Get(), textFormat.Get(), text.Get(), &badge.mode, 1, modeRect);
     }
     else
     {
-        DrawSlot(dc, badge.text.c_str(), static_cast<int>(badge.text.size()), rc);
+        DrawSlot(target.Get(), textFormat.Get(), text.Get(), badge.text.c_str(), static_cast<int>(badge.text.size()),
+                 rc);
     }
-
-    if (previousFont)
-        SelectObject(dc, previousFont);
-    if (font)
-        DeleteObject(font);
+    target->EndDraw();
 }
 } // namespace CaretStateIndicator

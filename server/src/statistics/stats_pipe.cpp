@@ -2,16 +2,17 @@
 
 #include "config/ime_config.h"
 #include "engine/contracts/windows_ipc.h"
-#include "ipc/event_listener.h"
-#include "ipc/ipc.h"
 #include "log/candidate_diag_log.h"
 #include "statistics/stats_aggregate.h"
 #include "statistics/stats_candidate_capture.h"
 #include "statistics/stats_frames.h"
 #include "statistics/stats_store.h"
 #include "utils/common_utils.h"
+#include "utils/serial_task_runner.h"
 
 #include <Windows.h>
+#include <bsm/audit.h>
+#include <unistd.h>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -21,11 +22,6 @@ namespace MsimeStats
 {
 namespace
 {
-// A client that connects and never writes must not hold the single listener
-// instance forever. The DLL writes immediately after connecting, so a couple of
-// seconds is generous; the TSF diagnostic listener uses the same bound.
-constexpr auto kStatsPipeReadTimeout = std::chrono::seconds(2);
-
 // Opened lazily via EnsureStatsStoreOpen (stats_candidate_capture.cpp) on the
 // first valid frame received while recording is enabled. With the switch off
 // no database file is ever created, which is the observable half of the
@@ -35,10 +31,11 @@ constexpr auto kStatsPipeReadTimeout = std::chrono::seconds(2);
 // applications counts as continuous activity, matching the standalone tool.
 Accumulator g_stats_accumulator;
 
-bool WaitForStatsPipeClient(HANDLE pipe)
+// 原来的管道监听线程：帧按到达顺序逐个处理，累加器只在这条线程上碰。
+SerialTaskRunner &StatsRunner()
 {
-    const BOOL connected = ConnectNamedPipe(pipe, nullptr);
-    return connected || GetLastError() == ERROR_PIPE_CONNECTED;
+    static SerialTaskRunner *runner = new SerialTaskRunner(true);
+    return *runner;
 }
 
 // The config reader already falls back to forever for a missing or invalid
@@ -70,28 +67,8 @@ void RunRetentionAfterWrite(Store &store)
     }
 }
 
-void ProcessStatsFrame(HANDLE pipe, const uint8_t *data, DWORD size)
+void ProcessStatsEvents(const std::vector<FanyImeStatsEvent> &events, uint32_t dropped_count)
 {
-    FanyImeStatsBatchHeader header{};
-    std::vector<FanyImeStatsEvent> events;
-    FrameError error = DecodeFrame(data, size, header, events);
-    ULONG client_process_id = 0;
-    if (error == FrameError::None && GetNamedPipeClientProcessId(pipe, &client_process_id))
-    {
-        error = ValidateFrameSource(header, client_process_id);
-    }
-    else if (error == FrameError::None)
-    {
-        // Without the client pid the claimed source cannot be verified, so the
-        // strict path rejects the frame instead of trusting the header.
-        error = FrameError::SourceProcessMismatch;
-    }
-    if (error != FrameError::None)
-    {
-        DIAG_LOGF(L"stats: dropped frame: {}", string_to_wstring(FrameErrorToString(error)));
-        return;
-    }
-
     // The switch can be flipped from the settings page at any time. Reloading
     // per frame matches the other pipe threads and bounds the delay to one
     // frame; a discarded frame never reaches the database.
@@ -101,12 +78,11 @@ void ProcessStatsFrame(HANDLE pipe, const uint8_t *data, DWORD size)
         return;
     }
 
-    if (header.dropped_count != 0)
+    if (dropped_count != 0)
     {
-        // Loss happened inside the DLL and cannot be attributed to a calendar
+        // Loss happened inside the front end and cannot be attributed to a calendar
         // day, so it is only reported. There is no text in this message.
-        DIAG_LOGF(L"stats: frame from pid {} reports {} dropped events", header.source_process_id,
-                  header.dropped_count);
+        DIAG_LOGF(L"stats: frame from pid {} reports {} dropped events", GetCurrentProcessId(), dropped_count);
     }
 
     if (events.empty())
@@ -135,74 +111,49 @@ void ProcessStatsFrame(HANDLE pipe, const uint8_t *data, DWORD size)
 
 uint32_t CurrentStatsSessionId()
 {
-    DWORD session_id = 0;
-    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session_id))
+    auditinfo_addr_t info{};
+    if (getaudit_addr(&info, sizeof(info)) != 0)
     {
         return 0;
     }
-    return static_cast<uint32_t>(session_id);
+    return static_cast<uint32_t>(info.ai_asid);
+}
+
+bool SubmitStatsFrame(const uint8_t *data, size_t size)
+{
+    FanyImeStatsBatchHeader header{};
+    std::vector<FanyImeStatsEvent> events;
+    FrameError error = DecodeFrame(data, size, header, events);
+    if (error == FrameError::None)
+    {
+        // 原来比对的是 GetNamedPipeClientProcessId；进程内交帧时对端就是本进程。
+        error = ValidateFrameSource(header, GetCurrentProcessId());
+    }
+    if (error != FrameError::None)
+    {
+        DIAG_LOGF(L"stats: dropped frame: {}", string_to_wstring(FrameErrorToString(error)));
+        return false;
+    }
+    SubmitStatsEvents(std::move(events), header.dropped_count);
+    return true;
+}
+
+void SubmitStatsEvents(std::vector<FanyImeStatsEvent> events, uint32_t dropped_count)
+{
+    StatsRunner().Post([events = std::move(events), dropped_count] {
+        // A frame that fails processing is dropped here; the frame is the
+        // only thing an exception could damage, so no state escapes.
+        ProcessStatsEvents(events, dropped_count);
+    });
 }
 
 void StatsPipeEventListenerLoopThread()
 {
-    HANDLE listening_pipe = INVALID_HANDLE_VALUE;
-    while (pipe_running)
-    {
-        if (!listening_pipe || listening_pipe == INVALID_HANDLE_VALUE)
-        {
-            listening_pipe = CreateStatsNamedPipeInstance();
-            if (!listening_pipe || listening_pipe == INVALID_HANDLE_VALUE)
-            {
-                Sleep(50);
-                continue;
-            }
-        }
-
-        if (WaitForStatsPipeClient(listening_pipe) && pipe_running)
-        {
-            std::vector<uint8_t> frame(FANY_IME_STATS_MAX_FRAME_BYTES);
-            DWORD bytes_read = 0;
-            BOOL read_result = FALSE;
-            DWORD pipe_mode = PIPE_READMODE_MESSAGE | PIPE_NOWAIT;
-            if (SetNamedPipeHandleState(listening_pipe, &pipe_mode, nullptr, nullptr))
-            {
-                const auto deadline = std::chrono::steady_clock::now() + kStatsPipeReadTimeout;
-                while (pipe_running && std::chrono::steady_clock::now() < deadline)
-                {
-                    read_result =
-                        ReadFile(listening_pipe, frame.data(), static_cast<DWORD>(frame.size()), &bytes_read, nullptr);
-                    if (read_result || GetLastError() != ERROR_NO_DATA)
-                    {
-                        break;
-                    }
-                    Sleep(1);
-                }
-            }
-            if (read_result && bytes_read != 0)
-            {
-                // A frame that fails decoding is dropped here; the frame is the
-                // only thing an exception could damage, so no state escapes.
-                ProcessStatsFrame(listening_pipe, frame.data(), bytes_read);
-            }
-        }
-
-        if (listening_pipe && listening_pipe != INVALID_HANDLE_VALUE)
-        {
-            DisconnectNamedPipe(listening_pipe);
-            CloseHandle(listening_pipe);
-            listening_pipe = INVALID_HANDLE_VALUE;
-        }
-    }
-
-    if (listening_pipe && listening_pipe != INVALID_HANDLE_VALUE)
-    {
-        DisconnectNamedPipe(listening_pipe);
-        CloseHandle(listening_pipe);
-    }
 }
 
 void ShutdownStatsPipe()
 {
+    StatsRunner().Stop();
     CloseSharedStatsStore();
 }
 } // namespace MsimeStats

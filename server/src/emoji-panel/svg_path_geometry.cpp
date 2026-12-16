@@ -13,7 +13,7 @@ namespace
 class SvgPathParser
 {
   public:
-    SvgPathParser(std::string path, ID2D1GeometrySink *sink) : path_(std::move(path)), sink_(sink)
+    SvgPathParser(std::string path, QuartzGeometrySink *sink) : path_(std::move(path)), sink_(sink)
     {
     }
 
@@ -38,7 +38,7 @@ class SvgPathParser
         }
         if (figureOpen_)
         {
-            sink_->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink_->EndFigure(QUARTZ_FIGURE_END_OPEN);
             figureOpen_ = false;
         }
         return true;
@@ -90,13 +90,13 @@ class SvgPathParser
         }
         if (!figureOpen_)
         {
-            sink_->BeginFigure(*point, D2D1_FIGURE_BEGIN_FILLED);
+            sink_->BeginFigure(*point, QUARTZ_FIGURE_BEGIN_FILLED);
             figureOpen_ = true;
         }
         else
         {
-            sink_->EndFigure(D2D1_FIGURE_END_OPEN);
-            sink_->BeginFigure(*point, D2D1_FIGURE_BEGIN_FILLED);
+            sink_->EndFigure(QUARTZ_FIGURE_END_OPEN);
+            sink_->BeginFigure(*point, QUARTZ_FIGURE_BEGIN_FILLED);
         }
         startX_ = currentX_;
         startY_ = currentY_;
@@ -188,9 +188,9 @@ class SvgPathParser
                 break;
             }
             EnsureFigure();
-            const D2D1_POINT_2F control =
-                lastControlValid_ ? D2D1_POINT_2F{2.0f * currentX_ - lastControlX_, 2.0f * currentY_ - lastControlY_}
-                                  : D2D1_POINT_2F{currentX_, currentY_};
+            const QUARTZ_POINT_2F control =
+                lastControlValid_ ? QUARTZ_POINT_2F{2.0f * currentX_ - lastControlX_, 2.0f * currentY_ - lastControlY_}
+                                  : QUARTZ_POINT_2F{currentX_, currentY_};
             sink_->AddQuadraticBezier({control, *end});
             lastControlX_ = control.x;
             lastControlY_ = control.y;
@@ -203,7 +203,7 @@ class SvgPathParser
     {
         if (figureOpen_)
         {
-            sink_->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink_->EndFigure(QUARTZ_FIGURE_END_CLOSED);
             figureOpen_ = false;
         }
         currentX_ = startX_;
@@ -216,14 +216,14 @@ class SvgPathParser
     {
         if (!figureOpen_)
         {
-            sink_->BeginFigure({currentX_, currentY_}, D2D1_FIGURE_BEGIN_FILLED);
+            sink_->BeginFigure({currentX_, currentY_}, QUARTZ_FIGURE_BEGIN_FILLED);
             figureOpen_ = true;
             startX_ = currentX_;
             startY_ = currentY_;
         }
     }
 
-    std::optional<D2D1_POINT_2F> ReadPoint(bool relative)
+    std::optional<QUARTZ_POINT_2F> ReadPoint(bool relative)
     {
         const auto x = ReadNumber();
         if (!x)
@@ -245,7 +245,7 @@ class SvgPathParser
             currentX_ = *x;
             currentY_ = *y;
         }
-        return D2D1_POINT_2F{currentX_, currentY_};
+        return QUARTZ_POINT_2F{currentX_, currentY_};
     }
 
     std::optional<float> ReadNumber()
@@ -312,7 +312,7 @@ class SvgPathParser
     }
 
     std::string path_;
-    ID2D1GeometrySink *sink_ = nullptr;
+    QuartzGeometrySink *sink_ = nullptr;
     size_t index_ = 0;
     char command_ = '\0';
     float currentX_ = 0.0f;
@@ -326,7 +326,7 @@ class SvgPathParser
 };
 } // namespace
 
-Microsoft::WRL::ComPtr<ID2D1PathGeometry> CreatePathGeometryFromSvgPath(ID2D1Factory *factory,
+msimeui::apple::AppleRef<QuartzPathGeometry> CreatePathGeometryFromSvgPath(QuartzFactory *factory,
                                                                         const std::string &pathData)
 {
     if (!factory || pathData.empty())
@@ -334,14 +334,14 @@ Microsoft::WRL::ComPtr<ID2D1PathGeometry> CreatePathGeometryFromSvgPath(ID2D1Fac
         return nullptr;
     }
 
-    Microsoft::WRL::ComPtr<ID2D1PathGeometry> geometry;
-    Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+    msimeui::apple::AppleRef<QuartzPathGeometry> geometry;
+    msimeui::apple::AppleRef<QuartzGeometrySink> sink;
     if (FAILED(factory->CreatePathGeometry(geometry.GetAddressOf())) || FAILED(geometry->Open(sink.GetAddressOf())))
     {
         return nullptr;
     }
 
-    sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+    sink->SetFillMode(QUARTZ_FILL_MODE_WINDING);
 
     SvgPathParser parser(pathData, sink.Get());
     if (!parser.Parse())

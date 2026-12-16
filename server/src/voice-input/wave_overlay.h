@@ -96,15 +96,15 @@ class WaveOverlay
     float freqs_[kLevelCount] = {};
     bool light_theme_ = false;
 
-    struct ID2D1Factory *factory_ = nullptr;
-    struct ID2D1HwndRenderTarget *render_target_ = nullptr;
-    struct ID2D1SolidColorBrush *bar_brush_ = nullptr;
-    struct ID2D1SolidColorBrush *bg_brush_ = nullptr;
-    struct ID2D1SolidColorBrush *border_brush_ = nullptr;
-    struct ID2D1SolidColorBrush *action_bg_brush_ = nullptr;
-    struct IDWriteFactory *write_factory_ = nullptr;
-    struct IDWriteTextFormat *text_format_ = nullptr;
-    struct IDWriteTextFormat *processing_text_format_ = nullptr;
-    struct IDWriteTextLayout *text_layout_ = nullptr;
+    struct QuartzFactory *factory_ = nullptr;
+    struct QuartzHwndRenderTarget *render_target_ = nullptr;
+    struct QuartzSolidColorBrush *bar_brush_ = nullptr;
+    struct QuartzSolidColorBrush *bg_brush_ = nullptr;
+    struct QuartzSolidColorBrush *border_brush_ = nullptr;
+    struct QuartzSolidColorBrush *action_bg_brush_ = nullptr;
+    struct CoreTextFactory *write_factory_ = nullptr;
+    struct CoreTextFormat *text_format_ = nullptr;
+    struct CoreTextFormat *processing_text_format_ = nullptr;
+    struct CoreTextLayout *text_layout_ = nullptr;
     std::wstring layout_source_transcript_;
 };

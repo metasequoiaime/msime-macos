@@ -3,7 +3,8 @@
 #include <cpp-pinyin/G2pglobal.h>
 #include <cpp-pinyin/Pinyin.h>
 
-#include <windows.h>
+#include "platform/mac/app_paths.h"
+
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -12,13 +13,11 @@ namespace HanziPinyin
 {
 namespace
 {
+// macOS：参考实现取 exe 所在目录；这里取资源目录（.app 的 Contents/Resources，命令行工具与测试
+// 是可执行文件所在目录），词典由构建拷到那里的 dict/。
 std::filesystem::path ExecutableDirectory()
 {
-    wchar_t path[MAX_PATH] = {};
-    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH)
-        return {};
-    return std::filesystem::path(path).parent_path();
+    return msime::mac::ResourceDirectory();
 }
 } // namespace
 

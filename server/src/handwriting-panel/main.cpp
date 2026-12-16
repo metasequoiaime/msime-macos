@@ -1,53 +1,63 @@
+// macOS：参考实现的 wWinMain（独立 exe、单实例锁、自己的消息循环）改成输入法进程内的打开 / 关闭，
+// 由 panels/panel_host_mac 注册给 settings_launcher 的 Open/CloseHandwritingPanelApplication。
+// 单实例 = 已打开时只把窗口提到最前；窗口是非激活 NSPanel，不抢文本框的焦点。
 #include "HandwritingPanel.h"
 
 #include "msimeui/Application.h"
 #include "msimeui/Scene.h"
 #include "msimeui/Theme.h"
 #include "msimeui/Window.h"
-#include "utils/single_instance.h"
+#include "msimeui/mac/HostWindow.h"
+#include "panels/panel_host_mac.h"
 #include "utils/surface_theme_config.h"
 
 #include <memory>
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow)
+namespace
 {
-    CommonUtils::SingleInstanceGuard single_instance(L"Local\\MetasequoiaImeHandwritingPanel.SingleInstance");
-    if (!single_instance.is_valid())
-        return -1;
-    if (single_instance.already_running())
-        return 0;
-
+std::unique_ptr<msimeui::Window> CreateHandwritingPanelWindow()
+{
     if (!msimeui::Application::Initialize())
-        return -1;
+        return nullptr;
 
     const bool lightTheme = SurfaceThemeConfig::IsLight("theme_handwriting");
     msimeui::Theme theme;
     if (!lightTheme)
     {
-        theme.windowBackground = D2D1::ColorF(0x202027);
-        theme.surface = D2D1::ColorF(0x292A31);
-        theme.borderStrong = D2D1::ColorF(0x45454F);
-        theme.primary = D2D1::ColorF(0x8C55A2);
-        theme.primaryFocusStrong = D2D1::ColorF(0xD88BDE);
-        theme.textPrimary = D2D1::ColorF(0xF5F5F7);
-        theme.textSecondary = D2D1::ColorF(0xB8B8C0);
+        theme.windowBackground = Quartz::ColorF(0x202027);
+        theme.surface = Quartz::ColorF(0x292A31);
+        theme.borderStrong = Quartz::ColorF(0x45454F);
+        theme.primary = Quartz::ColorF(0x8C55A2);
+        theme.primaryFocusStrong = Quartz::ColorF(0xD88BDE);
+        theme.textPrimary = Quartz::ColorF(0xF5F5F7);
+        theme.textSecondary = Quartz::ColorF(0xB8B8C0);
     }
-    msimeui::ThemeManager::SetCurrent(std::move(theme));
+    msime::panels::ScopedPanelTheme themeScope(theme);
 
-    msimeui::Window window(L"msimeui.HandwritingDemo", L"\u6c34\u6749\u624b\u5199\u8bc6\u522b\u677f", 980, 650);
-    window.SetWindowStyle(WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST);
-    window.SetDragRegionHeight(38.0f);
-    window.SetRoundedCorners(true);
-    if (!window.Create())
-    {
-        msimeui::Application::Shutdown();
-        return -1;
-    }
+    auto window = std::make_unique<msimeui::Window>(L"msimeui.HandwritingDemo",
+                                                    L"水杉手写识别板", 980, 650);
+    // WS_EX_NOACTIVATE：书写、点候选都不让面板成为 key window，文本框保持输入焦点。
+    window->SetWindowStyle(WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
+    window->SetDragRegionHeight(38.0f);
+    window->SetRoundedCorners(true);
+    window->SetBackgroundColor(theme.windowBackground);
+    if (!window->Create())
+        return nullptr;
+    msime::panels::InstallPanelTheme(window->GetHandle(), theme);
 
     auto scene = std::make_unique<msimeui::Scene>();
     scene->SetRoot(std::make_shared<msimeui::HandwritingPanel>(lightTheme));
-    window.SetScene(std::move(scene));
-    const int result = window.Run(nCmdShow);
-    msimeui::Application::Shutdown();
-    return result;
+    window->SetScene(std::move(scene));
+    return window;
+}
+} // namespace
+
+bool OpenHandwritingPanelInProcess()
+{
+    return msime::panels::OpenPanel(msime::panels::PanelKind::Handwriting, &CreateHandwritingPanelWindow);
+}
+
+bool CloseHandwritingPanelInProcess()
+{
+    return msime::panels::ClosePanel(msime::panels::PanelKind::Handwriting);
 }

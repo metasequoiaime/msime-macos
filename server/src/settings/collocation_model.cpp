@@ -3,11 +3,11 @@
 #include "config/ime_config.h"
 #include "engine/core/data_path.h"
 #include "engine/ngram/octagram/octagram_gram.h"
-#include "utils/network_proxy.h"
+#include "platform/mac/file_dialog.h"
+#include "platform/mac/string_convert.h"
+#include "utils/http_client.h"
 
 #include <Windows.h>
-#include <ShObjIdl.h>
-#include <winhttp.h>
 
 #include <algorithm>
 #include <atomic>
@@ -195,27 +195,6 @@ bool ValidateFormat(const std::filesystem::path &file, std::string &error)
     return false;
 }
 
-// 读最终响应的字符串头。WinHTTP 对自定义头要求先问长度再取缓冲区；缺失时返回空串。
-std::wstring QueryStringHeader(HINTERNET request, const wchar_t *name)
-{
-    DWORD bytes = 0;
-    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM, name, WINHTTP_NO_OUTPUT_BUFFER, &bytes,
-                             WINHTTP_NO_HEADER_INDEX) &&
-        GetLastError() != ERROR_INSUFFICIENT_BUFFER)
-    {
-        return {};
-    }
-    if (bytes == 0)
-        return {};
-    std::wstring value(bytes / sizeof(wchar_t), L'\0');
-    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM, name, value.data(), &bytes, WINHTTP_NO_HEADER_INDEX))
-        return {};
-    value.resize(bytes / sizeof(wchar_t));
-    while (!value.empty() && value.back() == L'\0')
-        value.pop_back();
-    return value;
-}
-
 // 条目的镜像是否可用：两个字段都齐才算有镜像，半配置按没有处理。下载源列表与更新探测
 // 的镜像兜底都按这一个口径判断，避免两处各判一遍慢慢走样。
 bool HasMirror(const CatalogEntry &entry)
@@ -231,49 +210,39 @@ bool HasMirror(const CatalogEntry &entry)
 bool ProbeRemoteIdentity(const wchar_t *host, const wchar_t *path, const wchar_t *method, const wchar_t *range,
                          std::string &source, RemoteIdentity &identity)
 {
-    HINTERNET session = NetworkProxy::OpenWinHttpSession(L"MetasequoiaImeServer/1.0");
-    if (session == nullptr)
-        return false;
-    // 探测必须短：它跑在设置进程的后台线程里，但一次挂住会拖慢「打开设置即可见更新」。
-    WinHttpSetTimeouts(session, 10000, 10000, 10000, 10000);
-    HINTERNET connection = WinHttpConnect(session, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
-    HINTERNET request = nullptr;
-    bool ok = false;
-    if (connection != nullptr)
+    // macOS：WinHTTP 换成 libcurl（utils/http_client.h，代理同 NetworkProxy）。四项超时各 10 秒、
+    // 跟随重定向、只取响应头，与参考实现一致。range 是整行头 "Range: bytes=0-0"。
+    HttpClient::Request request;
+    request.url = "https://" + Utf8FromWide(host) + Utf8FromWide(path);
+    request.method = Utf8FromWide(method);
+    request.head_only = request.method == "HEAD";
+    request.connect_timeout_ms = 10000;
+    request.receive_timeout_ms = 10000;
+    request.total_timeout_ms = 30000;
+    request.follow_redirects = true;
+    if (range != nullptr)
     {
-        request = WinHttpOpenRequest(connection, method, path, nullptr, WINHTTP_NO_REFERER,
-                                     WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-        if (request != nullptr)
-        {
-            DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-            WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-            ok = WinHttpSendRequest(request, range == nullptr ? WINHTTP_NO_ADDITIONAL_HEADERS : range,
-                                    range == nullptr ? 0 : static_cast<DWORD>(wcslen(range)), WINHTTP_NO_REQUEST_DATA,
-                                    0, 0, 0) &&
-                 WinHttpReceiveResponse(request, nullptr);
-        }
+        std::string header = Utf8FromWide(range);
+        while (!header.empty() && (header.back() == '\n' || header.back() == '\r'))
+            header.pop_back();
+        request.headers.push_back(header);
     }
+    // 请求体一律不读：拿到头就中止传输（GET 的 Range 请求只有 1 字节，HEAD 没有体）。
+    const HttpClient::Response response =
+        HttpClient::PerformStreaming(request, [](const char *, std::size_t, long long) { return false; });
+    // 中止传输会让 curl 报写入错误，但头已经完整收到；以状态码为准。
+    // Range 请求可能被无视，整份回 200，也可能按约回 206 Partial Content，两者都算成功。
+    bool ok = response.status == 200 || response.status == 206;
     if (ok)
     {
-        DWORD status = 0;
-        DWORD status_size = sizeof(status);
-        // Range 请求可能被无视，整份回 200，也可能按约回 206 Partial Content，两者都算成功。
-        ok = WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                 WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX) &&
-             (status == HTTP_STATUS_OK || status == HTTP_STATUS_PARTIAL_CONTENT);
-    }
-    if (ok)
-    {
-        identity.etag = Utf8FromWide(QueryStringHeader(request, L"ETag").c_str());
-        identity.last_modified = Utf8FromWide(QueryStringHeader(request, L"Last-Modified").c_str());
+        identity.etag = response.Header("ETag");
+        identity.last_modified = response.Header("Last-Modified");
         identity.length = 0;
         if (range == nullptr)
         {
-            DWORD length = 0;
-            DWORD length_size = sizeof(length);
-            if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-                                    WINHTTP_HEADER_NAME_BY_INDEX, &length, &length_size, WINHTTP_NO_HEADER_INDEX))
-                identity.length = length;
+            const std::string length = response.Header("Content-Length");
+            if (!length.empty())
+                identity.length = std::strtoll(length.c_str(), nullptr, 10);
         }
         else
         {
@@ -282,24 +251,19 @@ bool ProbeRemoteIdentity(const wchar_t *host, const wchar_t *path, const wchar_t
             // 这里假定镜像不对 .gram 做内容编码（当前 cnb 直返原文件）：下载侧记的是
             // Content-Length，若将来镜像套了 Content-Encoding，这里的 /total 会与下载侧记的
             // 字节数不同，跨源比对就会误报一次 Update。真出现时两边要一起改。
-            const std::wstring content_range = QueryStringHeader(request, L"Content-Range");
-            const size_t slash = content_range.rfind(L'/');
-            if (slash != std::wstring::npos)
+            const std::string content_range = response.Header("Content-Range");
+            const size_t slash = content_range.rfind('/');
+            if (slash != std::string::npos)
             {
-                const wchar_t *total = content_range.c_str() + slash + 1;
-                wchar_t *end = nullptr;
-                const unsigned long long parsed = wcstoull(total, &end, 10);
+                const char *total = content_range.c_str() + slash + 1;
+                char *end = nullptr;
+                const unsigned long long parsed = std::strtoull(total, &end, 10);
                 if (end != total && parsed > 0)
                     identity.length = static_cast<long long>(parsed);
             }
         }
         ok = HasIdentity(identity);
     }
-    if (request != nullptr)
-        WinHttpCloseHandle(request);
-    if (connection != nullptr)
-        WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
     if (ok)
         source = Utf8FromWide(host);
     return ok;
@@ -415,123 +379,92 @@ void DownloadThread(CatalogEntry entry, bool replacing)
     std::string failure;
     bool failure_stalled = false;
 
-    HINTERNET session = NetworkProxy::OpenWinHttpSession(L"MetasequoiaImeServer/1.0");
-    if (session == nullptr)
-    {
-        SetState(model_id, DownloadState::Error, 0, "无法初始化网络");
-        return;
-    }
-    // 400MB 不是快操作：连接、发送各给 30 秒，接收超时取停滞阈值。接收超时是单次接收操作的
-    // 空闲超时——连接活着但不再给字节时，WinHttpQueryDataAvailable 会一直阻塞，只有它能让这次
-    // 调用以失败返回、把控制权交回循环；正常速度下每次接收都远小于 60 秒，慢速但持续的传输
-    // 每次都有新字节，不会因为总时长久而误触发。
-    WinHttpSetTimeouts(session, 30000, 30000, 30000, static_cast<int>(kStallTimeoutMs));
+    // macOS：WinHTTP 换成 libcurl。400MB 不是快操作：连接给 30 秒；停滞（连接活着但不再给字节）
+    // 用 CURLOPT_LOW_SPEED_TIME = kStallTimeoutMs 打断，对应参考实现把接收超时设成同一个阈值。
+    // 慢速但持续的传输每秒都有新字节，不会误触发。
 
     for (const DownloadSource &source : sources)
     {
         if (source.host == nullptr)
             continue;
-        HINTERNET connection = WinHttpConnect(session, source.host, INTERNET_DEFAULT_HTTPS_PORT, 0);
-        HINTERNET request = nullptr;
-        if (connection != nullptr)
-        {
-            request = WinHttpOpenRequest(connection, L"GET", source.path, nullptr, WINHTTP_NO_REFERER,
-                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-            if (request != nullptr)
-            {
-                DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-                WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-            }
-        }
-        ok = connection != nullptr && request != nullptr &&
-             WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-             WinHttpReceiveResponse(request, nullptr);
-        status = 0;
-        DWORD status_size = sizeof(status);
-        if (ok)
-        {
-            WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX);
-            ok = status == HTTP_STATUS_OK;
-        }
-
         // 总长取响应自己声明的 Content-Length，不再钉死字节数常量：上游重训会让字节数
         // 变，而这个值顺带充当截断检测的基准（收完比对一次），比钉常量更贴近实际。
         expected = 0;
         received = 0;
         identity = {};
-        // 停滞计时从拿到响应头的这一刻起算：连接本身有 30 秒超时兜底，收头之后才是唯一
-        // 可能挂死的阶段。每源开始前与 received 一起重置，上一源的进度不带到这一源。
+        // 停滞计时从拿到响应头的这一刻起算（第一块数据到达时重置），每源开始前与 received 一起重置。
         unsigned long long last_progress_tick = GetTickCount64();
-        // 本源是否判成停滞，只用于区分失败原因（见循环内的赋值处），每源重置。
+        // 本源是否判成停滞，只用于区分失败原因，每源重置。
         bool stalled = false;
-        if (ok)
+        bool started = false;
+        bool write_failed = false;
+
+        HttpClient::Request request;
+        request.url = "https://" + Utf8FromWide(source.host) + Utf8FromWide(source.path);
+        request.connect_timeout_ms = 30000;
+        request.receive_timeout_ms = static_cast<long>(kStallTimeoutMs);
+        request.total_timeout_ms = 0;
+        request.follow_redirects = true;
+        const HttpClient::Response response =
+            HttpClient::PerformStreaming(request, [&](const char *data, std::size_t size, long long total) {
+                if (!started)
+                {
+                    started = true;
+                    if (total > 0)
+                        expected = total;
+                    // 换源时进度归零：上一源的百分比对下一源的字节数没有意义，停在那里像卡死。
+                    SetState(model_id, DownloadState::Downloading, 0, {});
+                    out.open(PartFile(model_id), std::ios::binary | std::ios::trunc);
+                    if (!out)
+                    {
+                        write_failed = true;
+                        return false;
+                    }
+                }
+                out.write(data, static_cast<std::streamsize>(size));
+                if (!out)
+                {
+                    write_failed = true;
+                    return false;
+                }
+                received += static_cast<long long>(size);
+                last_progress_tick = GetTickCount64();
+                if (expected > 0)
+                {
+                    const int progress = static_cast<int>((std::min)(100LL, received * 100LL / expected));
+                    SetState(model_id, DownloadState::Downloading, progress, {});
+                }
+                return true;
+            });
+        status = static_cast<DWORD>(response.status);
+        ok = response.transport_ok && status == 200 && !write_failed;
+        if (!response.transport_ok && status == 200 && !write_failed)
         {
-            DWORD length = 0;
-            DWORD length_size = sizeof(length);
-            if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-                                    WINHTTP_HEADER_NAME_BY_INDEX, &length, &length_size, WINHTTP_NO_HEADER_INDEX))
+            // 失败分两种：距上次字节增长已严格超过停滞阈值的是「停滞」（连接活着但不给字节，
+            // 被 LOW_SPEED_TIME 打断），否则按读中断处理。这里只区分原因，两种都换源。
+            stalled = IsStalled(last_progress_tick, GetTickCount64());
+        }
+        if (status == 200)
+        {
+            if (expected <= 0)
             {
-                expected = length;
-                identity.length = length;
+                const std::string length = response.Header("Content-Length");
+                if (!length.empty())
+                    expected = std::strtoll(length.c_str(), nullptr, 10);
             }
+            identity.length = expected;
             // 安装成功时把最终响应的校验器记进 .remote，连同它来自哪个源：两个源对同一份
             // 文件给的校验器不同，不记来源的话下一次跨源比对必然误报。
-            identity.etag = Utf8FromWide(QueryStringHeader(request, L"ETag").c_str());
-            identity.last_modified = Utf8FromWide(QueryStringHeader(request, L"Last-Modified").c_str());
+            identity.etag = response.Header("ETag");
+            identity.last_modified = response.Header("Last-Modified");
             identity.source = Utf8FromWide(source.host);
         }
-
-        if (ok)
+        if (ok && !started)
         {
-            // 换源时进度归零：上一源的百分比对下一源的字节数没有意义，停在那里像卡死。
-            SetState(model_id, DownloadState::Downloading, 0, {});
+            // 空响应体：照样落一个空的 .part，交给下面的长度比对与格式校验。
             out.open(PartFile(model_id), std::ios::binary | std::ios::trunc);
             ok = static_cast<bool>(out);
         }
-
-        while (ok)
-        {
-            DWORD available = 0;
-            // 这里的 0 是「请求已完成、不会再有数据」（比如长度未知的响应收完），按正常结束
-            // 交给下面的长度比对。对端停发但连接还活着时 WinHttpQueryDataAvailable 不返回 0，
-            // 它会一直阻塞，靠接收超时（见 WinHttpSetTimeouts）以失败返回，走下面的失败分支。
-            if (!WinHttpQueryDataAvailable(request, &available))
-            {
-                // 失败分两种：距上次字节增长已严格超过停滞阈值的是「停滞」（连接活着但不给
-                // 字节，通常是接收超时把它打断的），否则按读中断处理。这里只区分原因，两种都
-                // 换源。
-                stalled = IsStalled(last_progress_tick, GetTickCount64());
-                ok = false;
-                break;
-            }
-            if (available == 0)
-                break;
-            std::vector<char> buffer(available);
-            DWORD read = 0;
-            if (!WinHttpReadData(request, buffer.data(), available, &read) || read == 0)
-            {
-                ok = false;
-                break;
-            }
-            out.write(buffer.data(), static_cast<std::streamsize>(read));
-            if (!out)
-            {
-                ok = false;
-                break;
-            }
-            received += read;
-            last_progress_tick = GetTickCount64();
-            if (expected > 0)
-            {
-                const int progress = static_cast<int>((std::min)(100LL, received * 100LL / expected));
-                SetState(model_id, DownloadState::Downloading, progress, {});
-            }
-        }
-        if (request != nullptr)
-            WinHttpCloseHandle(request);
-        if (connection != nullptr)
-            WinHttpCloseHandle(connection);
         out.close();
         // 传输完整性：收完的字节数必须等于响应声明的 Content-Length。声明缺失时跳过，
         // 交给 InstallPart 的格式校验兜底。
@@ -547,7 +480,7 @@ void DownloadThread(CatalogEntry entry, bool replacing)
         // 连接/读/停滞失败。后一源的连接超时不该把前面源那次的 404 或长度不符盖掉。
         if (reason.empty())
         {
-            if (status != 0 && status != HTTP_STATUS_OK)
+            if (status != 0 && status != 200)
                 reason = "下载响应异常";
             else
                 reason = "下载中断";
@@ -567,7 +500,6 @@ void DownloadThread(CatalogEntry entry, bool replacing)
         std::error_code cleanup;
         std::filesystem::remove(PartFile(model_id), cleanup);
     }
-    WinHttpCloseHandle(session);
 
     if (!ok)
     {
@@ -1142,36 +1074,10 @@ bool ImportModel(const std::string &model_id, const std::filesystem::path &sourc
     return true;
 }
 
-std::filesystem::path PromptForModelFile(HWND owner)
+std::filesystem::path PromptForModelFile(HWND /*owner*/)
 {
-    // 设置窗口的 UI 线程启动时已初始化过 STA，这里的 CoInitializeEx 只是配平引用计数。
-    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    std::filesystem::path selected;
-    IFileOpenDialog *dialog = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
-    {
-        const COMDLG_FILTERSPEC filters[] = {{L"octagram 语法模型 (*.gram)", L"*.gram"}, {L"所有文件", L"*.*"}};
-        dialog->SetFileTypes(ARRAYSIZE(filters), filters);
-        dialog->SetTitle(L"选择已下载的 .gram 模型文件");
-        DWORD options = 0;
-        if (SUCCEEDED(dialog->GetOptions(&options)))
-            dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
-        IShellItem *item = nullptr;
-        if (SUCCEEDED(dialog->Show(owner)) && SUCCEEDED(dialog->GetResult(&item)))
-        {
-            PWSTR path = nullptr;
-            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-            {
-                selected = path;
-                CoTaskMemFree(path);
-            }
-            item->Release();
-        }
-        dialog->Release();
-    }
-    if (SUCCEEDED(init))
-        CoUninitialize();
-    return selected;
+    // macOS：IFileOpenDialog 换成 NSOpenPanel（platform/mac/file_dialog.h），只列 .gram。
+    return msime::mac::PromptOpenFile("选择已下载的 .gram 模型文件", {"gram"});
 }
 
 bool DeleteModel(const std::string &model_id)

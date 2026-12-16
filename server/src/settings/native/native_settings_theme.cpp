@@ -2,8 +2,8 @@
 
 #include <windows.h>
 
-#include <dwrite.h>
-#include <wrl/client.h>
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/apple/AppleRef.h"
 
 #include <algorithm>
 #include <cctype>
@@ -187,20 +187,20 @@ int HexDigit(char c)
 }
 } // namespace
 
-D2D1_COLOR_F WithAlpha(D2D1_COLOR_F color, float alpha)
+QUARTZ_COLOR_F WithAlpha(QUARTZ_COLOR_F color, float alpha)
 {
     color.a *= alpha;
     return color;
 }
 
-D2D1_COLOR_F Over(const D2D1_COLOR_F &top, const D2D1_COLOR_F &bottom)
+QUARTZ_COLOR_F Over(const QUARTZ_COLOR_F &top, const QUARTZ_COLOR_F &bottom)
 {
     const float a = top.a;
     return {top.r * a + bottom.r * (1.0f - a), top.g * a + bottom.g * (1.0f - a), top.b * a + bottom.b * (1.0f - a),
             1.0f};
 }
 
-bool ParseCssColor(const std::string &text, D2D1_COLOR_F &color)
+bool ParseCssColor(const std::string &text, QUARTZ_COLOR_F &color)
 {
     std::string value = text;
     value.erase(std::remove_if(value.begin(), value.end(), [](unsigned char c) { return std::isspace(c) != 0; }),
@@ -236,7 +236,7 @@ bool ParseCssColor(const std::string &text, D2D1_COLOR_F &color)
     }
 }
 
-std::string ToCssHex(const D2D1_COLOR_F &color)
+std::string ToCssHex(const QUARTZ_COLOR_F &color)
 {
     char buffer[8] = {};
     auto channel = [](float v) { return static_cast<int>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
@@ -268,10 +268,10 @@ void SetCurrentPalette(bool light)
 
 bool IsFontInstalled(const std::wstring &family)
 {
-    static Microsoft::WRL::ComPtr<IDWriteFontCollection> collection = [] {
-        Microsoft::WRL::ComPtr<IDWriteFactory> factory;
-        Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
-        if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+    static msimeui::apple::AppleRef<CoreTextFontCollection> collection = [] {
+        msimeui::apple::AppleRef<CoreTextFactory> factory;
+        msimeui::apple::AppleRef<CoreTextFontCollection> fonts;
+        if (SUCCEEDED(CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                                           reinterpret_cast<IUnknown **>(factory.GetAddressOf()))))
         {
             factory->GetSystemFontCollection(fonts.GetAddressOf(), FALSE);
@@ -301,10 +301,8 @@ const std::wstring &UiFontFamily()
 const std::wstring &SystemFontFamily()
 {
     static const std::wstring family = [] {
-        NONCLIENTMETRICSW metrics{sizeof(metrics)};
-        if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0) &&
-            metrics.lfMessageFont.lfFaceName[0] != L'\0')
-            return std::wstring(metrics.lfMessageFont.lfFaceName);
+        // macOS：没有 NONCLIENTMETRICS 的消息字体；"Segoe UI" 在 msimeui 的 CoreText 层映射到系统字体，
+        // 正是参考实现里消息字体的对应物。
         return std::wstring(L"Segoe UI");
     }();
     return family;

@@ -10,38 +10,36 @@
 #include <windows.h>
 #include "TextEditor.h"
 #include "../DebugLog.h"
+#include "../mac/HostInternal.h"
 
-extern ITfThreadMgr *g_pThreadMgr;
-extern TfClientId g_TfClientId;
+#include "string_convert.h"
+
+// 逻辑坐标就是 point（docs/PORTING.md）：编辑器里的“像素”换算按 96 DPI。
+static UINT GetDpiForWindow(HWND)
+{
+    return 96;
+}
 
 namespace
 {
 std::wstring Utf8ToWide(const std::string &text)
 {
-    if (text.empty())
-    {
-        return {};
-    }
-
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (length <= 0)
-    {
-        return {};
-    }
-
-    std::wstring result(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), length);
-    return result;
+    return msime::text::Utf8ToWide(text);
 }
 
 std::filesystem::path FindDictionaryPath()
 {
-    wchar_t modulePath[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
-
     std::vector<std::filesystem::path> roots;
+    // .app 里词表在 Contents/Resources/assets/dict.txt
+    if (const std::string resources = msimeui::mac::BundleResourcesDirectory(); !resources.empty())
+    {
+        roots.emplace_back(resources);
+    }
     roots.emplace_back(std::filesystem::current_path());
-    roots.emplace_back(std::filesystem::path(modulePath).parent_path());
+    if (const std::string executable = msimeui::mac::ExecutableDirectory(); !executable.empty())
+    {
+        roots.emplace_back(executable);
+    }
 
     for (const auto &root : roots)
     {
@@ -562,9 +560,9 @@ BOOL CTextEditor::DeleteNextWord()
 //
 //----------------------------------------------------------------
 
-BOOL CTextEditor::InitializeRenderResources(IDWriteFactory *pDWriteFactory)
+BOOL CTextEditor::InitializeRenderResources(CoreTextFactory *pCoreTextFactory)
 {
-    return _layout.Initialize(pDWriteFactory);
+    return _layout.Initialize(pCoreTextFactory);
 }
 
 void CTextEditor::SetFont(const LOGFONT *plf)
@@ -585,7 +583,7 @@ void CTextEditor::SetFont(const LOGFONT *plf)
 //
 //----------------------------------------------------------------
 
-void CTextEditor::Render(ID2D1RenderTarget *pRenderTarget)
+void CTextEditor::Render(QuartzRenderTarget *pRenderTarget)
 {
     if (!_fHasFont)
     {
@@ -620,8 +618,8 @@ void CTextEditor::UpdateLayout()
     }
 
     const FLOAT dpi = static_cast<FLOAT>(GetDpiForWindow(_hwnd));
-    const LONG width = max(_rcHost.right - _rcHost.left, 1L);
-    const LONG height = max(_rcHost.bottom - _rcHost.top, 1L);
+    const LONG width = max(_rcHost.right - _rcHost.left, LONG{1});
+    const LONG height = max(_rcHost.bottom - _rcHost.top, LONG{1});
     const auto layout = [&](LONG gutter) {
         _layout.Layout(DisplayText(), GetTextLength(), &_lfCurrentFont, static_cast<FLOAT>(width),
                        static_cast<FLOAT>(height), dpi, dpi, static_cast<FLOAT>(_rcContentPadding.left),
@@ -655,38 +653,9 @@ void CTextEditor::NotifyLayoutChange()
 
 BOOL CTextEditor::InitTSF()
 {
-
+    // macOS：没有文档管理器 / 上下文，文本存储直接挂在宿主视图的 NSTextInputClient 上（SetFocusDocumentMgr）。
     _pTextStore = new CTextStore(this);
-    if (!_pTextStore)
-    {
-        return FALSE;
-    }
-
-    if (FAILED(g_pThreadMgr->CreateDocumentMgr(&_pDocumentMgr)))
-    {
-        return FALSE;
-    }
-
-    if (FAILED(_pDocumentMgr->CreateContext(g_TfClientId, 0, (ITextStoreACP *)_pTextStore, &_pInputContext,
-                                            &_ecTextStore)))
-    {
-        return FALSE;
-    }
-
-    if (FAILED(_pDocumentMgr->Push(_pInputContext)))
-    {
-        return FALSE;
-    }
-
-    _pTextEditSink = new CTextEditSink(this);
-    if (!_pTextEditSink)
-    {
-        return FALSE;
-    }
-
-    _pTextEditSink->_Advise(_pInputContext);
-
-    return TRUE;
+    return _pTextStore ? TRUE : FALSE;
 }
 
 //----------------------------------------------------------------
@@ -697,32 +666,9 @@ BOOL CTextEditor::InitTSF()
 
 BOOL CTextEditor::UninitTSF()
 {
-    if (_pTextEditSink)
-    {
-        _pTextEditSink->_Unadvise();
-        _pTextEditSink->Release();
-        _pTextEditSink = NULL;
-    }
-
-    if (_pDocumentMgr)
-    {
-        _pDocumentMgr->Pop(TF_POPF_ALL);
-    }
-
-    if (_pInputContext)
-    {
-        _pInputContext->Release();
-        _pInputContext = NULL;
-    }
-
-    if (_pDocumentMgr)
-    {
-        _pDocumentMgr->Release();
-        _pDocumentMgr = NULL;
-    }
-
     if (_pTextStore)
     {
+        _pTextStore->SetFocus(false);
         _pTextStore->Release();
         _pTextStore = NULL;
     }
@@ -738,28 +684,22 @@ BOOL CTextEditor::UninitTSF()
 
 void CTextEditor::SetFocusDocumentMgr()
 {
-    if (_pDocumentMgr)
+    if (_pTextStore)
     {
-        const HRESULT hr = g_pThreadMgr->SetFocus(_pDocumentMgr);
-
-        MSIMEUI_DEBUG_LOG("CTextEditor::SetFocusDocumentMgr editor=" << this << " docMgr=" << _pDocumentMgr
-                                                                     << " hwnd=" << GetWnd() << " hr=0x" << std::hex
-                                                                     << static_cast<unsigned long>(hr));
+        _pTextStore->SetFocus(true);
+        MSIMEUI_DEBUG_LOG("CTextEditor::SetFocusDocumentMgr editor=" << this << " hwnd=" << GetWnd());
     }
 }
 
 void CTextEditor::ClearFocusDocumentMgr()
 {
-    if (!_pDocumentMgr)
+    if (!_pTextStore)
     {
         return;
     }
 
-    const HRESULT hr = g_pThreadMgr->SetFocus(nullptr);
-
-    MSIMEUI_DEBUG_LOG("CTextEditor::ClearFocusDocumentMgr editor=" << this << " docMgr=" << _pDocumentMgr
-                                                                   << " hwnd=" << GetWnd() << " hr=0x" << std::hex
-                                                                   << static_cast<unsigned long>(hr));
+    _pTextStore->SetFocus(false);
+    MSIMEUI_DEBUG_LOG("CTextEditor::ClearFocusDocumentMgr editor=" << this << " hwnd=" << GetWnd());
 }
 
 //----------------------------------------------------------------
@@ -819,15 +759,9 @@ BOOL CTextEditor::AddCompositionRenderInfo(int nStart, int nEnd, TF_DISPLAYATTRI
 
 void CTextEditor::TerminateCompositionString()
 {
-    if (_pTextStore->GetCurrentCompositionView())
+    if (_pTextStore && _pTextStore->GetCurrentCompositionView())
     {
-        ITfContextOwnerCompositionServices *pCompositionServices;
-        if (_pInputContext->QueryInterface(IID_ITfContextOwnerCompositionServices, (void **)&pCompositionServices) ==
-            S_OK)
-        {
-            pCompositionServices->TerminateComposition(_pTextStore->GetCurrentCompositionView());
-            pCompositionServices->Release();
-        }
+        _pTextStore->TerminateComposition();
 
         // Clear composition render info
         ClearCompositionRenderInfo();

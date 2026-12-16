@@ -3,6 +3,8 @@
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Scene.h"
 #include "msimeui/Window.h"
+#include "msimeui/mac/HostWindow.h"
+#include "settings/native/native_page_host_mac.h"
 
 #include <algorithm>
 #include <cmath>
@@ -193,7 +195,7 @@ float CalendarCell(float width, int weeks)
     return std::max(kCalendarMinCell, std::min(kCalendarCell, cell));
 }
 
-D2D1_COLOR_F LevelColor(int level)
+QUARTZ_COLOR_F LevelColor(int level)
 {
     const Palette &p = CurrentPalette();
     static const float kAlpha[] = {0.0f, 0.28f, 0.48f, 0.7f, 0.95f};
@@ -211,10 +213,10 @@ float ViewportWidth(msimeui::Window *window)
 
 float Baseline(TextLayout &layout, float width)
 {
-    IDWriteTextLayout *dw = layout.Get(width);
+    CoreTextLayout *dw = layout.Get(width);
     if (!dw)
         return 0.0f;
-    DWRITE_LINE_METRICS line{};
+    CORETEXT_LINE_METRICS line{};
     UINT32 count = 0;
     dw->GetLineMetrics(&line, 1, &count);
     return count > 0 ? line.baseline : 0.0f;
@@ -240,7 +242,7 @@ class StatusBox : public msimeui::Visual
   public:
     StatusBox()
     {
-        text_.Set(L"", DocStyle(kFontCaption, DWRITE_FONT_WEIGHT_NORMAL, 0.0f, true));
+        text_.Set(L"", DocStyle(kFontCaption, CORETEXT_FONT_WEIGHT_NORMAL, 0.0f, true));
         SetMargin({0.0f, 0.0f, 0.0f, 18.0f});
     }
     void Set(const std::wstring &text, bool error)
@@ -340,15 +342,15 @@ class CardsGrid : public msimeui::Visual
             const float innerX = box.x + 16.0f + border;
             const float innerWidth = std::max(box.width - 32.0f - border * 2.0f, 1.0f);
             float y = box.y + 14.0f + border;
-            ID2D1RenderTarget *target = dr.GetRenderTarget();
-            target->PushAxisAlignedClip(ToD2D({innerX, box.y, innerWidth, box.height}), D2D1_ANTIALIAS_MODE_ALIASED);
+            QuartzRenderTarget *target = dr.GetRenderTarget();
+            target->PushAxisAlignedClip(ToD2D({innerX, box.y, innerWidth, box.height}), QUARTZ_ANTIALIAS_MODE_ALIASED);
             TextLayout title;
             title.Set(cards_[i].title, DocStyle(kFontCaption));
             title.Draw(dr, {innerX, y}, p.textMuted, innerWidth);
             y += LineHeight(DocStyle(kFontCaption)) + 6.0f;
             // .stats-card-value: strong 24/600 and the unit on the same baseline, gap 4px.
             TextLayout value;
-            value.Set(cards_[i].value, DocStyle(24.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD));
+            value.Set(cards_[i].value, DocStyle(24.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD));
             TextLayout unit;
             unit.Set(cards_[i].unit, DocStyle(12.0f));
             const float valueBaseline = Baseline(value, innerWidth);
@@ -375,7 +377,7 @@ class CardsGrid : public msimeui::Visual
     static float ValueRowHeight()
     {
         // Baseline-aligned row: the 24px number dominates both above and below the baseline.
-        return LineHeight(DocStyle(24.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD));
+        return LineHeight(DocStyle(24.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD));
     }
 
     static float CardHeight()
@@ -442,9 +444,9 @@ class SpeedGrid : public msimeui::Visual
             text.Set(items_[i].label, DocStyle(kFontCaption));
             text.Draw(dr, {x, y}, p.textMuted, innerWidth);
             y += LineHeight(DocStyle(kFontCaption)) + 2.0f;
-            text.Set(items_[i].value, DocStyle(19.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD));
+            text.Set(items_[i].value, DocStyle(19.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD));
             text.Draw(dr, {x, y}, p.text, innerWidth);
-            y += LineHeight(DocStyle(19.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 2.0f;
+            y += LineHeight(DocStyle(19.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD)) + 2.0f;
             text.Set(items_[i].note, DocStyle(12.0f));
             text.Draw(dr, {x, y}, p.textSubtle, innerWidth);
         }
@@ -459,7 +461,7 @@ class SpeedGrid : public msimeui::Visual
     static float ItemHeight()
     {
         return CssBorder() * 2.0f + 20.0f + LineHeight(DocStyle(kFontCaption)) * 2.0f +
-               LineHeight(DocStyle(19.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 4.0f;
+               LineHeight(DocStyle(19.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD)) + 4.0f;
     }
 
     std::vector<Item> items_;
@@ -624,7 +626,7 @@ class CalendarView : public msimeui::Visual
             if (static_cast<int>(boundary) >= kMinMonthLabelGapWeeks)
                 labels[0] = std::to_wstring(CivilFromDays(start).month) + L"月";
         }
-        TextStyle month = DocStyle(10.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.5f);
+        TextStyle month = DocStyle(10.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.5f);
         for (size_t i = 0; i < labels.size(); ++i)
         {
             const float x = x0 + static_cast<float>(i) * column;
@@ -900,28 +902,28 @@ class CalendarView : public msimeui::Visual
             scene->RemovePopup(tip_.get(), false);
     }
 
-    static void DrawDashedOutline(msimeui::DeviceResources &dr, const RectF &cell, const D2D1_COLOR_F &color)
+    static void DrawDashedOutline(msimeui::DeviceResources &dr, const RectF &cell, const QUARTZ_COLOR_F &color)
     {
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color);
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color);
         if (!brush)
             return;
-        static Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dashed;
-        static Microsoft::WRL::ComPtr<ID2D1Factory> factoryOwner;
-        Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+        static msimeui::apple::AppleRef<QuartzStrokeStyle> dashed;
+        static msimeui::apple::AppleRef<QuartzFactory> factoryOwner;
+        msimeui::apple::AppleRef<QuartzFactory> factory;
         target->GetFactory(factory.GetAddressOf());
         if (!dashed || factoryOwner.Get() != factory.Get())
         {
             dashed.Reset();
             factoryOwner = factory;
-            factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
-                                                                   D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10.0f,
-                                                                   D2D1_DASH_STYLE_DASH),
+            factory->CreateStrokeStyle(Quartz::StrokeStyleProperties(QUARTZ_CAP_STYLE_FLAT, QUARTZ_CAP_STYLE_FLAT,
+                                                                   QUARTZ_CAP_STYLE_FLAT, QUARTZ_LINE_JOIN_MITER, 10.0f,
+                                                                   QUARTZ_DASH_STYLE_DASH),
                                        nullptr, 0, dashed.GetAddressOf());
         }
         // `outline: 1px dashed` sits just outside the box.
         const float w = CssBorder();
-        target->DrawRectangle(D2D1::RectF(cell.x - w * 0.5f, cell.y - w * 0.5f, cell.x + cell.width + w * 0.5f,
+        target->DrawRectangle(Quartz::RectF(cell.x - w * 0.5f, cell.y - w * 0.5f, cell.x + cell.width + w * 0.5f,
                                           cell.y + cell.height + w * 0.5f),
                               brush, w, dashed.Get());
     }
@@ -1011,8 +1013,8 @@ class HourlyChart : public msimeui::Visual
             max = std::max(max, v);
         const float columnWidth = (bounds_.width - 3.0f * 23.0f) / 24.0f;
         const float trackHeight = bounds_.height - 15.0f;
-        const TextStyle label = DocStyle(10.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.5f);
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
+        const TextStyle label = DocStyle(10.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.5f);
+        QuartzRenderTarget *target = dr.GetRenderTarget();
         for (int hour = 0; hour < 24; ++hour)
         {
             const int64_t value = hour < static_cast<int>(values_.size()) ? values_[static_cast<size_t>(hour)] : 0;
@@ -1021,15 +1023,15 @@ class HourlyChart : public msimeui::Visual
                 std::max(2.0f, std::round(static_cast<float>(value) / static_cast<float>(max) * 100.0f));
             const float height = trackHeight * percent / 100.0f;
             const RectF bar = {x, bounds_.y + trackHeight - height, columnWidth, height};
-            const D2D1_COLOR_F color = value > 0 ? WithAlpha(p.accent, 0.85f) : p.surfaceSunken;
+            const QUARTZ_COLOR_F color = value > 0 ? WithAlpha(p.accent, 0.85f) : p.surfaceSunken;
             // border-radius: 3px 3px 1px 1px
-            if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color))
+            if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color))
                 FillBar(target, bar, brush);
             if (hour % 3 == 0)
             {
                 TextLayout text;
                 TextStyle centered = label;
-                centered.align = DWRITE_TEXT_ALIGNMENT_CENTER;
+                centered.align = CORETEXT_TEXT_ALIGNMENT_CENTER;
                 text.Set(std::to_wstring(hour), centered);
                 text.Draw(dr, {x - 10.0f, bounds_.y + trackHeight}, p.textSubtle, columnWidth + 20.0f);
             }
@@ -1038,12 +1040,12 @@ class HourlyChart : public msimeui::Visual
 
   private:
     // One path, so a translucent bar is not darkened where pieces would overlap.
-    static void FillBar(ID2D1RenderTarget *target, const RectF &bar, ID2D1SolidColorBrush *brush)
+    static void FillBar(QuartzRenderTarget *target, const RectF &bar, QuartzSolidColorBrush *brush)
     {
-        Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+        msimeui::apple::AppleRef<QuartzFactory> factory;
         target->GetFactory(factory.GetAddressOf());
-        Microsoft::WRL::ComPtr<ID2D1PathGeometry> path;
-        Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+        msimeui::apple::AppleRef<QuartzPathGeometry> path;
+        msimeui::apple::AppleRef<QuartzGeometrySink> sink;
         if (!factory || FAILED(factory->CreatePathGeometry(path.GetAddressOf())) ||
             FAILED(path->Open(sink.GetAddressOf())))
             return;
@@ -1051,18 +1053,18 @@ class HourlyChart : public msimeui::Visual
         const float bottom = std::min(1.0f, top);
         const float l = bar.x, t = bar.y, r = bar.x + bar.width, b = bar.y + bar.height;
         const auto arc = [&](float x, float y, float radius) {
-            sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(x, y), D2D1::SizeF(radius, radius), 0.0f,
-                                          D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+            sink->AddArc(Quartz::ArcSegment(Quartz::Point2F(x, y), Quartz::SizeF(radius, radius), 0.0f,
+                                          QUARTZ_SWEEP_DIRECTION_CLOCKWISE, QUARTZ_ARC_SIZE_SMALL));
         };
-        sink->BeginFigure(D2D1::Point2F(l, t + top), D2D1_FIGURE_BEGIN_FILLED);
+        sink->BeginFigure(Quartz::Point2F(l, t + top), QUARTZ_FIGURE_BEGIN_FILLED);
         arc(l + top, t, top);
-        sink->AddLine(D2D1::Point2F(r - top, t));
+        sink->AddLine(Quartz::Point2F(r - top, t));
         arc(r, t + top, top);
-        sink->AddLine(D2D1::Point2F(r, b - bottom));
+        sink->AddLine(Quartz::Point2F(r, b - bottom));
         arc(r - bottom, b, bottom);
-        sink->AddLine(D2D1::Point2F(l + bottom, b));
+        sink->AddLine(Quartz::Point2F(l + bottom, b));
         arc(l, b - bottom, bottom);
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink->EndFigure(QUARTZ_FIGURE_END_CLOSED);
         sink->Close();
         target->FillGeometry(path.Get(), brush);
     }
@@ -1104,7 +1106,7 @@ class CategoryBars : public msimeui::Visual
     void Render(msimeui::DeviceResources &dr) override
     {
         const Palette &p = CurrentPalette();
-        static const D2D1_COLOR_F kColors[] = {
+        static const QUARTZ_COLOR_F kColors[] = {
             {0, 0, 0, 0}, Hex(0x4A90D9), Hex(0xD99B3C), Hex(0x9A7AD1), Hex(0x98A2B8)};
         const TextStyle name = DocStyle(kFontCaption);
         const TextStyle stat = DocStyle(12.0f);
@@ -1120,13 +1122,13 @@ class CategoryBars : public msimeui::Visual
             const RectF track = {trackX, y + (rowHeight - 10.0f) * 0.5f, trackWidth, 10.0f};
             FillRounded(dr, track, 5.0f, p.surfaceSunken);
             const float width = std::min(track.width, std::max(2.0f, track.width * rows_[i].fraction));
-            ID2D1RenderTarget *target = dr.GetRenderTarget();
-            target->PushAxisAlignedClip(ToD2D(track), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            QuartzRenderTarget *target = dr.GetRenderTarget();
+            target->PushAxisAlignedClip(ToD2D(track), QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE);
             FillRounded(dr, {track.x, track.y, width, track.height}, 5.0f, i == 0 ? p.accent : kColors[i % 5]);
             target->PopAxisAlignedClip();
             const float statX = bounds_.x + bounds_.width - statWidth;
             TextStyle right = stat;
-            right.align = DWRITE_TEXT_ALIGNMENT_TRAILING;
+            right.align = CORETEXT_TEXT_ALIGNMENT_TRAILING;
             TextLayout text;
             text.Set(rows_[i].stat, right);
             text.Draw(dr, {statX, y + (rowHeight - LineHeight(stat)) * 0.5f}, p.textSubtle, statWidth);
@@ -1200,8 +1202,8 @@ class DetailTable : public msimeui::Visual
             for (float &w : widths)
                 w *= scale;
         }
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        target->PushAxisAlignedClip(ToD2D(bounds_), D2D1_ANTIALIAS_MODE_ALIASED);
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        target->PushAxisAlignedClip(ToD2D(bounds_), QUARTZ_ANTIALIAS_MODE_ALIASED);
         const float border = CssBorder();
         float y = bounds_.y;
         float x = bounds_.x;
@@ -1220,7 +1222,7 @@ class DetailTable : public msimeui::Visual
             for (size_t c = 0; c < kColumns && c < rows_[r].size(); ++c)
             {
                 const Cell &cell = rows_[r][c];
-                const D2D1_COLOR_F color = cell.kind == Kind::MonoStrong ? p.text
+                const QUARTZ_COLOR_F color = cell.kind == Kind::MonoStrong ? p.text
                                            : cell.kind == Kind::MonoDim  ? p.textSubtle
                                                                          : p.textSecondary;
                 const bool last = r + 1 == rows_.size();
@@ -1238,14 +1240,14 @@ class DetailTable : public msimeui::Visual
   private:
     static TextStyle HeaderStyle()
     {
-        return DocStyle(kFontCaption, DWRITE_FONT_WEIGHT_MEDIUM);
+        return DocStyle(kFontCaption, CORETEXT_FONT_WEIGHT_MEDIUM);
     }
     static TextStyle StyleOf(Kind kind)
     {
         switch (kind)
         {
         case Kind::MonoStrong:
-            return MonoStyle(kFontCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            return MonoStyle(kFontCaption, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
         case Kind::MonoDim:
         case Kind::Mono:
             return MonoStyle(kFontCaption);
@@ -1539,7 +1541,8 @@ struct StatsState
     bool IsVisible() const
     {
         const HWND hwnd = host->Hwnd();
-        return root && root->GetParentVisual() && hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd);
+        return root && root->GetParentVisual() && hwnd && IsWindowVisible(hwnd) &&
+               !IsHostWindowMiniaturized(msimeui::mac::GetNSWindow(hwnd));
     }
 
     // Visibility flips, focus and the poll all end up here, throttled and de-duplicated.
@@ -1598,14 +1601,14 @@ struct StatsState
 TextStyle EmptyTitleStyle()
 {
     TextStyle style = SectionTitleStyle();
-    style.align = DWRITE_TEXT_ALIGNMENT_CENTER;
+    style.align = CORETEXT_TEXT_ALIGNMENT_CENTER;
     return style;
 }
 
 TextStyle EmptyTextStyle()
 {
-    TextStyle style = DocStyle(kFontCaption, DWRITE_FONT_WEIGHT_NORMAL, 1.6f, true);
-    style.align = DWRITE_TEXT_ALIGNMENT_CENTER;
+    TextStyle style = DocStyle(kFontCaption, CORETEXT_FONT_WEIGHT_NORMAL, 1.6f, true);
+    style.align = CORETEXT_TEXT_ALIGNMENT_CENTER;
     return style;
 }
 

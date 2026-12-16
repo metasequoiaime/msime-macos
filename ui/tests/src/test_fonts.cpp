@@ -20,7 +20,7 @@ bool IsKnownIconFamily(const wchar_t *family)
 
 // A codepoint no icon font carries must report "no family" rather than handing
 // back a font that would render a blank box. This is the whole point of the
-// probe: DirectWrite silently substitutes fonts, so absence has to be detected
+// probe: CoreText silently substitutes fonts, so absence has to be detected
 // before drawing, not after.
 TEST_CASE(icon_glyph_reports_missing_glyph)
 {

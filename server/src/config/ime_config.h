@@ -7,7 +7,9 @@
 #include "engine/shuangpin/shuangpin_profile.h"
 #include "engine/contracts/input_state_shortcuts.h"
 #include <toml++/toml.h>
+#include <windows.h>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -225,6 +227,14 @@ struct FrequencyAdjustmentConfig
 void InitImeConfig();
 void InvalidateImeConfigWriteTime();
 void NotifyImeServerConfigChanged();
+// macOS 新增：参考实现在 Server 进程内把通知 PostMessage 给候选窗（WM_APPLY_IME_CONFIG、
+// WM_APPLY_IME_INPUT_SCHEME、WM_REFRESH_CHARACTER_SET、WM_CLS_DICT_CACHE，wParam 照旧）。macOS 上
+// 没有那个 HWND：window 模块启动时在这里注册一个接收函数，通知会在 AppKit 主线程上回调它
+// （与原来窗口过程运行的线程一致）。没注册时（设置 app 进程）通知改走 Aux 通道
+// （platform/mac/aux_channel.h）发给输入法进程。传空函数注销。
+void SetImeServerWindowMessageSink(std::function<void(UINT message, WPARAM wParam)> sink);
+// 投递一条进程内通知；没有注册接收函数时返回 false。
+bool PostImeServerWindowMessage(UINT message, WPARAM wParam);
 void NotifyImeServerCandidateSkinRefresh();
 void NotifyImeServerInputSchemeChanged();
 // 请求输入法后台进程重启（由 Watchdog 拉起）。返回是否成功送达。
@@ -271,6 +281,7 @@ const std::vector<std::string> &GetSystemFontFamilies();
 // Resolve a GDI/legacy face name (for example "Family W03") to the
 // typographic family name Chromium expects in CSS. Returns the input on failure.
 std::string ResolveSystemFontFamilyForCss(const std::string &font);
+bool IsZhuyinDictionaryAvailable();
 SchemeType GetConfiguredInputScheme();
 // The Chinese scheme is preserved while Japanese mode is active.
 SchemeType GetConfiguredActiveInputScheme();

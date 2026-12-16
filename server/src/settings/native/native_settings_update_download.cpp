@@ -1,10 +1,9 @@
 #include "settings/native/native_settings_update_download.h"
 
-#include "utils/network_proxy.h"
+#include "platform/mac/crypto.h"
+#include "utils/http_client.h"
 
-#include <Windows.h>
-#include <bcrypt.h>
-#include <winhttp.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -38,39 +37,6 @@ std::uint64_t ElapsedSeconds(Clock::time_point from)
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - from).count());
 }
 
-std::wstring Widen(const std::string &text)
-{
-    if (text.empty())
-        return {};
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (length <= 0)
-        return {};
-    std::wstring wide(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), length);
-    return wide;
-}
-
-// URL 拆成 host + path。只接受 HTTPS：安装包不能走明文通道。
-bool CrackHttps(const std::string &url, std::wstring &host, std::wstring &path, INTERNET_PORT &port)
-{
-    if (url.rfind("https://", 0) != 0)
-        return false;
-    const std::wstring wide = Widen(url);
-    URL_COMPONENTS parts{sizeof(parts)};
-    wchar_t host_buffer[256]{};
-    wchar_t path_buffer[4096]{};
-    parts.lpszHostName = host_buffer;
-    parts.dwHostNameLength = static_cast<DWORD>(std::size(host_buffer));
-    parts.lpszUrlPath = path_buffer;
-    parts.dwUrlPathLength = static_cast<DWORD>(std::size(path_buffer));
-    if (!WinHttpCrackUrl(wide.c_str(), 0, 0, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS)
-        return false;
-    host.assign(host_buffer, parts.dwHostNameLength);
-    path.assign(path_buffer, parts.dwUrlPathLength);
-    port = parts.nPort;
-    return !host.empty() && !path.empty();
-}
-
 std::string HexDigest(const unsigned char raw[32])
 {
     static const char kHex[] = "0123456789abcdef";
@@ -86,6 +52,10 @@ std::string HexDigest(const unsigned char raw[32])
 
 // 一次尝试。测速阶段失败会把 outcome 标成 Failed 并带上原因；测速通过后
 // 就一直下到流结束。
+//
+// macOS：WinHTTP 换成 utils/http_client.h（libcurl，经 NetworkProxy::ApplyToCurl 走用户配置的代理）。
+// 参考实现「等一段数据超过 20 秒算停滞」由 receive_timeout_ms（CURLOPT_LOW_SPEED_TIME）承担；
+// 其余判定（测速、上限、截止时间）在逐块回调里做，返回 false 中止传输。
 Attempt FetchOnce(const std::string &url, const std::filesystem::path &target, Clock::time_point deadline,
                   const std::function<void(std::uint64_t, std::uint64_t)> &progress)
 {
@@ -93,226 +63,128 @@ Attempt FetchOnce(const std::string &url, const std::filesystem::path &target, C
     attempt.url = url;
     const Clock::time_point started = Clock::now();
 
-    std::wstring host;
-    std::wstring path;
-    INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
-    if (!CrackHttps(url, host, path, port))
+    // 只接受 HTTPS：安装包不能走明文通道。
+    if (url.rfind("https://", 0) != 0 || url.size() <= 8)
     {
         attempt.message = "下载地址无效";
-        return attempt;
-    }
-
-    // 与其它联网路径一致地走用户配置的代理，不在调用点各自 WinHttpOpen。
-    HINTERNET session = NetworkProxy::OpenWinHttpSession(L"MetasequoiaImeSettings/1.0");
-    if (!session)
-    {
-        attempt.message = "无法建立网络会话";
-        return attempt;
-    }
-    // 连接与发送保持短超时；接收留给停滞判定，不用统一超时把慢速连接一刀切掉。
-    WinHttpSetTimeouts(session, 15000, 15000, 30000, static_cast<int>(kStallSeconds * 1000));
-    HINTERNET connection = WinHttpConnect(session, host.c_str(), port, 0);
-    HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                                        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
-                                   : nullptr;
-    if (request)
-    {
-        // GitHub 的 release 资产会 302 到 CDN，镜像也会跳转，显式放开重定向。
-        DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-        WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-    }
-
-    const auto close_all = [&] {
-        if (request)
-            WinHttpCloseHandle(request);
-        if (connection)
-            WinHttpCloseHandle(connection);
-        WinHttpCloseHandle(session);
-    };
-
-    DWORD status = 0;
-    DWORD status_size = sizeof(status);
-    const bool responded =
-        request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(request, nullptr) &&
-        WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX);
-    if (!responded)
-    {
-        attempt.message = "连不上下载服务器";
-        attempt.seconds = ElapsedSeconds(started);
-        close_all();
-        return attempt;
-    }
-    // 404 单独区分：镜像是按需回源的，新版本刚发布时它可能还没有，换下一条就好，
-    // 重试同一条不会有不同结果。
-    if (status == HTTP_STATUS_NOT_FOUND)
-    {
-        attempt.outcome = Outcome::NotFound;
-        attempt.message = "服务器没有这个安装包";
-        attempt.seconds = ElapsedSeconds(started);
-        close_all();
-        return attempt;
-    }
-    if (status != HTTP_STATUS_OK)
-    {
-        attempt.message = "下载服务器返回了 " + std::to_string(status);
-        attempt.seconds = ElapsedSeconds(started);
-        close_all();
-        return attempt;
-    }
-
-    std::uint64_t total = 0;
-    DWORD length = 0;
-    DWORD length_size = sizeof(length);
-    if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-                            WINHTTP_HEADER_NAME_BY_INDEX, &length, &length_size, WINHTTP_NO_HEADER_INDEX))
-    {
-        total = length;
-    }
-    if (total > kMaxInstallerBytes)
-    {
-        attempt.message = "安装包超过允许的大小";
-        attempt.seconds = ElapsedSeconds(started);
-        close_all();
         return attempt;
     }
 
     std::error_code ec;
     std::filesystem::remove(target, ec);
     std::ofstream file(target, std::ios::binary | std::ios::trunc);
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    const bool hash_ready = file && BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0 &&
-                            BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) == 0;
-    if (!hash_ready)
+    if (!file)
     {
         attempt.message = "无法写入下载文件";
-        if (hash)
-            BCryptDestroyHash(hash);
-        if (algorithm)
-            BCryptCloseAlgorithmProvider(algorithm, 0);
-        close_all();
         std::filesystem::remove(target, ec);
         return attempt;
     }
+    msime::mac::crypto::Sha256Stream hash;
 
-    std::vector<char> buffer(64 * 1024);
-    unsigned char digest[32]{};
+    HttpClient::Request request;
+    request.url = url;
+    request.user_agent = "MetasequoiaImeSettings/1.0";
+    // 连接保持短超时；接收留给停滞判定，不用统一超时把慢速连接一刀切掉。
+    request.connect_timeout_ms = 15000;
+    request.receive_timeout_ms = static_cast<long>(kStallSeconds * 1000);
+    // GitHub 的 release 资产会 302 到 CDN，镜像也会跳转，显式放开重定向。
+    request.follow_redirects = true;
+
     const Clock::time_point probe_started = Clock::now();
     bool probing = true;
-    bool ok = true;
+    bool failed_in_body = false;
+    std::uint64_t total = 0;
 
-    for (;;)
-    {
-        if (Clock::now() > deadline)
-        {
-            attempt.message = "下载超时";
-            ok = false;
-            break;
-        }
-        DWORD available = 0;
-        // 停滞判定放在等数据之前：WinHttpQueryDataAvailable 会一直阻塞到有数据或
-        // 接收超时（30 秒），靠循环之间的时间差看不出空转。
-        const Clock::time_point wait_started = Clock::now();
-        const BOOL available_ok = WinHttpQueryDataAvailable(request, &available);
-        if (!available_ok)
-        {
-            attempt.message = "下载中断";
-            ok = false;
-            break;
-        }
-        if (available == 0)
-        {
-            break;
-        }
-        // 一段数据等得太久，说明这条连接已经在原地打转。门槛取「停滞 20 秒」减去
-        // 接收超时那一档，避免正常的长等待被误判。
-        if (ElapsedSeconds(wait_started) >= kStallSeconds)
-        {
-            attempt.message = "下载停滞";
-            ok = false;
-            break;
-        }
-        const DWORD want = (std::min)(available, static_cast<DWORD>(buffer.size()));
-        DWORD read = 0;
-        if (!WinHttpReadData(request, buffer.data(), want, &read) || read == 0)
-        {
-            attempt.message = "下载中断";
-            ok = false;
-            break;
-        }
-        if (attempt.bytes + read > kMaxInstallerBytes)
-        {
-            attempt.message = "安装包超过允许的大小";
-            ok = false;
-            break;
-        }
-        file.write(buffer.data(), static_cast<std::streamsize>(read));
-        if (!file)
-        {
-            attempt.message = "写入下载文件失败";
-            ok = false;
-            break;
-        }
-        if (BCryptHashData(hash, reinterpret_cast<PUCHAR>(buffer.data()), read, 0) != 0)
-        {
-            attempt.message = "无法计算校验值";
-            ok = false;
-            break;
-        }
-        attempt.bytes += read;
-        if (progress)
-            progress(attempt.bytes, total);
-
-        // 首段测速。收到足够样本或窗口结束就下判决，测速期间的数据不丢，继续使用。
-        // 用毫秒算，不用整数秒：按秒取整会让门槛随样本量漂移，一条恰好卡在 50 KB/s
-        // 附近的连接可能因为取整被判成慢。
-        if (probing)
-        {
-            const auto probe_ms =
-                (std::max)(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - probe_started).count(),
-                           std::int64_t{500});
-            const bool enough_sample = attempt.bytes >= kProbeMinBytes;
-            if (enough_sample || probe_ms >= static_cast<std::int64_t>(kProbeSeconds * 1000))
+    const HttpClient::Response response = HttpClient::PerformStreaming(
+        request, [&](const char *data, std::size_t size, long long declared) -> bool {
+            if (declared > 0)
+                total = static_cast<std::uint64_t>(declared);
+            if (total > kMaxInstallerBytes || attempt.bytes + size > kMaxInstallerBytes)
             {
-                const std::uint64_t bytes = attempt.bytes;
-                if (bytes * 1000 < kProbeFloorBytesPerSecond * static_cast<std::uint64_t>(probe_ms))
-                {
-                    attempt.message = "下载速度低于 50 KB/s";
-                    ok = false;
-                    break;
-                }
-                probing = false;
+                attempt.message = "安装包超过允许的大小";
+                failed_in_body = true;
+                return false;
             }
-        }
-    }
+            if (Clock::now() > deadline)
+            {
+                attempt.message = "下载超时";
+                failed_in_body = true;
+                return false;
+            }
+            file.write(data, static_cast<std::streamsize>(size));
+            if (!file)
+            {
+                attempt.message = "写入下载文件失败";
+                failed_in_body = true;
+                return false;
+            }
+            hash.Update(data, size);
+            attempt.bytes += size;
+            if (progress)
+                progress(attempt.bytes, total);
+
+            // 首段测速。收到足够样本或窗口结束就下判决，测速期间的数据不丢，继续使用。
+            // 用毫秒算，不用整数秒：按秒取整会让门槛随样本量漂移，一条恰好卡在 50 KB/s
+            // 附近的连接可能因为取整被判成慢。
+            if (probing)
+            {
+                const auto probe_ms = (std::max)(
+                    static_cast<std::int64_t>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - probe_started).count()),
+                    std::int64_t{500});
+                const bool enough_sample = attempt.bytes >= kProbeMinBytes;
+                if (enough_sample || probe_ms >= static_cast<std::int64_t>(kProbeSeconds * 1000))
+                {
+                    const std::uint64_t bytes = attempt.bytes;
+                    if (bytes * 1000 < kProbeFloorBytesPerSecond * static_cast<std::uint64_t>(probe_ms))
+                    {
+                        attempt.message = "下载速度低于 50 KB/s";
+                        failed_in_body = true;
+                        return false;
+                    }
+                    probing = false;
+                }
+            }
+            return true;
+        });
     file.close();
-    close_all();
 
-    if (ok && BCryptFinishHash(hash, digest, sizeof(digest), 0) != 0)
+    const auto fail = [&](const std::string &message) {
+        if (attempt.message.empty() || !failed_in_body)
+            attempt.message = message;
+        attempt.seconds = ElapsedSeconds(started);
+        attempt.bytes = 0;
+        std::filesystem::remove(target, ec);
+        return attempt;
+    };
+
+    if (failed_in_body)
+        return fail(attempt.message);
+    if (response.status == 0)
+        return fail("连不上下载服务器");
+    // 404 单独区分：镜像是按需回源的，新版本刚发布时它可能还没有，换下一条就好，
+    // 重试同一条不会有不同结果。
+    if (response.status == 404)
     {
-        attempt.message = "无法计算校验值";
-        ok = false;
+        Attempt not_found = fail("服务器没有这个安装包");
+        not_found.outcome = Outcome::NotFound;
+        return not_found;
     }
-    BCryptDestroyHash(hash);
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-
-    if (ok && total != 0 && attempt.bytes != total)
+    if (response.status != 200)
+        return fail("下载服务器返回了 " + std::to_string(response.status));
+    if (!response.transport_ok)
+        return fail(attempt.bytes == 0 ? "连不上下载服务器" : "下载中断");
+    if (response.content_length > 0)
+        total = static_cast<std::uint64_t>(response.content_length);
+    if (total != 0 && attempt.bytes != total)
     {
         // 服务端声明了长度却没给全，不能当完整文件用。
-        attempt.message = "下载不完整";
-        ok = false;
+        return fail("下载不完整");
     }
+    const msime::mac::crypto::Sha256Digest digest = hash.Finish();
     attempt.seconds = ElapsedSeconds(started);
-    if (!ok)
-    {
-        std::filesystem::remove(target, ec);
-        attempt.bytes = 0;
-        return attempt;
-    }
     attempt.outcome = Outcome::Ok;
-    attempt.digest = HexDigest(digest);
+    attempt.digest = HexDigest(digest.data());
     return attempt;
 }
 } // namespace
@@ -329,7 +201,10 @@ bool IsSha256Hex(const std::string &text)
 
 bool IsInstallerName(const std::string &name)
 {
-    static const std::regex pattern(R"(^MetasequoiaIME_Setup_v[\w.-]+\.exe$)", std::regex::icase);
+    // macOS：安装包是 MetasequoiaIME_macOS_v<版本>.pkg（清单字段 macosInstallerName，见 update_check.cpp）。
+    // 参考实现的 MetasequoiaIME_Setup_v<版本>.exe 也照旧认，方便同一份清单 / 测试数据。
+    static const std::regex pattern(R"(^MetasequoiaIME_(?:Setup_v[\w.-]+\.exe|macOS_v[\w.-]+\.pkg)$)",
+                                    std::regex::icase);
     return name.size() <= 120 && std::regex_match(name, pattern);
 }
 
@@ -363,13 +238,12 @@ std::filesystem::path DefaultDirectory()
     // 每次调用都算一次：设置窗口关掉只是隐藏，进程还活着，要求后端一次下载走的是
     // 同一个目录；用户可能又点了一次，那一次也该落在同一个目录里，靠临时的文件名
     // 区分，而不是靠目录。
-    std::wstring base(MAX_PATH, L'\0');
-    const DWORD length = GetTempPathW(static_cast<DWORD>(base.size()), base.data());
-    base.resize(length == 0 || length >= base.size() ? 0 : length);
-    if (base.empty())
+    // macOS：GetTempPathW → 每用户的 $TMPDIR（std::filesystem::temp_directory_path）。
+    std::error_code ec;
+    const std::filesystem::path base = std::filesystem::temp_directory_path(ec);
+    if (ec || base.empty())
         return {};
-    const std::wstring name = L"MetasequoiaImeUpdate-" + std::to_wstring(GetCurrentProcessId());
-    return std::filesystem::path(base) / name;
+    return base / ("MetasequoiaImeUpdate-" + std::to_string(::getpid()));
 }
 
 void PruneOldInstallers(const std::filesystem::path &directory, const std::string &keep_name)
@@ -386,7 +260,7 @@ void PruneOldInstallers(const std::filesystem::path &directory, const std::strin
             continue;
         // 只删自己产生的文件：安装包、别的实例留下的临时文件，以及旧版本留下的
         // 「.exe.part」这类名字。被正在写入的文件占着就删不掉，删不掉就跳过。
-        if (IsInstallerName(name) || name.find("MetasequoiaIME_Setup_") == 0)
+        if (IsInstallerName(name) || name.find("MetasequoiaIME_Setup_") == 0 || name.find("MetasequoiaIME_macOS_") == 0)
             std::filesystem::remove(entry.path(), ec);
     }
 }
@@ -396,7 +270,7 @@ std::string PartFileName(const std::string &installer_name)
     // 计数只增不减，配合进程号，同一台机器上并发的两个下载不会撞名。
     static std::atomic<unsigned long long> counter{0};
     const unsigned long long ticket = counter.fetch_add(1) + 1;
-    return installer_name + kPartSuffix + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(ticket);
+    return installer_name + kPartSuffix + std::to_string(::getpid()) + "-" + std::to_string(ticket);
 }
 
 bool FileMatchesDigest(const std::filesystem::path &path, const std::string &expected_hex)
@@ -406,37 +280,18 @@ bool FileMatchesDigest(const std::filesystem::path &path, const std::string &exp
     std::ifstream file(path, std::ios::binary);
     if (!file)
         return false;
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0 ||
-        BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) != 0)
-    {
-        if (hash)
-            BCryptDestroyHash(hash);
-        if (algorithm)
-            BCryptCloseAlgorithmProvider(algorithm, 0);
-        return false;
-    }
+    msime::mac::crypto::Sha256Stream hash;
     std::vector<char> buffer(64 * 1024);
-    bool ok = true;
     while (file)
     {
         file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const std::streamsize got = file.gcount();
         if (got <= 0)
             break;
-        if (BCryptHashData(hash, reinterpret_cast<PUCHAR>(buffer.data()), static_cast<ULONG>(got), 0) != 0)
-        {
-            ok = false;
-            break;
-        }
+        hash.Update(buffer.data(), static_cast<std::size_t>(got));
     }
-    unsigned char digest[32]{};
-    if (ok)
-        ok = BCryptFinishHash(hash, digest, sizeof(digest), 0) == 0;
-    BCryptDestroyHash(hash);
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    return ok && HexDigest(digest) == expected_hex;
+    const msime::mac::crypto::Sha256Digest digest = hash.Finish();
+    return HexDigest(digest.data()) == expected_hex;
 }
 
 Result Download(const Request &request)
@@ -516,8 +371,10 @@ Result Download(const Request &request)
                         return result;
                     }
                     std::filesystem::remove(final_path, ec);
-                    if (MoveFileExW(part_path.c_str(), final_path.c_str(),
-                                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                    // macOS：MoveFileExW(REPLACE_EXISTING) → rename(2)（同目录原子替换）。
+                    std::error_code rename_ec;
+                    std::filesystem::rename(part_path, final_path, rename_ec);
+                    if (!rename_ec)
                     {
                         result.outcome = Outcome::Ok;
                         result.message.clear();

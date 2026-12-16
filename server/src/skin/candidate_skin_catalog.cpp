@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
+#include "utils/parse_decimal.h"
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -905,10 +905,8 @@ bool ReadLength(const toml::table &table, const char *key, double maximum, doubl
             return false;
         }
         double number = 0.0;
-        const char *first = value.data();
-        const char *last = value.data() + value.size() - 2;
-        const auto [end, ec] = std::from_chars(first, last, number);
-        if (ec != std::errc() || end != last || !std::isfinite(number) || number < 0.0 || number > maximumEm)
+        if (!msime::ParseDecimal(std::string_view(value).substr(0, value.size() - 2), number) ||
+            number < 0.0 || number > maximumEm)
         {
             return false;
         }

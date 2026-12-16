@@ -1,4 +1,4 @@
-// Image: loads a bitmap through WIC and draws it with the configured stretch, opacity and interpolation.
+// Image: loads a bitmap through ImageIO and draws it with the configured stretch, opacity and interpolation.
 #include "msimeui/Controls.h"
 
 #include "msimeui/DeviceResources.h"
@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
-#include <wincodec.h>
+#include "msimeui/apple/ImageIODecoding.h"
 
 namespace msimeui
 {
@@ -18,14 +18,14 @@ namespace
 {
 SizeF ReadImageSize(const std::wstring &filePath)
 {
-    ComPtr<IWICImagingFactory> factory;
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
+    AppleRef<ImageIOImagingFactory> factory;
+    AppleRef<ImageIOBitmapDecoder> decoder;
+    AppleRef<ImageIOBitmapFrameDecode> frame;
     if (filePath.empty() ||
-        FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+        FAILED(CoCreateInstance(CLSID_ImageIOImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(factory.GetAddressOf()))) ||
         FAILED(factory->CreateDecoderFromFilename(filePath.c_str(), nullptr, GENERIC_READ,
-                                                  WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf())) ||
+                                                  ImageIODecodeMetadataCacheOnDemand, decoder.GetAddressOf())) ||
         FAILED(decoder->GetFrame(0, frame.GetAddressOf())))
     {
         return {};
@@ -33,8 +33,8 @@ SizeF ReadImageSize(const std::wstring &filePath)
 
     // A GIF frame can be smaller than the animation; its logical screen is the image size.
     GUID container = {};
-    ComPtr<IWICMetadataQueryReader> reader;
-    if (SUCCEEDED(decoder->GetContainerFormat(&container)) && IsEqualGUID(container, GUID_ContainerFormatGif) &&
+    AppleRef<ImageIOMetadataQueryReader> reader;
+    if (SUCCEEDED(decoder->GetContainerFormat(&container)) && IsEqualGUID(container, ImageIOContainerFormatGif) &&
         SUCCEEDED(decoder->GetMetadataQueryReader(reader.GetAddressOf())))
     {
         PROPVARIANT width;
@@ -64,12 +64,12 @@ SizeF ReadImageSize(const std::wstring &filePath)
 
 // At 1:1, fractional device origins blend neighbouring pixels. Returns the DIP offset that moves the origin onto the
 // device pixel grid, or zero when the mapping is not 1:1 or the transform is not axis-aligned.
-D2D1_POINT_2F NativeSizeSnapOffset(ID2D1RenderTarget *target, const RectF &destination, const D2D1_SIZE_F &sourcePixels)
+QUARTZ_POINT_2F NativeSizeSnapOffset(QuartzRenderTarget *target, const RectF &destination, const QUARTZ_SIZE_F &sourcePixels)
 {
     float dpiX = 0.0f;
     float dpiY = 0.0f;
     target->GetDpi(&dpiX, &dpiY);
-    D2D1_MATRIX_3X2_F transform = {};
+    QUARTZ_MATRIX_3X2_F transform = {};
     target->GetTransform(&transform);
     if (dpiX <= 0.0f || dpiY <= 0.0f || transform._12 != 0.0f || transform._21 != 0.0f || transform._11 <= 0.0f ||
         transform._22 <= 0.0f)
@@ -136,7 +136,7 @@ void Image::SetOpacity(float opacity)
     InvalidateVisual();
 }
 
-void Image::SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE interpolationMode)
+void Image::SetInterpolationMode(QUARTZ_BITMAP_INTERPOLATION_MODE interpolationMode)
 {
     if (interpolationMode_ == interpolationMode)
     {
@@ -178,9 +178,9 @@ void Image::Arrange(const RectF &finalRect)
 
 void Image::Render(DeviceResources &deviceResources)
 {
-    D2D1_SIZE_F sourceSize = {};
-    ID2D1Bitmap *bitmap = deviceResources.GetImageFrame(filePath_, &sourceSize);
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QUARTZ_SIZE_F sourceSize = {};
+    QuartzBitmap *bitmap = deviceResources.GetImageFrame(filePath_, &sourceSize);
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!bitmap || !target || sourceSize.width <= 0.0f || sourceSize.height <= 0.0f || bounds_.width <= 0.0f ||
         bounds_.height <= 0.0f)
     {
@@ -188,7 +188,7 @@ void Image::Render(DeviceResources &deviceResources)
     }
 
     RectF destination = bounds_;
-    D2D1_RECT_F sourceRect = D2D1::RectF(0.0f, 0.0f, sourceSize.width, sourceSize.height);
+    QUARTZ_RECT_F sourceRect = Quartz::RectF(0.0f, 0.0f, sourceSize.width, sourceSize.height);
     if (stretch_ == ImageStretch::None)
     {
         destination.width = std::min(sourceSize.width, bounds_.width);
@@ -208,22 +208,22 @@ void Image::Render(DeviceResources &deviceResources)
         destination.y = bounds_.y + (bounds_.height - destination.height) * 0.5f;
     }
 
-    const D2D1_SIZE_U bitmapPixels = bitmap->GetPixelSize();
-    const D2D1_SIZE_F sourcePixels = {(sourceRect.right - sourceRect.left) * bitmapPixels.width / sourceSize.width,
+    const QUARTZ_SIZE_U bitmapPixels = bitmap->GetPixelSize();
+    const QUARTZ_SIZE_F sourcePixels = {(sourceRect.right - sourceRect.left) * bitmapPixels.width / sourceSize.width,
                                       (sourceRect.bottom - sourceRect.top) * bitmapPixels.height / sourceSize.height};
-    const D2D1_POINT_2F snap = NativeSizeSnapOffset(target, destination, sourcePixels);
+    const QUARTZ_POINT_2F snap = NativeSizeSnapOffset(target, destination, sourcePixels);
     destination.x += snap.x;
     destination.y += snap.y;
 
-    const auto destinationRect = D2D1::RectF(destination.x, destination.y, destination.x + destination.width,
+    const auto destinationRect = Quartz::RectF(destination.x, destination.y, destination.x + destination.width,
                                              destination.y + destination.height);
     if (stretch_ == ImageStretch::UniformToFill || stretch_ == ImageStretch::None)
     {
         // The clip moves with the snapped image so its edges are not shaved by half a pixel
-        target->PushAxisAlignedClip(D2D1::RectF(bounds_.x + snap.x, bounds_.y + snap.y,
+        target->PushAxisAlignedClip(Quartz::RectF(bounds_.x + snap.x, bounds_.y + snap.y,
                                                 bounds_.x + snap.x + bounds_.width,
                                                 bounds_.y + snap.y + bounds_.height),
-                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                                    QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE);
     }
     target->DrawBitmap(bitmap, destinationRect, opacity_, interpolationMode_, &sourceRect);
     if (stretch_ == ImageStretch::UniformToFill || stretch_ == ImageStretch::None)

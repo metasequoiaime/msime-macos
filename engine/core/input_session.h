@@ -89,6 +89,15 @@ class InputSession
     // 宿主在把 ; 和它前面的输入 typed 改写成「纯双拼 + kEndMarker」之前问这一句：返回去掉辅码后的纯双拼，
     // 不能改写时返回空。规则见 ImeSession::direct_helpcode_end_trigger_prefix；本地模式、专用英文时也返回空。
     std::optional<std::string> direct_helpcode_end_trigger_prefix(const std::string &typed);
+    // 翻页键触发辅助码（engine/contracts/paging_helpcode.h）：typed 是当前组合的整串（光标在末尾），翻页之后敲的
+    // 字母要接在返回的串后面——它以 kEndMarker 结尾，或者是「kEndMarker + 已有的一个辅码」，后者把按输入形状认出
+    // 的末尾单码挪进末尾段当第一码。前面的输入不合适时返回空，字母照常当拼音：
+    // - 双拼（开着双拼辅助码）：前面是一个个完整的两键音节；末尾辅助码直接触发时末尾的单码挪进来，已经两码不收；
+    //   末尾已经有一段末尾段不收。
+    // - 双拼万象式直接辅助码：按直接辅助码的切分每个音节都是「完整双拼 + 0~2 个辅码」，辅码删掉、整理成纯双拼。
+    // - 全拼（开着全拼辅助码）：每一节都切得成完整拼音；末尾的大写单码挪进来，已经两码不收。
+    // 本地模式、专用英文和其余方案一律返回空。只判断、不改组合。
+    std::optional<std::string> paging_helpcode_prefix(const std::string &typed);
     // 当前输入带着生效的句中辅助码约束：候选是筛过的，排位不能当调频的参照。
     bool has_mid_sentence_helpcode() const;
     // 同一输入去掉句中辅助码约束后的引擎候选。用户下次不敲辅助码时看到的就是这份排序，
@@ -212,6 +221,11 @@ class InputSession
     bool can_expand_initial_candidates() const;
     bool expand_initial_candidates();
     std::optional<WordItem> find_candidate(const std::string &key, const std::string &value);
+    // 按词反查当前五笔版本的全码（候选注解用），不查候选也不改状态；词不在码表时返回 nullopt。
+    std::optional<std::string> wubi_full_code_for_word(const std::string &word)
+    {
+        return engine_.wubi_full_code_for_word(word);
+    }
 
     const std::string &get_pinyin_sequence() const;
     const std::string &get_pinyin_sequence_with_cases() const;
@@ -256,6 +270,10 @@ class InputSession
     // letters. In mixed input the appended pinyin candidates do not count; only the code's own rows
     // make it complete. See wubi_unique_four_code for the uniqueness part.
     bool wubi_four_code_is_complete() const;
+    bool zhuyin_list_open() const;
+    std::string zhuyin_converted_text() const;
+    std::string take_zhuyin_committed();
+    bool select_zhuyin_candidate(std::size_t index);
     bool has_active_helpcode() const;
 
     void set_pinyin_sequence(const std::string &pinyin_sequence);
@@ -267,7 +285,8 @@ class InputSession
     void set_wubi_literal_input(bool literal);
 
     int store_user_phrase(std::string pinyin, std::string word);
-    int store_user_phrase_from_canonical_pinyin(std::string pinyin, std::string word);
+    // permanent：用户在造词模式里亲手造的词，直接正式入库；默认按自动新词临时保留。
+    int store_user_phrase_from_canonical_pinyin(std::string pinyin, std::string word, bool permanent = false);
     // 混输组合里五笔与拼音候选共存，删除必须由调用方指明候选自己的方案，不能按会话方案。
     int remove_candidate(std::string pinyin, std::string word, SchemeType scheme);
     int cache_dynamic_candidate(const std::string &pinyin, const std::string &word, CandidateSource source);
@@ -333,6 +352,8 @@ class InputSession
     KeyResult commit(std::size_t index);
     KeyResult handle_local_character(char character);
     KeyResult insert_at_caret(char character);
+    // U/T 模式下光标停在 text[caret] 时 ; 能否作为双拼码的 ing 韵母。
+    bool accepts_local_mode_semicolon_at(const std::string &text, std::size_t caret) const;
     // 光标停在 caret 处时大写字母 character 能否作为句中辅助码收下：紧跟在反引号之后（第一码），
     // 或紧跟在「反引号 + 第一码」之后（第二码）。
     bool accepts_mid_sentence_code_at(std::size_t caret, char character) const;

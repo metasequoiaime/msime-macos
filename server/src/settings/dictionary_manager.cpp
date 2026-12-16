@@ -1,9 +1,13 @@
 #include "settings/dictionary_manager.h"
+#include "settings/foreign_dictionary.h"
+#include <cmath>
+#include <fstream>
 #include "settings/dictionary_page.h"
 #include <set>
 
 #include "config/ime_config.h"
 #include "defines/defines.h"
+#include "platform/mac/aux_channel.h"
 #include "settings/dictionary_validation.h"
 #include "utils/common_utils.h"
 #include "utils/hanzi_pinyin.h"
@@ -65,12 +69,12 @@ bool IsBlankQuickPhrase(const std::string &phrase)
     return phrase.find_first_not_of(" \t\r\n") == std::string::npos;
 }
 
+// 参考实现：FindWindowW 找到 Server 的候选窗后 PostMessage(WM_CLS_DICT_CACHE)（跨进程）。macOS：
+// 在输入法进程里直接投给 window 模块注册的接收函数；在设置 app 里经 Aux 通道发 "ClearDictCache"。
 void NotifyImeServerClearDictCache()
 {
-    if (const HWND hwnd = FindWindowW(L"metasequoiaime_windows", L"metaseuqoiaimecandwnd"))
-        PostMessageW(hwnd, WM_CLS_DICT_CACHE, 0, 0);
-    else if (const HWND anyClassHwnd = FindWindowW(L"metasequoiaime_windows", nullptr))
-        PostMessageW(anyClassHwnd, WM_CLS_DICT_CACHE, 0, 0);
+    if (!PostImeServerWindowMessage(WM_CLS_DICT_CACHE, 0))
+        (void)msime::mac::SendAuxMessage(L"ClearDictCache");
 }
 
 std::string NormalizeAnnotatedSyllable(std::string syllable)
@@ -198,7 +202,7 @@ bool IsAsciiWord(const std::string &value)
 Db OpenDatabase(const std::string &name, std::string &error)
 {
     sqlite3 *raw = nullptr;
-    const std::string path = CommonUtils::get_ime_data_path() + "\\" + name;
+    const std::string path = CommonUtils::get_ime_data_path() + "/" + name;
     if (sqlite3_open_v2(path.c_str(), &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
     {
         error = raw ? sqlite3_errmsg(raw) : "无法打开数据库";
@@ -369,7 +373,7 @@ bool EnsureEnglishSchema()
     static std::mutex mutex;
     static std::set<std::string> initialized;
     std::lock_guard<std::mutex> lock(mutex);
-    const auto path = CommonUtils::get_ime_data_path() + "\\english.db";
+    const auto path = CommonUtils::get_ime_data_path() + "/english.db";
     if (initialized.count(path))
         return true;
     if (!EnglishDictionary::ensure_schema(path))
@@ -570,7 +574,7 @@ bool ParseImportLine(const std::string &line, std::string &word, std::string &co
 
 std::string MainDictionaryPath()
 {
-    return CommonUtils::get_ime_data_path() + "\\msime.db";
+    return CommonUtils::get_ime_data_path() + "/msime.db";
 }
 
 // 词里的汉字自动注音（按连续汉字分段注，字母不参与，免得打断上下文），字母照抄。
@@ -859,7 +863,34 @@ json::object ImportChinese(const json::object &request)
         static_cast<unsigned char>(content[1]) == 0xBB && static_cast<unsigned char>(content[2]) == 0xBF)
         content.erase(0, 3);
 
-    if (content.find_first_not_of(" \t\r\n") == std::string::npos)
+    std::vector<ForeignDictionary::Entry> entries;
+    std::vector<double> ranks;
+    const bool foreign = StringValue(request, "action") == "importForeign";
+    if (foreign)
+    {
+        const std::filesystem::path path = StringValue(request, "path");
+        const auto format = StringValue(request, "format");
+        if (!ForeignDictionary::FindFormat(format) || !path.is_absolute() || !std::filesystem::is_regular_file(path))
+            return Result(false, "请选择有效的 Rime 或 LibIME 词库文件");
+        std::ifstream input(path, std::ios::binary | std::ios::ate);
+        const auto size = input.tellg();
+        if (size <= 0 || size > 256 * 1024 * 1024)
+            return Result(false, "无法读取文件，文件为空或超过 256 MB");
+        std::string bytes(static_cast<size_t>(size), '\0');
+        if (!input.seekg(0).read(bytes.data(), size))
+            return Result(false, "读取词库文件失败");
+        std::string reason;
+        if (!ForeignDictionary::Parse(format, bytes, entries, reason))
+            return Result(false, reason);
+        if (entries.empty())
+            return Result(false, "文件中没有可导入的词条");
+        for (const auto &entry : entries)
+            if (entry.frequency && std::isfinite(*entry.frequency))
+                ranks.push_back(*entry.frequency);
+        std::sort(ranks.begin(), ranks.end());
+        ranks.erase(std::unique(ranks.begin(), ranks.end()), ranks.end());
+    }
+    else if (content.find_first_not_of(" \t\r\n") == std::string::npos)
         return Result(false, "文件内容为空");
 
     std::string error;
@@ -886,21 +917,38 @@ json::object ImportChinese(const json::object &request)
     std::string line;
     int line_no = 0;
     bool in_yaml_header = false;
-    while (std::getline(stream, line))
+    while (foreign ? static_cast<size_t>(line_no) < entries.size() : static_cast<bool>(std::getline(stream, line)))
     {
         ++line_no;
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (Validation::ShouldSkipImportLine(line, in_yaml_header))
-            continue;
-
-        std::string word, code;
-        int weight = 0;
-        std::string message;
-        if (!ParseImportLine(line, word, code, weight, message))
+        std::string word, code, message;
+        int weight = 10;
+        if (foreign)
         {
-            append_error(line_no, message);
-            continue;
+            const auto &entry = entries[line_no - 1];
+            word = entry.word;
+            code = entry.pinyin;
+            if (code.empty() && !quanpin::contains_latin_letter(word) && !AnnotateHansToPinyin(word, code, message))
+            {
+                append_error(line_no, message);
+                continue;
+            }
+            if (entry.frequency && std::isfinite(*entry.frequency) && ranks.size() > 1)
+            {
+                const auto rank = std::lower_bound(ranks.begin(), ranks.end(), *entry.frequency) - ranks.begin();
+                weight += static_cast<int>(std::lround(990.0 * rank / (ranks.size() - 1)));
+            }
+        }
+        else
+        {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (Validation::ShouldSkipImportLine(line, in_yaml_header))
+                continue;
+            if (!ParseImportLine(line, word, code, weight, message))
+            {
+                append_error(line_no, message);
+                continue;
+            }
         }
         if (quanpin::contains_latin_letter(word))
         {
@@ -1821,6 +1869,8 @@ json::object HandleRequest(const json::object &request)
     if (action == "export")
         return ExportUserDictionary(dictionary);
     // 纯汉字导入按目标词库分发出码方式：拼音走注音引擎，五笔走 wubi86 单字码组合。
+    if (action == "importForeign")
+        return dictionary == "quanpin" ? ImportChinese(request) : Result(false, "其他词库只能导入到拼音词库");
     if (action == "importHans")
     {
         if (dictionary == "wubi")

@@ -1,6 +1,7 @@
 #include "utils/serial_task_runner.h"
 
-#include <windows.h>
+#include <pthread.h>
+#include <pthread/qos.h>
 
 #include <utility>
 
@@ -54,7 +55,8 @@ void SerialTaskRunner::Run()
 {
     if (below_normal_priority_)
     {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        // macOS：THREAD_PRIORITY_BELOW_NORMAL 对应 QoS UTILITY（与引擎 rescore_worker 一致）。
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
     }
     for (;;)
     {

@@ -3,7 +3,6 @@
 #include "TextLayout.h"
 #include "TextContainer.h"
 #include "TextStore.h"
-#include "TextEditSink.h"
 #include <string>
 #include <functional>
 
@@ -21,7 +20,6 @@ class CTextEditor : public CTextContainer
         _nSelStart = 0;
         _nSelEnd = 0;
         _pTextStore = NULL;
-        _pDocumentMgr = NULL;
         ZeroMemory(&_lfCurrentFont, sizeof(_lfCurrentFont));
         _fHasFont = FALSE;
 
@@ -37,11 +35,6 @@ class CTextEditor : public CTextContainer
             _pTextStore = NULL;
         }
 
-        if (_pDocumentMgr)
-        {
-            _pDocumentMgr->Release();
-            _pDocumentMgr = NULL;
-        }
     }
 
     void MoveSelection(UINT nSelStart, UINT nSelEnd);
@@ -75,9 +68,9 @@ class CTextEditor : public CTextContainer
     BOOL MoveSelectionUpDown(BOOL bUp);
     BOOL MoveSelectionToLineFirstEnd(BOOL bFirst);
 
-    BOOL InitializeRenderResources(IDWriteFactory *pDWriteFactory);
+    BOOL InitializeRenderResources(CoreTextFactory *pCoreTextFactory);
     void SetFont(const LOGFONT *plf);
-    void Render(ID2D1RenderTarget *pRenderTarget);
+    void Render(QuartzRenderTarget *pRenderTarget);
     void UpdateLayout();
     void NotifyLayoutChange();
     void SetContentPadding(const RECT &rcPadding)
@@ -154,7 +147,7 @@ class CTextEditor : public CTextContainer
 
     void AleartMouseSink(POINT pt, DWORD dwBtnState, BOOL *pbEaten);
 
-    void SetColors(const D2D1_COLOR_F &textColor, const D2D1_COLOR_F &selectionColor)
+    void SetColors(const QUARTZ_COLOR_F &textColor, const QUARTZ_COLOR_F &selectionColor)
     {
         _layout.SetColors(textColor, selectionColor);
     }
@@ -215,7 +208,7 @@ class CTextEditor : public CTextContainer
     std::wstring _maskedText;
     UINT _nSelStart;
     UINT _nSelEnd;
-    HWND _hwnd;
+    HWND _hwnd = nullptr;
     RECT _rcHost = {};
     RECT _rcContentPadding = {};
     BOOL _singleLine = FALSE;
@@ -230,11 +223,6 @@ class CTextEditor : public CTextContainer
     BOOL _fHasFont;
 
     CTextStore *_pTextStore;
-    ITfDocumentMgr *_pDocumentMgr;
-    ITfContext *_pInputContext;
-    TfEditCookie _ecTextStore;
-
-    CTextEditSink *_pTextEditSink;
 
     COMPOSITIONRENDERINFO *_pCompositionRenderInfo;
     int _nCompositionRenderInfo;

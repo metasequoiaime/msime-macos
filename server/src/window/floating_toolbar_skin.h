@@ -1,18 +1,18 @@
 #pragma once
 
-#include <d2d1.h>
+#include "msimeui/apple/QuartzGraphics.h"
 #include <string>
 
 // Colors and corner radii of the D2D floating toolbar, one set per built-in
 // skin and theme. Radii are in DIPs before the user scale.
 struct FloatingToolbarSkin
 {
-    D2D1_COLOR_F fill;
-    D2D1_COLOR_F border;
-    D2D1_COLOR_F glyph;
-    D2D1_COLOR_F hover;
-    D2D1_COLOR_F divider;
-    D2D1_COLOR_F handle;
+    QUARTZ_COLOR_F fill;
+    QUARTZ_COLOR_F border;
+    QUARTZ_COLOR_F glyph;
+    QUARTZ_COLOR_F hover;
+    QUARTZ_COLOR_F divider;
+    QUARTZ_COLOR_F handle;
     float radius;
     float iconRadius;
 };

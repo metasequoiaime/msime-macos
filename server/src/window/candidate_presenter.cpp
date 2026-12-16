@@ -32,9 +32,10 @@
 #include "engine/core/scheme_type.h"
 #include "engine/core/word_item.h"
 
-#include <d2d1.h>
-#include <dwmapi.h>
-#include <windowsx.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "window/mac/window_platform_mac.h"
+#include "msimeui/mac/HostWindow.h"
+
 
 #include <algorithm>
 #include <atomic>
@@ -52,12 +53,12 @@
 
 namespace
 {
-D2D1_COLOR_F ColorFromRgb(UINT rgb, float alpha = 1.0f)
+QUARTZ_COLOR_F ColorFromRgb(UINT rgb, float alpha = 1.0f)
 {
     return CandidateColorFromRgb(rgb, alpha);
 }
 
-D2D1_COLOR_F ParseCssColor(const std::string &text, D2D1_COLOR_F fallback)
+QUARTZ_COLOR_F ParseCssColor(const std::string &text, QUARTZ_COLOR_F fallback)
 {
     return ParseCandidateCssColor(text, fallback);
 }
@@ -115,16 +116,10 @@ constexpr UINT_PTR kCandidateAnimationTimerId = 0x0A11;
 
 // 系统「透明效果」（设置 → 个性化 → 颜色）。关掉时系统材质一律退回纯色，皮肤的亚克力也跟着退回不透明底色。
 // 读不到时按开启处理。
+// macOS：对应「辅助功能 → 显示 → 降低透明度」（NSWorkspace.accessibilityDisplayShouldReduceTransparency）。
 bool SystemTransparencyEnabled()
 {
-    DWORD value = 1;
-    DWORD size = sizeof(value);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS)
-    {
-        return true;
-    }
-    return value != 0;
+    return !WindowPlatform::ShouldReduceTransparency();
 }
 
 } // namespace
@@ -151,10 +146,10 @@ struct CandidatePresenter::Impl
     std::shared_ptr<msimeui::Popup> contextMenu;
     std::shared_ptr<msimeui::Popup> contextSubmenu;
     std::shared_ptr<msimeui::MenuFlyoutItem> fixPositionItem;
-    D2D1_COLOR_F menuFill = D2D1::ColorF(0x2D2D2D);
-    D2D1_COLOR_F menuBorder = ParseCssColor("#9b9b9b2e", D2D1::ColorF(0x3A3A3A, 0.18f));
-    D2D1_COLOR_F menuText = D2D1::ColorF(0xE9E8E8);
-    D2D1_COLOR_F menuHover = D2D1::ColorF(0x414141);
+    QUARTZ_COLOR_F menuFill = Quartz::ColorF(0x2D2D2D);
+    QUARTZ_COLOR_F menuBorder = ParseCssColor("#9b9b9b2e", Quartz::ColorF(0x3A3A3A, 0.18f));
+    QUARTZ_COLOR_F menuText = Quartz::ColorF(0xE9E8E8);
+    QUARTZ_COLOR_F menuHover = Quartz::ColorF(0x414141);
     RECT hostRectBeforeMenu{};
     bool contextMenuOpen = false;
     bool contextSubmenuOpen = false;
@@ -332,7 +327,7 @@ void CandidatePresenter::ApplySkin()
     theme.textPrimary = result.palette.text;
     theme.textSecondary = tokens.number;
     theme.primary = tokens.accent;
-    theme.windowBackground = D2D1::ColorF(0, 0.0f);
+    theme.windowBackground = Quartz::ColorF(0, 0.0f);
     msimeui::ThemeManager::SetCurrent(theme);
 }
 
@@ -509,7 +504,7 @@ void CandidatePresenter::ScrollExpanded(short delta)
                                                         expandRowStepDip_);
     RequestMoreExpandedIfNearEnd();
     Present();
-    ValidateRect(hwnd_, nullptr);
+    // macOS：Present 已经同步重画（PaintHostNow），没有挂起的 WM_PAINT 要作废（参考实现的 ValidateRect）。
 }
 
 namespace
@@ -517,7 +512,7 @@ namespace
 constexpr float kContextMenuWidthDip = 108.0f;
 constexpr float kContextSubmenuWidthDip = 96.0f;
 
-void StyleContextPopup(msimeui::Popup &popup, const D2D1_COLOR_F &fill, const D2D1_COLOR_F &border, float width)
+void StyleContextPopup(msimeui::Popup &popup, const QUARTZ_COLOR_F &fill, const QUARTZ_COLOR_F &border, float width)
 {
     popup.SetMatchAnchorWidth(false);
     popup.SetWidth(width);
@@ -555,7 +550,7 @@ void CandidatePresenter::ShowItemContextMenu(size_t pageIndex, POINT clientPoint
     for (size_t i = 0; i < word.size(); ++i)
     {
         ++codePoints;
-        if (i + 1 < word.size() && IS_HIGH_SURROGATE(word[i]) && IS_LOW_SURROGATE(word[i + 1]))
+        if (i + 1 < word.size() && IsUtf16HighSurrogate(word[i]) && IsUtf16LowSurrogate(word[i + 1]))
         {
             ++i;
         }
@@ -618,7 +613,7 @@ void CandidatePresenter::ShowItemContextMenu(size_t pageIndex, POINT clientPoint
         }));
     }
     auto separator = std::make_shared<msimeui::MenuSeparator>();
-    separator->SetColor(D2D1::ColorF(impl_->menuText.r, impl_->menuText.g, impl_->menuText.b, 0.125f));
+    separator->SetColor(Quartz::ColorF(impl_->menuText.r, impl_->menuText.g, impl_->menuText.b, 0.125f));
     subStack->AddChild(separator);
     subStack->AddChild(makeItem(L"取消固定", false, [this, oneBased]() {
         CloseContextMenu(true);
@@ -881,10 +876,8 @@ void CandidatePresenter::PlaceAndShow(POINT caret, float widthDip, float heightD
     // host left/up before the present, and right/down after it, keeps the
     // stale frame on the side of the card that is already on screen.
     RECT current{};
-    DWORD cloaked = 0;
-    const bool onScreen =
-        IsWindowVisible(hwnd_) && GetWindowRect(hwnd_, &current) && current.top != Global::INVALID_Y &&
-        SUCCEEDED(DwmGetWindowAttribute(hwnd_, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked == 0;
+    const bool onScreen = IsWindowVisible(hwnd_) && GetWindowRect(hwnd_, &current) &&
+                          current.top != Global::INVALID_Y && !WindowPlatform::IsHostCloaked(hwnd_);
     const int firstX = onScreen && x > current.left ? current.left : x;
     const int firstY = onScreen && y > current.top ? current.top : y;
     // WM_SIZE from this resize would present the frame once more right before
@@ -897,7 +890,7 @@ void CandidatePresenter::PlaceAndShow(POINT caret, float widthDip, float heightD
     // Every setter above invalidated the window, which queued a WM_PAINT that
     // would render the whole card (shadow blur included) a second time. The
     // frame just presented is already current.
-    ValidateRect(hwnd_, nullptr);
+    // macOS：Present 走的就是那次 WM_PAINT（PaintHostNow 同步重画），没有第二次要作废。
     if (firstX != x || firstY != y)
     {
         SetWindowPos(hwnd_, nullptr, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
@@ -907,10 +900,10 @@ void CandidatePresenter::PlaceAndShow(POINT caret, float widthDip, float heightD
     // won, and the system's own (potentially diverging) DPI values. Coordinates
     // and DPI only — never user input, per the diagnostic logging red lines.
     CAND_DIAG_LOGF(
-        L"candidate-d2d place source={} scale={:.3f} hwnd_dpi={} system_dpi={} remote={} caret=({},{}) "
+        L"candidate-d2d place source={} scale={:.3f} backing_scale={:.1f} caret=({},{}) "
         L"size_px=({},{}) host=({},{}) first=({},{}) on_screen={} card_px=({},{} {}w) monitor=({},{})-({},{})",
         scaleSource == CandidateScaleSource::RdpForeground ? L"rdp-foreground" : L"monitor", scale,
-        GetDpiForWindow(hwnd_), GetDpiForSystem(), GetSystemMetrics(SM_REMOTESESSION) ? 1 : 0, caret.x, caret.y,
+        msimeui::mac::HostBackingScale(hwnd_), caret.x, caret.y,
         hostWidthPx, hostHeightPx, x, y, firstX, firstY, onScreen, x + cardLeftPx, y + cardTopPx, cardWidthPx,
         monitor.left, monitor.top, monitor.right, monitor.bottom);
 }
@@ -1127,14 +1120,32 @@ void CandidatePresenter::Hide()
 
 void CandidatePresenter::Present()
 {
+    if (paintDepth_ == 0)
+    {
+        if (bound_ && hwnd_)
+        {
+            WindowPlatform::PaintHostNow(hwnd_);
+        }
+        return;
+    }
+    RenderFrame();
+}
+
+void CandidatePresenter::RenderFrame()
+{
+    if (presentEmptyFrame_)
+    {
+        PresentEmptyFrame();
+        return;
+    }
     if (!bound_ || !hwnd_ || !impl_ || !impl_->window)
     {
         return;
     }
     RECT rc{};
     GetClientRect(hwnd_, &rc);
-    const UINT width = static_cast<UINT>((std::max)(1L, rc.right));
-    const UINT height = static_cast<UINT>((std::max)(1L, rc.bottom));
+    const UINT width = static_cast<UINT>((std::max)(LONG{1}, rc.right));
+    const UINT height = static_cast<UINT>((std::max)(LONG{1}, rc.bottom));
     if (!impl_->resources.EnsureForComposition(hwnd_))
     {
         if (!impl_->resources.UsesBackdropComposition())
@@ -1159,8 +1170,8 @@ void CandidatePresenter::Present()
     {
         return;
     }
-    ID2D1RenderTarget *target = impl_->resources.GetRenderTarget();
-    target->Clear(D2D1::ColorF(0, 0.0f));
+    QuartzRenderTarget *target = impl_->resources.GetRenderTarget();
+    target->Clear(Quartz::ColorF(0, 0.0f));
     if (msimeui::Scene *scene = impl_->window->GetScene())
     {
         const float dpi = impl_->window->GetDpi();
@@ -1183,7 +1194,7 @@ void CandidatePresenter::Present()
         impl_->resources.SetBackdrop(impl_->card->GetBounds(), backdropRadiusDip_);
     }
     const HRESULT hr = impl_->resources.EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET)
+    if (hr == QUARTZERR_RECREATE_TARGET)
     {
         impl_->resources.DiscardTarget();
         return;
@@ -1209,11 +1220,12 @@ void CandidatePresenter::ScheduleAnimationFrame()
     }
     const auto wait =
         std::chrono::ceil<std::chrono::milliseconds>(*deadline - msimeui::DeviceResources::AnimationClock::now());
-    const UINT delay = static_cast<UINT>((std::clamp)(wait.count(), static_cast<long long>(USER_TIMER_MINIMUM),
-                                                      static_cast<long long>(USER_TIMER_MAXIMUM)));
+    const UINT delay = static_cast<UINT>((std::clamp)(wait.count(), static_cast<long long>(kUserTimerMinimumMs),
+                                                      static_cast<long long>(kUserTimerMaximumMs)));
     // One shot per frame, replacing any pending one. A little slack lets Windows batch the wake-up
     // with others without visibly changing the frame timing.
-    SetCoalescableTimer(hwnd_, kCandidateAnimationTimerId, delay, nullptr, (std::min)(delay / 10U, 8U));
+    // macOS：SetTimer（NSTimer）没有可合并的松弛参数。
+    SetTimer(hwnd_, kCandidateAnimationTimerId, delay, nullptr);
 }
 
 void CandidatePresenter::StopAnimationFrames()
@@ -1230,13 +1242,21 @@ void CandidatePresenter::PresentEmptyFrame()
     {
         return;
     }
+    // macOS：只能在 WM_PAINT 里出图：让宿主立刻重画一次，这一次 RenderFrame 画空帧。
+    if (paintDepth_ == 0)
+    {
+        presentEmptyFrame_ = true;
+        WindowPlatform::PaintHostNow(hwnd_);
+        presentEmptyFrame_ = false;
+        return;
+    }
     if (!impl_->resources.BeginDraw())
     {
         return;
     }
-    impl_->resources.GetRenderTarget()->Clear(D2D1::ColorF(0, 0.0f));
+    impl_->resources.GetRenderTarget()->Clear(Quartz::ColorF(0, 0.0f));
     impl_->resources.SetBackdrop({}, 0.0f);
-    if (impl_->resources.EndDraw() == D2DERR_RECREATE_TARGET)
+    if (impl_->resources.EndDraw() == QUARTZERR_RECREATE_TARGET)
     {
         impl_->resources.DiscardTarget();
         return;
@@ -1317,13 +1337,12 @@ bool CandidatePresenter::HandleMessage(UINT message, WPARAM wParam, LPARAM lPara
             Present();
         }
         return true;
-    case WM_PAINT: {
-        PAINTSTRUCT ps{};
-        BeginPaint(hwnd_, &ps);
+    case WM_PAINT:
+        // macOS：BeginPaint / EndPaint 由宿主视图的 drawRect: 负责。
+        ++paintDepth_;
         Present();
-        EndPaint(hwnd_, &ps);
+        --paintDepth_;
         return true;
-    }
     case WM_SIZE:
         if (::is_global_wnd_cand_shown)
         {

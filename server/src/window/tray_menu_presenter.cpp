@@ -19,16 +19,16 @@
 
 #include <algorithm>
 #include <cmath>
-#include <d2d1.h>
-#include <dwmapi.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "window/mac/window_platform_mac.h"
 #include <string>
 #include <vector>
 
 namespace
 {
-D2D1_COLOR_F ColorFromRgb(UINT rgb, float alpha = 1.0f)
+QUARTZ_COLOR_F ColorFromRgb(UINT rgb, float alpha = 1.0f)
 {
-    return D2D1::ColorF(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
+    return Quartz::ColorF(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
 }
 
 constexpr float kShadowPadLeft = 16.0f;
@@ -52,6 +52,7 @@ constexpr SchemeChoice kSchemeChoices[] = {
     {"quanpin", L"全拼"},
     {"shuangpin", L"双拼"},
     {"wubi", L"五笔"},
+    {"zhuyin", L"注音（大千）"},
 };
 
 const char kSvgInputScheme[] =
@@ -144,10 +145,10 @@ struct TrayMenuPresenter::Impl
     bool hostExpanded = false;
     bool hostExpandedLeft = false;
     RECT hostRectBeforeSubmenu{};
-    D2D1_COLOR_F fill = ColorFromRgb(0x2B2B2B);
-    D2D1_COLOR_F border = ColorFromRgb(0x3A3A3A);
-    D2D1_COLOR_F text = ColorFromRgb(0xE0E0E0);
-    D2D1_COLOR_F hover = ColorFromRgb(0x3B3B3B);
+    QUARTZ_COLOR_F fill = ColorFromRgb(0x2B2B2B);
+    QUARTZ_COLOR_F border = ColorFromRgb(0x3A3A3A);
+    QUARTZ_COLOR_F text = ColorFromRgb(0xE0E0E0);
+    QUARTZ_COLOR_F hover = ColorFromRgb(0x3B3B3B);
 };
 
 TrayMenuPresenter::TrayMenuPresenter() = default;
@@ -169,9 +170,7 @@ bool TrayMenuPresenter::IsOpenToUser() const
     {
         return false;
     }
-    DWORD cloaked = 0;
-    DwmGetWindowAttribute(hwnd_, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-    return cloaked == 0;
+    return !WindowPlatform::IsHostCloaked(hwnd_);
 }
 
 bool TrayMenuPresenter::Bind(HWND hwnd)
@@ -251,6 +250,8 @@ void TrayMenuPresenter::RebuildScene()
     const std::string currentScheme = GetConfiguredInputSchemeName();
     for (const SchemeChoice &choice : kSchemeChoices)
     {
+        if (std::string_view(choice.name) == "zhuyin" && !IsZhuyinDictionaryAvailable())
+            continue;
         auto item = std::make_shared<msimeui::MenuFlyoutItem>(choice.label, false);
         item->SetLeadingSvg(currentScheme == choice.name ? kSvgCheck : kSvgBlank);
         const std::string scheme = choice.name;
@@ -318,7 +319,7 @@ void TrayMenuPresenter::ApplyTheme()
     if (light)
     {
         impl_->fill = ColorFromRgb(0xFFFFFF);
-        impl_->border = D2D1::ColorF(0, 0.10f);
+        impl_->border = Quartz::ColorF(0, 0.10f);
         impl_->text = ColorFromRgb(0x1A1A1A);
         impl_->hover = ColorFromRgb(0xF0F0F0);
     }
@@ -463,8 +464,12 @@ bool TrayMenuPresenter::ExpandHostForSubmenu()
 {
     RECT rc{};
     GetWindowRect(hwnd_, &rc);
-    MONITORINFO mi{sizeof(mi)};
-    GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
+    // macOS：MonitorFromWindow(MONITOR_DEFAULTTONEAREST) + GetMonitorInfo 的可见区域。
+    struct
+    {
+        RECT rcWork{};
+    } mi;
+    WindowPlatform::ScreenAreasForRect(rc, nullptr, &mi.rcWork);
     const float scale = impl_->window->GetDpi() / 96.0f;
     const int extraPx = static_cast<int>(std::ceil((kSchemeSubmenuWidth + kSchemeSubmenuGap) * scale));
     // 托盘通常在屏幕右下角，右侧放不下就向左展开；两边都放不下时取较宽的一侧。
@@ -519,26 +524,39 @@ void TrayMenuPresenter::Hide()
 
 void TrayMenuPresenter::Present()
 {
+    if (paintDepth_ == 0)
+    {
+        if (bound_ && hwnd_)
+        {
+            WindowPlatform::PaintHostNow(hwnd_);
+        }
+        return;
+    }
+    RenderFrame();
+}
+
+void TrayMenuPresenter::RenderFrame()
+{
     if (!bound_ || !hwnd_ || !impl_ || !impl_->window)
     {
         return;
     }
     RECT rc{};
     GetClientRect(hwnd_, &rc);
-    const UINT width = static_cast<UINT>((std::max)(1L, rc.right));
-    const UINT height = static_cast<UINT>((std::max)(1L, rc.bottom));
+    const UINT width = static_cast<UINT>((std::max)(LONG{1}, rc.right));
+    const UINT height = static_cast<UINT>((std::max)(LONG{1}, rc.bottom));
     if (!impl_->resources.EnsureForComposition(hwnd_))
     {
         return;
     }
     impl_->resources.Resize(width, height);
-    ID2D1RenderTarget *target = impl_->resources.GetRenderTarget();
+    QuartzRenderTarget *target = impl_->resources.GetRenderTarget();
     if (!target)
     {
         return;
     }
     target->BeginDraw();
-    target->Clear(D2D1::ColorF(0, 0.0f));
+    target->Clear(Quartz::ColorF(0, 0.0f));
     if (msimeui::Scene *scene = impl_->window->GetScene())
     {
         const float dpi = impl_->window->GetDpi();
@@ -547,7 +565,7 @@ void TrayMenuPresenter::Present()
         scene->Render(impl_->resources);
     }
     const HRESULT hr = target->EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET)
+    if (hr == QUARTZERR_RECREATE_TARGET)
     {
         impl_->resources.DiscardTarget();
         return;
@@ -565,13 +583,12 @@ bool TrayMenuPresenter::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam
     {
     case WM_ERASEBKGND:
         return true;
-    case WM_PAINT: {
-        PAINTSTRUCT ps{};
-        BeginPaint(hwnd_, &ps);
+    case WM_PAINT:
+        // macOS：BeginPaint / EndPaint 由宿主视图的 drawRect: 负责。
+        ++paintDepth_;
         Present();
-        EndPaint(hwnd_, &ps);
+        --paintDepth_;
         return true;
-    }
     case WM_SIZE:
         if (openToUser_)
         {

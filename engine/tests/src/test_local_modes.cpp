@@ -4,11 +4,13 @@
 #include "../../local_modes/quick_phrase_query.h"
 #include "../../local_modes/radical_query.h"
 #include "../../local_modes/symbol_query.h"
+#include "../../contracts/v_mode_input.h"
 #include "../../local_modes/v_mode_query.h"
 #include "../../core/data_path.h"
 
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -82,7 +84,8 @@ void require_words(const std::vector<WordItem> &actual, const std::array<const c
 int run_test()
 {
     const LocalDateTime now = sample_time();
-    const std::array<const char *, 17> expected_dates = {
+    // 周数（date:iso_week）排在日期组末尾，rq 的候选从 17 条变成 18 条，这是有意的。
+    const std::array<const char *, 18> expected_dates = {
         "2026年8月9日",
         "2026-08-09",
         "2026/08/09",
@@ -100,6 +103,7 @@ int run_test()
         "二〇二六年八月九日",
         "贰零贰陆年捌月零玖日",
         "丙午年六月二十七日",
+        "2026年第32周 星期日",
     };
     for (const char *keyword : std::array<const char *, 3>{"rq", "riqi", "date"})
     {
@@ -151,7 +155,7 @@ int run_test()
             "Date/time query limit or unknown-keyword handling was incorrect.");
 
     // 指定的日期：星期按那一天算，不带此刻的时分。
-    const std::array<const char *, 15> expected_christmas = {
+    const std::array<const char *, 16> expected_christmas = {
         "2024年12月25日",
         "2024-12-25",
         "2024/12/25",
@@ -167,6 +171,7 @@ int run_test()
         "二〇二四年十二月二十五日",
         "贰零贰肆年壹贰月贰伍日",
         "甲辰年十一月二十五日",
+        "2024年第52周 星期三",
     };
     for (const char *input : std::array<const char *, 2>{"20241225", "2024/12/25"})
     {
@@ -216,18 +221,26 @@ int run_test()
                 metasequoia::local_modes::date_time_category("9:05") == "time",
             "Specific date/time recognition or grouping was incorrect.");
 
-    // V 模式：数字转中文。
-    const std::array<const char *, 4> expected_v_integer = {"一百二十三", "壹佰贰拾叁", "壹佰贰拾叁元整", "一二三"};
+    // V 模式：数字转中文。顺序固定：大写读法、小写读法、货币、罗马数字、千分位。
+    const std::array<const char *, 4> expected_v_integer = {"壹佰贰拾叁", "一百二十三", "壹佰贰拾叁元整", "CXXIII"};
     require_words(metasequoia::local_modes::query_v_mode("123"), expected_v_integer,
-                  "V mode did not convert an integer to Chinese.");
-    const std::array<const char *, 3> expected_v_money = {"壹佰贰拾叁元肆角伍分", "一百二十三点四五",
-                                                          "壹佰贰拾叁点肆伍"};
-    require_words(metasequoia::local_modes::query_v_mode("123.45"), expected_v_money,
-                  "V mode did not put the money form first for a decimal.");
-    const std::array<const char *, 5> expected_v_thousands = {"一万二千三百四十五", "壹万贰仟叁佰肆拾伍",
-                                                              "壹万贰仟叁佰肆拾伍元整", "一二三四五", "12,345"};
+                  "V mode did not convert an integer to Chinese in the fixed order.");
+    // 小数与整数同序：大写读法、小写读法、金额。
+    // PR #1692 审核意见：同一个字母键在整数和小数上选到同一类候选。
+    const std::array<const char *, 3> expected_v_decimal = {"壹佰贰拾叁点肆伍", "一百二十三点四五",
+                                                            "壹佰贰拾叁元肆角伍分"};
+    require_words(metasequoia::local_modes::query_v_mode("123.45"), expected_v_decimal,
+                  "V mode did not convert a decimal to Chinese in the same order as an integer.");
+    const std::array<const char *, 4> expected_v_thousands = {"壹万贰仟叁佰肆拾伍", "一万二千三百四十五",
+                                                              "壹万贰仟叁佰肆拾伍元整", "12,345"};
     require_words(metasequoia::local_modes::query_v_mode("12345"), expected_v_thousands,
                   "V mode did not add the thousands-separated form.");
+    require(metasequoia::local_modes::v_mode_money_text("123") == "壹佰贰拾叁元整" &&
+                metasequoia::local_modes::v_mode_money_text("123.456") == "壹佰贰拾叁元肆角陆分" &&
+                metasequoia::local_modes::v_mode_money_text("1+2*3") == "柒元整" &&
+                metasequoia::local_modes::v_mode_money_text("10/3") == "叁元叁角叁分" &&
+                metasequoia::local_modes::v_mode_money_text("1-9").empty(),
+            "The money form behind the currency symbol was wrong.");
     using metasequoia::local_modes::chinese_financial_number;
     using metasequoia::local_modes::chinese_money;
     using metasequoia::local_modes::chinese_number_reading;
@@ -255,18 +268,27 @@ int run_test()
                 chinese_money("0", "") == "零元整" && chinese_money("1", "456").empty(),
             "Chinese money amounts were wrong.");
 
-    // V 模式：算式计算。
-    const std::array<const char *, 2> expected_v_expression = {"7", "1+2*3=7"};
+    // V 模式：算式计算。候选顺序：结果、算式=结果、大写读法、小写读法、货币。
+    const std::array<const char *, 5> expected_v_expression = {"7", "1+2*3=7", "柒", "七", "柒元整"};
     require_words(metasequoia::local_modes::query_v_mode("1+2*3"), expected_v_expression,
                   "V mode did not evaluate an arithmetic expression.");
-    const std::array<std::array<const char *, 2>, 7> expressions = {{
+    const std::array<std::array<const char *, 2>, 16> expressions = {{
         {"(1+2)*3", "9"},
         {"10/4", "2.5"},
         {"0.1+0.2", "0.3"},
-        {"1/3", "0.3333333333"},
+        {"1/3", "0.333333333333333"},
         {"2*-3", "-6"},
         {"-(2-5)", "3"},
         {"7-7", "0"},
+        {"2^10", "1024"},
+        {"7%3", "1"},
+        {"2*6%4", "0"},
+        {"2+3*4^2", "50"},
+        {"10^20", "1e20"},
+        {"1/1000000", "0.000001"},
+        {"-12/1000000", "-0.000012"},
+        {"1/10000000", "1e-7"},
+        {"10^15", "1000000000000000"},
     }};
     for (const auto &expression : expressions)
     {
@@ -274,12 +296,35 @@ int run_test()
         require(metasequoia::local_modes::evaluate_v_mode_expression(expression[0], result) && result == expression[1],
                 "An arithmetic expression evaluated to the wrong result.");
     }
+    // 链式乘方和乘方前的负号有歧义，不出候选；加括号才能算。
+    const std::array<std::array<const char *, 2>, 6> unambiguous_powers = {{
+        {"2^(3^2)", "512"},
+        {"(2^3)^2", "64"},
+        {"(-2)^2", "4"},
+        {"-(2^2)", "-4"},
+        {"2^-2", "0.25"},
+        {"-2*3", "-6"},
+    }};
+    for (const auto &expression : unambiguous_powers)
+    {
+        std::string result;
+        require(metasequoia::local_modes::evaluate_v_mode_expression(expression[0], result) && result == expression[1],
+                "A parenthesised power evaluated to the wrong result.");
+    }
     for (const char *input :
-         std::array<const char *, 9>{"1/0", "1+", "(1+2", "1+2)", "1..2", "1.", "1.2.3", "12a", "2(3)"})
+         std::array<const char *, 17>{"1/0", "1+", "(1+2", "1+2)", "1..2", "1.", "1.2.3", "12a", "2(3)", "2**", "2**10",
+                                      "2^3^2", "-2^2", "3*-2^2", "-(1+1)^2", "2^-3^2", "2026.10.1"})
     {
         require(metasequoia::local_modes::query_v_mode(input).empty(),
-                "An incomplete or invalid V-mode input produced candidates.");
+                "An incomplete, invalid or disputed V-mode input produced candidates.");
     }
+    // 选词键是字母，a/A 是第一个；￥ 是上屏金额的键。
+    require(FanyImeVModeInput::IsSelectionLetter('a') && FanyImeVModeInput::IsSelectionLetter('Z') &&
+                !FanyImeVModeInput::IsSelectionLetter('1') && FanyImeVModeInput::SelectionIndex('a') == 0 &&
+                FanyImeVModeInput::SelectionIndex('A') == 0 && FanyImeVModeInput::SelectionIndex('e') == 4 &&
+                FanyImeVModeInput::SelectionIndex('5') == -1 && FanyImeVModeInput::IsCurrencySymbol(0xFFE5u) &&
+                FanyImeVModeInput::IsCurrencySymbol(0x00A5u) && !FanyImeVModeInput::IsCurrencySymbol(0x0024u),
+            "The V-mode selection-letter or currency-symbol contract was wrong.");
 
     const auto suffix = std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count());
     const std::filesystem::path quick_phrase_directory =
@@ -377,6 +422,11 @@ int run_test()
         database.execute("INSERT INTO symbol_code VALUES('alpha','α',100,1)");
         database.execute("INSERT INTO symbol_code VALUES('yi','一',20,0)");
         database.execute("INSERT INTO symbol_code VALUES('yi','①',21,0)");
+        // 双拼读法：小鹤 sj 原样是分组码，读成全拼又是 san；ui 是 shi，微软 l; 是 ling。
+        database.execute("INSERT INTO symbol_code VALUES('sj','㍘',30,0)");
+        database.execute("INSERT INTO symbol_code VALUES('san','三',31,0)");
+        database.execute("INSERT INTO symbol_code VALUES('shi','十',32,0)");
+        database.execute("INSERT INTO symbol_code VALUES('ling','〇',33,0)");
     }
 
     const auto emoji = metasequoia::local_modes::query_emoji("XIAOLIAN", SchemeType::Quanpin, others_database, 10);
@@ -495,6 +545,47 @@ int run_test()
                 metasequoia::local_modes::query_mixed_symbols("alpha", others_database, 3).candidates.front().word ==
                     "α",
             "Mixed symbol lookup did not respect the mixable flag and exact matching.");
+    // S 模式按方案查：双拼下原始编码在前，按双拼读成的全拼在后。
+    const auto &xiaohe_profile = GetXiaoheShuangpinProfile();
+    const auto &microsoft_profile = GetMicrosoftShuangpinProfile();
+    const auto symbol_words = [&](const std::string &code, SchemeType scheme, const ShuangpinProfile &profile) {
+        std::vector<std::string> words;
+        for (const auto &item :
+             metasequoia::local_modes::query_symbols(code, scheme, profile, others_database, 200).candidates)
+            words.push_back(item.word);
+        return words;
+    };
+    using Words = std::vector<std::string>;
+    require(symbol_words("sj", SchemeType::Shuangpin, xiaohe_profile) == Words{"㍘", "三"} &&
+                symbol_words("sj", SchemeType::Quanpin, xiaohe_profile) == Words{"㍘"} &&
+                symbol_words("ui", SchemeType::Shuangpin, xiaohe_profile) == Words{"十"} &&
+                symbol_words("ui", SchemeType::Quanpin, xiaohe_profile).empty(),
+            "Shuangpin symbol lookup did not add the full-pinyin reading after the raw group code.");
+    // 末尾落单的声母键按全拼声母查前缀（小鹤 u 是 sh）；分组码与 typst 名在双拼下照旧，大小写不分。
+    require(symbol_words("u", SchemeType::Shuangpin, xiaohe_profile) == Words{"十"} &&
+                symbol_words("XL", SchemeType::Shuangpin, xiaohe_profile) == Words{"α", "β", "𝛂", "Α"} &&
+                symbol_words("alpha", SchemeType::Shuangpin, xiaohe_profile).front() == "α",
+            "Shuangpin symbol lookup broke a trailing initial, a group code or a symbol name.");
+    // ; 只在用它当 ing 韵母的方案里是编码键。
+    require(symbol_words("l;", SchemeType::Shuangpin, microsoft_profile) == Words{"〇"} &&
+                symbol_words("l;", SchemeType::Shuangpin, xiaohe_profile).empty() &&
+                symbol_words("l;", SchemeType::Quanpin, microsoft_profile).empty(),
+            "Shuangpin symbol lookup mishandled the ; final.");
+
+    // T 模式按方案归一唤醒词：双拼的整拼读成全拼，短码、英文、指定日期时间与全拼原样。
+    using metasequoia::local_modes::date_time_query_input;
+    require(date_time_query_input("uijm", SchemeType::Shuangpin, xiaohe_profile) == "shijian" &&
+                date_time_query_input("xkqi", SchemeType::Shuangpin, xiaohe_profile) == "xingqi" &&
+                date_time_query_input("x;qi", SchemeType::Shuangpin, microsoft_profile) == "xingqi" &&
+                date_time_query_input("riqi", SchemeType::Shuangpin, xiaohe_profile) == "riqi",
+            "Date/time keyword normalization did not decode a shuangpin full spelling.");
+    require(date_time_query_input("sj", SchemeType::Shuangpin, xiaohe_profile) == "sj" &&
+                date_time_query_input("week", SchemeType::Shuangpin, xiaohe_profile) == "week" &&
+                date_time_query_input("20241225", SchemeType::Shuangpin, xiaohe_profile) == "20241225" &&
+                date_time_query_input("uij", SchemeType::Shuangpin, xiaohe_profile) == "uij" &&
+                date_time_query_input("uijm", SchemeType::Quanpin, xiaohe_profile) == "uijm" &&
+                date_time_query_input("uijm", SchemeType::Wubi, xiaohe_profile) == "uijm",
+            "Date/time keyword normalization rewrote an input it should have left alone.");
     // 旧词库没有 symbol_code 表：返回空列表和不带输入的诊断，不能崩。
     const std::filesystem::path others_without_symbols = quick_phrase_directory / "private-others-old.db";
     {
@@ -524,20 +615,25 @@ int run_test()
         std::ofstream stream(decomposition, std::ios::binary);
         // 故意带上首行 BOM、行尾 CRLF、末尾注释行、少列行和字频非整数的行：加载器的几种防御
         // 都要能过，且被丢弃的行不能变成候选。
-        stream << "\xEF\xBB\xBFheng\t一\t18584\r\n"
+        stream << "\xEF\xBB\xBFheng\t一\t18584\tyī\r\n"
                   "hengheng\t丁\t900\r\n"
-                  "ac\t乙\t500\r\n"
-                  "ab\t甲\t400\r\n"
-                  "ririri\t晶\t106\r\n"
-                  "ririri\t晿\t1\r\n"
+                  // 行尾空格与多出来的第 5 列都不该混进读音。
+                  "ac\t乙\t500\tyǐ \r\n"
+                  "ab\t甲\t400\tjiǎ\textra\r\n"
+                  "chang\t长\t20\tzhǎng,cháng\r\n"
+                  "ririri\t晶\t106\tjīng\r\n"
+                  "ririri\t晿\t1\tchēng\r\n"
                   "riririri\t𣊭\t1\r\n"
-                  "koukoukou\t品\t500\r\n"
+                  "koukoukou\t品\t500\tpǐn\r\n"
                   "koukou\t吅\t300\r\n"
-                  "ma\t马\t50\r\n"
-                  "kou\t口\t10\r\n"
-                  "majiong\t駉\t5\r\n"
-                  "majiongkou\t駉\t5\r\n"
-                  "matongkou\t駉\t4\r\n"
+                  "ma\t马\t50\tmǎ\r\n"
+                  "kou\t口\t10\tkǒu\r\n"
+                  "majiong\t駉\t5\tjiōng\r\n"
+                  "majiongkou\t駉\t5\tjiōng\r\n"
+                  "matongkou\t駉\t4\tjiōng\r\n"
+                  "zhegou\t了\t3\tle\r\n"
+                  "dingkou\t叮\t2\tdīng\r\n"
+                  "ershi\t廿\t1\tnian\r\n"
                   "# 末尾注释\r\n"
                   "heng\t少一列\r\n"
                   "heng\t字频非整数\txx\r\n";
@@ -545,18 +641,44 @@ int run_test()
     const auto radical_prefixed = metasequoia::local_modes::query_radical(decomposition, "ririri", 50);
     require(radical_prefixed.size() == 3 && radical_prefixed[0].word == "晶" && radical_prefixed[1].word == "晿" &&
                 radical_prefixed[2].word == "𣊭" && radical_prefixed[0].source == CandidateSource::Generated &&
-                radical_prefixed[0].pinyin.empty(),
-            "Radical lookup did not prefix-match in frequency order with the pinyin left to the server.");
+                radical_prefixed[0].pinyin.empty() && radical_prefixed[0].reading == "jīng" &&
+                radical_prefixed[2].reading.empty(),
+            "Radical lookup did not prefix-match in frequency order with the table's reading column attached.");
     const auto radical_prefix_widening = metasequoia::local_modes::query_radical(decomposition, "heng", 50);
     require(radical_prefix_widening.size() == 2 && radical_prefix_widening[0].word == "一" &&
-                radical_prefix_widening[0].weight == 18584 && radical_prefix_widening[1].word == "丁",
-            "Radical lookup did not widen a short prefix or dropped the frequency column.");
+                radical_prefix_widening[0].weight == 18584 && radical_prefix_widening[0].reading == "yī" &&
+                radical_prefix_widening[1].word == "丁" && radical_prefix_widening[1].reading.empty(),
+            "Radical lookup did not widen a short prefix, dropped the frequency column or invented a reading.");
     const auto radical_limit = metasequoia::local_modes::query_radical(decomposition, "heng", 1);
     require(radical_limit.size() == 1 && radical_limit[0].word == "一",
             "Radical lookup ignored its limit or ranked a shorter match below a longer one.");
+    const auto radical_stats = metasequoia::local_modes::preload_radical_table(decomposition);
+    require(radical_stats.entries == 18 && radical_stats.entries_with_reading == 15,
+            "Radical table stats did not count the entries carrying a reading.");
+    const std::filesystem::path old_decomposition = quick_phrase_directory / "decomposition-old.txt";
+    {
+        std::ofstream stream(old_decomposition, std::ios::binary);
+        stream << "heng\t一\t18584\n";
+    }
+    const auto old_radical_stats = metasequoia::local_modes::preload_radical_table(old_decomposition);
+    require(old_radical_stats.entries == 1 && old_radical_stats.entries_with_reading == 0,
+            "A three-column radical table was not detected as missing its reading column.");
+    const auto missing_radical_stats =
+        metasequoia::local_modes::preload_radical_table(quick_phrase_directory / "private-missing.txt");
+    require(missing_radical_stats.entries == 0 && missing_radical_stats.entries_with_reading == 0,
+            "A missing radical table did not report empty statistics.");
+    // 第 4 列遇到空白或下一个 tab 就结束：行尾空格与多出来的列不能变成注音。
     const auto radical_file_order = metasequoia::local_modes::query_radical(decomposition, "a", 50);
-    require(radical_file_order.size() == 2 && radical_file_order[0].word == "乙" && radical_file_order[1].word == "甲",
-            "Radical lookup ranked by spelling instead of the table's frequency order.");
+    require(radical_file_order.size() == 2 && radical_file_order[0].word == "乙" &&
+                radical_file_order[1].word == "甲" && radical_file_order[0].reading == "yǐ" &&
+                radical_file_order[1].reading == "jiǎ",
+            "Radical lookup ranked by spelling instead of the table's frequency order, or kept whitespace/extra "
+            "columns in the reading.");
+    // 多音字的两条读音原样随候选带回，分隔与展示格式由调用方决定。
+    const auto radical_multi_reading = metasequoia::local_modes::query_radical(decomposition, "chang", 50);
+    require(radical_multi_reading.size() == 1 && radical_multi_reading[0].word == "长" &&
+                radical_multi_reading[0].reading == "zhǎng,cháng",
+            "Radical lookup dropped the second reading of a polyphonic character.");
     // 打全了某个字的拆法，它排在更高频的长码前面，limit 再小也挤不掉。
     const auto radical_exact_first = metasequoia::local_modes::query_radical(decomposition, "kou", 50);
     require(radical_exact_first.size() == 3 && radical_exact_first[0].word == "口" &&
@@ -565,10 +687,12 @@ int run_test()
             "Radical lookup ranked a complete decomposition below longer, more frequent prefix matches.");
     // 一个字的几种拆法共享前缀时只出一次。
     const auto radical_deduplicated = metasequoia::local_modes::query_radical(decomposition, "ma", 50);
+    const auto radical_shared_reading = metasequoia::local_modes::query_radical(decomposition, "majiong", 50);
     require(radical_deduplicated.size() == 2 && radical_deduplicated[0].word == "马" &&
-                radical_deduplicated[1].word == "駉" &&
-                metasequoia::local_modes::query_radical(decomposition, "majiong", 50).size() == 1,
-            "Radical lookup listed one character once per decomposition sharing the typed prefix.");
+                radical_deduplicated[1].word == "駉" && radical_shared_reading.size() == 1 &&
+                radical_shared_reading[0].reading == "jiōng",
+            "Radical lookup listed one character once per decomposition sharing the typed prefix, or lost a "
+            "reading shared by several rows.");
     require(
         metasequoia::local_modes::query_radical(decomposition, "", 50).empty() &&
             metasequoia::local_modes::query_radical(decomposition, "Ri", 50).empty() &&
@@ -577,6 +701,51 @@ int run_test()
             metasequoia::local_modes::query_radical(decomposition, "heng", 0).empty() &&
             metasequoia::local_modes::query_radical(quick_phrase_directory / "private-missing.txt", "heng", 50).empty(),
         "Radical lookup accepted an empty, non-lowercase or unmatched code, a zero limit, or a missing table.");
+
+    // 双拼下拆字码是部件的双拼码：小鹤 口 = kz，每两键一个部件音节。
+    const auto &xiaohe = GetXiaoheShuangpinProfile();
+    const auto &microsoft = GetMicrosoftShuangpinProfile();
+    const auto radical_query = [&](const std::string &code, SchemeType scheme, const ShuangpinProfile &profile) {
+        return metasequoia::local_modes::query_radical(decomposition, code, scheme, profile, 50);
+    };
+    const auto words_of = [](const std::vector<WordItem> &items) {
+        std::vector<std::string> words;
+        for (const auto &item : items)
+            words.push_back(item.word);
+        return words;
+    };
+    const auto contains = [&](const std::vector<WordItem> &items, const std::string &word) {
+        const auto words = words_of(items);
+        return std::find(words.begin(), words.end(), word) != words.end();
+    };
+    require(words_of(radical_query("kz", SchemeType::Shuangpin, xiaohe)) ==
+                    std::vector<std::string>{"口", "品", "吅"} &&
+                words_of(radical_query("kzkzkz", SchemeType::Shuangpin, xiaohe)) == std::vector<std::string>{"品"},
+            "Shuangpin radical lookup did not decode each key pair as one component syllable.");
+    // 双拼码与全拼相同时不重复出字；末尾落单的一键按声母查前缀，小鹤 v 是 zh。
+    require(words_of(radical_query("ririri", SchemeType::Shuangpin, xiaohe)) ==
+                    std::vector<std::string>{"晶", "晿", "𣊭"} &&
+                words_of(radical_query("rir", SchemeType::Shuangpin, xiaohe)) ==
+                    std::vector<std::string>{"晶", "晿", "𣊭"} &&
+                words_of(radical_query("v", SchemeType::Shuangpin, xiaohe)) == std::vector<std::string>{"了"} &&
+                words_of(radical_query("veg", SchemeType::Shuangpin, xiaohe)) == std::vector<std::string>{"了"},
+            "Shuangpin radical lookup duplicated a character or mis-decoded a trailing initial key.");
+    // 在双拼下照旧打全拼也查得到，排在双拼码的命中之后。
+    require(radical_query("kou", SchemeType::Shuangpin, xiaohe).front().word == "口" &&
+                words_of(radical_query("ma", SchemeType::Shuangpin, xiaohe)) == std::vector<std::string>{"马", "駉"},
+            "Shuangpin radical lookup lost the full-pinyin spelling.");
+    // 微软双拼：; 是 ing 韵母（d; = ding），o 是零声母引导键，落单时 a/e/o 开头的部件都算。
+    const auto microsoft_zero_initial = radical_query("o", SchemeType::Shuangpin, microsoft);
+    require(words_of(radical_query("d;kb", SchemeType::Shuangpin, microsoft)) == std::vector<std::string>{"叮"} &&
+                words_of(radical_query("d;", SchemeType::Shuangpin, microsoft)) == std::vector<std::string>{"叮"} &&
+                contains(microsoft_zero_initial, "廿") && contains(microsoft_zero_initial, "乙"),
+            "Microsoft shuangpin radical lookup ignored the ; final or the zero-initial key.");
+    // ; 只在用它当韵母的方案里是编码键；全拼方案不解双拼；解不出音节的一对不硬凑成声母。
+    require(radical_query("d;", SchemeType::Shuangpin, xiaohe).empty() &&
+                radical_query(";", SchemeType::Shuangpin, microsoft).empty() &&
+                radical_query("kz", SchemeType::Quanpin, xiaohe).empty() &&
+                radical_query("kzfs", SchemeType::Shuangpin, xiaohe).empty(),
+            "Shuangpin radical lookup accepted a key outside the profile or forced an undecodable pair.");
 
     std::filesystem::remove_all(quick_phrase_directory);
     return 0;

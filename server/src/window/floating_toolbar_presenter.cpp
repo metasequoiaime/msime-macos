@@ -26,16 +26,17 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <d2d1.h>
-#include <dwrite.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <vector>
-#include <windowsx.h>
-#include <wrl/client.h>
+
+#include "msimeui/apple/AppleRef.h"
+#include "window/mac/window_platform_mac.h"
 
 using msimeui::PointF;
 using msimeui::RectF;
@@ -43,9 +44,9 @@ using msimeui::SizeF;
 
 namespace
 {
-D2D1_COLOR_F ColorFromRgb(UINT rgb, float alpha = 1.0f)
+QUARTZ_COLOR_F ColorFromRgb(UINT rgb, float alpha = 1.0f)
 {
-    return D2D1::ColorF(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
+    return Quartz::ColorF(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
 }
 
 // Same reserve as the candidate card shadow: about 2σ of the shadow below,
@@ -145,7 +146,7 @@ class ToolbarIconButton : public msimeui::Visual
         onClick_ = std::move(handler);
     }
 
-    void SetColors(const D2D1_COLOR_F &glyph, const D2D1_COLOR_F &hover, float hoverRadius)
+    void SetColors(const QUARTZ_COLOR_F &glyph, const QUARTZ_COLOR_F &hover, float hoverRadius)
     {
         glyphColor_ = glyph;
         hoverFill_ = hover;
@@ -179,7 +180,7 @@ class ToolbarIconButton : public msimeui::Visual
 
     void Render(msimeui::DeviceResources &deviceResources) override
     {
-        ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+        QuartzRenderTarget *target = deviceResources.GetRenderTarget();
         if (!target)
         {
             return;
@@ -197,8 +198,8 @@ class ToolbarIconButton : public msimeui::Visual
         }
         FillHover(deviceResources, target);
 
-        IDWriteFactory *factory = deviceResources.GetDWriteFactory();
-        ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(glyphColor_);
+        CoreTextFactory *factory = deviceResources.GetCoreTextFactory();
+        QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(glyphColor_);
         if (!factory || !brush)
         {
             return;
@@ -209,9 +210,9 @@ class ToolbarIconButton : public msimeui::Visual
         // 带下划线的 "En" 比图标字形小一号，比例跟着图标字号走。
         const float fontSize =
             underline_ ? glyphSize_ * (kToolbarUnderlinedTextFontSizeFactor / kToolbarGlyphFontSizeFactor) : glyphSize_;
-        IDWriteTextFormat *format =
-            deviceResources.GetTextFormat(family, fontSize, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER,
-                                          DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+        CoreTextFormat *format =
+            deviceResources.GetTextFormat(family, fontSize, CORETEXT_FONT_WEIGHT_NORMAL, CORETEXT_TEXT_ALIGNMENT_CENTER,
+                                          CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
         if (!format)
         {
             return;
@@ -220,18 +221,18 @@ class ToolbarIconButton : public msimeui::Visual
         wchar_t glyphText[2] = {glyph_, L'\0'};
         const wchar_t *drawText = useGlyph ? glyphText : text_.c_str();
         const UINT32 length = useGlyph ? 1u : static_cast<UINT32>(text_.size());
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        msimeui::apple::AppleRef<CoreTextLayout> layout;
         if (FAILED(factory->CreateTextLayout(drawText, length, format, bounds_.width, bounds_.height, &layout)))
         {
             return;
         }
-        target->DrawTextLayout(D2D1::Point2F(bounds_.x, bounds_.y), layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        target->DrawTextLayout(Quartz::Point2F(bounds_.x, bounds_.y), layout.Get(), brush, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
 
         if (underline_ && bounds_.width > 4.0f)
         {
             const float inset = bounds_.width * 0.08f;
             const float y = bounds_.y + bounds_.height - std::max(2.0f, size_ * 0.12f);
-            target->DrawLine(D2D1::Point2F(bounds_.x + inset, y), D2D1::Point2F(bounds_.x + bounds_.width - inset, y),
+            target->DrawLine(Quartz::Point2F(bounds_.x + inset, y), Quartz::Point2F(bounds_.x + bounds_.width - inset, y),
                              brush, std::max(1.0f, size_ * 0.06f));
         }
     }
@@ -287,17 +288,17 @@ class ToolbarIconButton : public msimeui::Visual
     }
 
   private:
-    void FillHover(msimeui::DeviceResources &deviceResources, ID2D1RenderTarget *target)
+    void FillHover(msimeui::DeviceResources &deviceResources, QuartzRenderTarget *target)
     {
         if (!hovered_ && !pressed_)
         {
             return;
         }
-        if (ID2D1SolidColorBrush *hover = deviceResources.GetSolidColorBrush(hoverFill_))
+        if (QuartzSolidColorBrush *hover = deviceResources.GetSolidColorBrush(hoverFill_))
         {
             const float radius = std::min(hoverRadius_, size_ * 0.5f);
-            const auto rounded = D2D1::RoundedRect(
-                D2D1::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height), radius,
+            const auto rounded = Quartz::RoundedRect(
+                Quartz::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height), radius,
                 radius);
             target->FillRoundedRectangle(rounded, hover);
         }
@@ -314,8 +315,8 @@ class ToolbarIconButton : public msimeui::Visual
     bool underline_ = false;
     bool hovered_ = false;
     bool pressed_ = false;
-    D2D1_COLOR_F glyphColor_ = D2D1::ColorF(0xFFFFFF);
-    D2D1_COLOR_F hoverFill_ = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f);
+    QUARTZ_COLOR_F glyphColor_ = Quartz::ColorF(0xFFFFFF);
+    QUARTZ_COLOR_F hoverFill_ = Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.10f);
     float hoverRadius_ = 6.0f;
     ClickHandler onClick_;
     std::shared_ptr<msimeui::Image> image_;
@@ -325,7 +326,7 @@ class ToolbarIconButton : public msimeui::Visual
 class ToolbarDragHandle : public msimeui::Visual
 {
   public:
-    ToolbarDragHandle(float width, float slotHeight, float barWidth, float barHeight, D2D1_COLOR_F color)
+    ToolbarDragHandle(float width, float slotHeight, float barWidth, float barHeight, QUARTZ_COLOR_F color)
         : width_(width), slotHeight_(slotHeight), barWidth_(barWidth), barHeight_(barHeight), color_(color)
     {
         SetWidth(width_);
@@ -344,8 +345,8 @@ class ToolbarDragHandle : public msimeui::Visual
 
     void Render(msimeui::DeviceResources &deviceResources) override
     {
-        ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
-        ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(color_);
+        QuartzRenderTarget *target = deviceResources.GetRenderTarget();
+        QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(color_);
         if (!target || !brush)
         {
             return;
@@ -353,7 +354,7 @@ class ToolbarDragHandle : public msimeui::Visual
         const float x = bounds_.x + (bounds_.width - barWidth_) * 0.5f;
         const float y = bounds_.y + (bounds_.height - barHeight_) * 0.5f;
         const float radius = std::max(1.0f, barWidth_ * 0.8f);
-        const auto rounded = D2D1::RoundedRect(D2D1::RectF(x, y, x + barWidth_, y + barHeight_), radius, radius);
+        const auto rounded = Quartz::RoundedRect(Quartz::RectF(x, y, x + barWidth_, y + barHeight_), radius, radius);
         target->FillRoundedRectangle(rounded, brush);
     }
 
@@ -374,13 +375,13 @@ class ToolbarDragHandle : public msimeui::Visual
     float slotHeight_ = 35.0f;
     float barWidth_ = 2.5f;
     float barHeight_ = 14.0f;
-    D2D1_COLOR_F color_ = ColorFromRgb(0x8E8CD8);
+    QUARTZ_COLOR_F color_ = ColorFromRgb(0x8E8CD8);
 };
 
 class ToolbarDivider : public msimeui::Visual
 {
   public:
-    ToolbarDivider(float width, float height, D2D1_COLOR_F color) : width_(width), height_(height), color_(color)
+    ToolbarDivider(float width, float height, QUARTZ_COLOR_F color) : width_(width), height_(height), color_(color)
     {
         SetWidth(width_);
     }
@@ -398,20 +399,20 @@ class ToolbarDivider : public msimeui::Visual
 
     void Render(msimeui::DeviceResources &deviceResources) override
     {
-        ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
-        ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(color_);
+        QuartzRenderTarget *target = deviceResources.GetRenderTarget();
+        QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(color_);
         if (!target || !brush || bounds_.height <= 0.0f)
         {
             return;
         }
-        target->FillRectangle(D2D1::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height),
+        target->FillRectangle(Quartz::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height),
                               brush);
     }
 
   private:
     float width_ = 1.2f;
     float height_ = 35.0f;
-    D2D1_COLOR_F color_ = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.15f);
+    QUARTZ_COLOR_F color_ = Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.15f);
 };
 
 void SendWorker(UINT type)
@@ -470,12 +471,12 @@ struct FloatingToolbarPresenter::Impl
     std::shared_ptr<msimeui::Container> frame;
     std::shared_ptr<msimeui::Visual> dragLimit;
     RectF captionRect = {};
-    D2D1_COLOR_F fill = ColorFromRgb(0x1A1A1A);
-    D2D1_COLOR_F border = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.15f);
-    D2D1_COLOR_F glyph = ColorFromRgb(0xFFFFFF);
-    D2D1_COLOR_F hover = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f);
-    D2D1_COLOR_F divider = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.15f);
-    D2D1_COLOR_F handle = ColorFromRgb(0x8E8CD8);
+    QUARTZ_COLOR_F fill = ColorFromRgb(0x1A1A1A);
+    QUARTZ_COLOR_F border = Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.15f);
+    QUARTZ_COLOR_F glyph = ColorFromRgb(0xFFFFFF);
+    QUARTZ_COLOR_F hover = Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.10f);
+    QUARTZ_COLOR_F divider = Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.15f);
+    QUARTZ_COLOR_F handle = ColorFromRgb(0x8E8CD8);
     float radius = 8.0f;
     float iconRadius = 6.0f;
     bool light = false;
@@ -973,18 +974,10 @@ void FloatingToolbarPresenter::UpdateShape(int imageWidthPx, int imageHeightPx, 
         return;
     }
     // 皮肤摆出来的按钮整个算在窗口里：落在背景图透明处的按钮也不会被裁掉、点不到。
-    impl_->shape = CreateRectRgn(0, 0, 0, 0);
-    CombineRgn(impl_->shape, impl_->imageShape, nullptr, RGN_COPY);
-    for (const auto &button : impl_->imageButtons)
-    {
-        const RectF box = button->GetBounds();
-        HRGN rect =
-            CreateRectRgn(static_cast<int>(std::floor(box.x * scale)), static_cast<int>(std::floor(box.y * scale)),
-                          static_cast<int>(std::ceil((box.x + box.width) * scale)),
-                          static_cast<int>(std::ceil((box.y + box.height) * scale)));
-        CombineRgn(impl_->shape, impl_->shape, rect, RGN_OR);
-        DeleteObject(rect);
-    }
+    // macOS：winshim 没有 CombineRgn，而这个形状在参考实现里只经 ClipWindowToVisibleScreens 变成窗口区域——
+    // 那个函数在 macOS 上是空操作（utils/window_utils.h）。图片模式的工具栏因此按矩形接收点击与绘制
+    // （图片本身的透明像素照样透明，只是不点穿）。形状保持为空。
+    (void)scale;
 }
 
 RECT FloatingToolbarPresenter::ShadowInsetsPx(int hostWidthPx, int hostHeightPx, FLOAT scale) const
@@ -1010,7 +1003,7 @@ RECT FloatingToolbarPresenter::ShadowInsetsPx(int hostWidthPx, int hostHeightPx,
     const float right = hostWidthDip - padRight + half;
     const float bottom = padTop + impl_->cardHeightDip + half;
     // Floor / ceil keep the antialiased edge pixel of the border on screen.
-    const auto clamp = [](float px) { return (std::max)(0L, static_cast<LONG>(px)); };
+    const auto clamp = [](float px) { return (std::max)(LONG{0}, static_cast<LONG>(px)); };
     return {clamp(std::floor(left * s)), clamp(std::floor(top * s)),
             clamp(static_cast<float>(hostWidthPx) - std::ceil(right * s)),
             clamp(static_cast<float>(hostHeightPx) - std::ceil(bottom * s))};
@@ -1038,14 +1031,27 @@ void FloatingToolbarPresenter::SyncUi(int cnEn, int doubleSingleByte, int punctu
 
 void FloatingToolbarPresenter::Present()
 {
+    if (paintDepth_ == 0)
+    {
+        if (bound_ && hwnd_)
+        {
+            WindowPlatform::PaintHostNow(hwnd_);
+        }
+        return;
+    }
+    RenderFrame();
+}
+
+void FloatingToolbarPresenter::RenderFrame()
+{
     if (!bound_ || !hwnd_ || !impl_ || !impl_->window)
     {
         return;
     }
     RECT rc{};
     GetClientRect(hwnd_, &rc);
-    const UINT width = static_cast<UINT>((std::max)(1L, rc.right));
-    const UINT height = static_cast<UINT>((std::max)(1L, rc.bottom));
+    const UINT width = static_cast<UINT>((std::max)(LONG{1}, rc.right));
+    const UINT height = static_cast<UINT>((std::max)(LONG{1}, rc.bottom));
     if (!impl_->resources.EnsureForComposition(hwnd_))
     {
         return;
@@ -1055,13 +1061,13 @@ void FloatingToolbarPresenter::Present()
     impl_->resources.SetAnimationsEnabled(impl_->skinAnimates && SystemAnimationsEnabled());
     // Samples the animation clock for this frame and starts the next-frame deadline over.
     impl_->resources.BeginFrame();
-    ID2D1RenderTarget *target = impl_->resources.GetRenderTarget();
+    QuartzRenderTarget *target = impl_->resources.GetRenderTarget();
     if (!target)
     {
         return;
     }
     target->BeginDraw();
-    target->Clear(D2D1::ColorF(0, 0.0f));
+    target->Clear(Quartz::ColorF(0, 0.0f));
     msimeui::Scene *scene = impl_->window->GetScene();
     if (scene && impl_->opacity > 0.0f)
     {
@@ -1073,8 +1079,8 @@ void FloatingToolbarPresenter::Present()
         const bool faded = impl_->opacity < 1.0f;
         if (faded)
         {
-            target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                                    D2D1::IdentityMatrix(), impl_->opacity),
+            target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), nullptr, QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                    Quartz::IdentityMatrix(), impl_->opacity),
                               nullptr);
         }
         scene->Render(impl_->resources);
@@ -1084,7 +1090,7 @@ void FloatingToolbarPresenter::Present()
         }
     }
     const HRESULT hr = target->EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET)
+    if (hr == QUARTZERR_RECREATE_TARGET)
     {
         impl_->resources.DiscardTarget();
         return;
@@ -1109,10 +1115,11 @@ void FloatingToolbarPresenter::ScheduleAnimationFrame()
     }
     const auto wait =
         std::chrono::ceil<std::chrono::milliseconds>(*deadline - msimeui::DeviceResources::AnimationClock::now());
-    const UINT delay = static_cast<UINT>((std::clamp)(wait.count(), static_cast<long long>(USER_TIMER_MINIMUM),
-                                                      static_cast<long long>(USER_TIMER_MAXIMUM)));
+    const UINT delay = static_cast<UINT>((std::clamp)(wait.count(), static_cast<long long>(kUserTimerMinimumMs),
+                                                      static_cast<long long>(kUserTimerMaximumMs)));
     // One shot per frame, replacing any pending one; the slack lets Windows batch the wake-up.
-    SetCoalescableTimer(hwnd_, kToolbarAnimationTimerId, delay, nullptr, (std::min)(delay / 10U, 8U));
+    // macOS：SetTimer（NSTimer）没有可合并的松弛参数。
+    SetTimer(hwnd_, kToolbarAnimationTimerId, delay, nullptr);
 }
 
 void FloatingToolbarPresenter::StopAnimationFrames()
@@ -1160,13 +1167,12 @@ bool FloatingToolbarPresenter::HandleMessage(UINT message, WPARAM wParam, LPARAM
             Present();
         }
         return true;
-    case WM_PAINT: {
-        PAINTSTRUCT ps{};
-        BeginPaint(hwnd_, &ps);
+    case WM_PAINT:
+        // macOS：BeginPaint / EndPaint 由宿主视图的 drawRect: 负责。
+        ++paintDepth_;
         Present();
-        EndPaint(hwnd_, &ps);
+        --paintDepth_;
         return true;
-    }
     case WM_SIZE:
         impl_->resources.Resize(static_cast<UINT>(LOWORD(lParam)), static_cast<UINT>(HIWORD(lParam)));
         Present();

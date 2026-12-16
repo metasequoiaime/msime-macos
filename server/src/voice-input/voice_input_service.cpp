@@ -22,6 +22,9 @@
 #include "voice_input_delivery.h"
 
 #include "utils/network_proxy.h"
+#include "mac/device_speech.h"
+#include "mac/voice_platform_mac.h"
+#include "main_thread.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <windows.h>
@@ -83,6 +86,8 @@ std::deque<ControlRequest> g_control_commands;
 std::atomic<std::uintptr_t> g_lock_state{0};
 std::atomic<std::uintptr_t> g_next_lock_ticket{2};
 std::atomic<bool> g_recording{false};
+// Control thread only. Switching providers must never reroute captured audio.
+VoiceInputConfig g_recording_config;
 std::atomic<bool> g_starting{false};
 std::atomic<bool> g_abort_start{false};
 std::atomic<bool> g_muted_system_audio{false};
@@ -91,8 +96,15 @@ bool g_initialized = false;
 WaveOverlay g_overlay;
 VoiceResultCard g_result_card;
 CuePlayer g_cue_player;
-HHOOK g_keyboard_hook = nullptr;
-HWND g_message_window = nullptr;
+// macOS: there is no low-level hook handle; the IMK frontend feeds key events through
+// HandleFlagsChanged/HandleKeyDown/HandleKeyUp, and an optional global CGEventTap replaces the
+// hook when Accessibility is granted. g_keyboard_hook_enabled mirrors "hook installed".
+std::atomic<bool> g_keyboard_hook_enabled{false};
+// Replaces the HWND_MESSAGE window: messages are posted to the AppKit main thread (the
+// reference's UI thread) and dispatched by HandleVoiceMessage. Shutdown bumps the epoch so
+// messages still queued for a destroyed "window" are dropped, as DestroyWindow did.
+std::atomic<bool> g_message_window{false};
+std::atomic<std::uint64_t> g_message_window_epoch{1};
 std::atomic<bool> g_ralt_pressed{false};
 std::atomic<bool> g_lctrl_pressed{false};
 std::atomic<bool> g_rctrl_pressed{false};
@@ -115,26 +127,30 @@ constexpr UINT kStopRecordingMessage = WM_APP + 182;
 constexpr UINT kToggleRecordingMessage = WM_APP + 183;
 constexpr UINT kLockRecordingMessage = WM_APP + 184;
 constexpr UINT kCancelRecordingMessage = WM_APP + 185;
-constexpr wchar_t kMessageWindowClass[] = L"MetasequoiaImeVoiceInputMessageWindow";
+// The audible part of start.mp3 ends at ~0.4 s. macOS has no public per-process session mute,
+// so the muter silences the whole default output device; it waits for the start cue first.
+constexpr unsigned kStartCueAudibleMs = 450;
 
 std::wstring ResolveCuePath(const wchar_t *filename)
 {
-    const std::wstring ime_data = CommonUtils::get_ime_data_path_w();
-    if (!ime_data.empty())
-    {
-        const std::wstring installed = ime_data + L"\\assets\\audios\\" + filename;
-        if (GetFileAttributesW(installed.c_str()) != INVALID_FILE_ATTRIBUTES)
-            return installed;
-    }
-    wchar_t executable[MAX_PATH]{};
-    const DWORD executable_size = GetModuleFileNameW(nullptr, executable, MAX_PATH);
-    if (!executable_size || executable_size >= MAX_PATH)
-        return {};
-    std::wstring directory(executable, executable_size);
-    const size_t slash = directory.find_last_of(L"\\/");
-    if (slash != std::wstring::npos)
-        directory.resize(slash);
-    return directory + L"\\assets\\audios\\" + filename;
+    return VoiceInput::Platform::ResolveCuePath(filename);
+}
+
+bool HandleVoiceMessage(UINT message, std::uintptr_t wparam, std::uint64_t posted_session);
+
+// PostMessageW(g_message_window, ...) replacement. Returns false when the "window" does not
+// exist, like PostMessageW on a null HWND.
+bool PostVoiceMessage(UINT message, std::uintptr_t wparam, std::uint64_t posted_session = 0)
+{
+    if (!g_message_window.load())
+        return false;
+    const std::uint64_t epoch = g_message_window_epoch.load();
+    msime::mac::PostToMainThread([message, wparam, posted_session, epoch] {
+        if (!g_message_window.load() || g_message_window_epoch.load() != epoch)
+            return;
+        HandleVoiceMessage(message, wparam, posted_session);
+    });
+    return true;
 }
 
 bool StartRecording();
@@ -147,7 +163,7 @@ void MuteSystemAudioIfEnabled(const VoiceInputConfig &config)
 {
     if (!config.mute_system_audio)
         return;
-    VoiceInput::MuteOtherSystemAudio();
+    VoiceInput::MuteOtherSystemAudio(config.start_sound ? kStartCueAudibleMs : 0);
     g_muted_system_audio = true;
 }
 
@@ -375,14 +391,12 @@ bool IsHoldShortcutPressed(HoldShortcut shortcut)
     }
 }
 
-// Keep the full 64-bit cookie on both x86 and x64. Startup/idle messages keep
-// their existing queue semantics; only an already recording session is bound.
+// Keep the full 64-bit cookie. Startup/idle messages keep their existing queue semantics; only
+// an already recording session is bound. The cookie travels by value in the posted closure.
 void PostRecordingControlMessage(UINT message, std::uintptr_t lock_ticket)
 {
     const std::uint64_t session = g_voice_session.load();
-    auto posted_session = std::make_unique<std::uint64_t>(g_recording.load() ? session : 0);
-    if (PostMessageW(g_message_window, message, lock_ticket, reinterpret_cast<LPARAM>(posted_session.get())))
-        posted_session.release();
+    PostVoiceMessage(message, lock_ticket, g_recording.load() ? session : 0);
 }
 
 void ActivateHoldShortcut(HoldShortcut shortcut)
@@ -396,7 +410,7 @@ void ActivateHoldShortcut(HoldShortcut shortcut)
     if (lock_state != 0)
         PostRecordingControlMessage(kStopRecordingMessage, LockTicketOf(lock_state));
     else
-        PostMessageW(g_message_window, kStartRecordingMessage, 0, 0);
+        PostVoiceMessage(kStartRecordingMessage, 0);
 }
 
 void RequestLock()
@@ -408,7 +422,7 @@ void RequestLock()
     if (!g_lock_state.compare_exchange_strong(expected, lock_ticket, std::memory_order_acq_rel,
                                               std::memory_order_acquire))
         return;
-    if (!PostMessageW(g_message_window, kLockRecordingMessage, lock_ticket, 0))
+    if (!PostVoiceMessage(kLockRecordingMessage, lock_ticket))
         ClearLockForRequest(lock_ticket);
 }
 
@@ -420,80 +434,63 @@ void ReleaseHoldShortcut()
         PostRecordingControlMessage(kStopRecordingMessage, 0);
 }
 
+// Windows synthesized an RAlt key-up so a consumed RAlt press could not stick. On macOS a
+// consumed flagsChanged event never changes the WindowServer modifier state, so nothing is
+// left to release.
 void ForceReleaseRAlt()
 {
-    INPUT input{};
-    input.type = INPUT_KEYBOARD;
-    input.ki.wVk = VK_RMENU;
-    input.ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(1, &input, sizeof(input));
 }
 
-LRESULT CALLBACK VoiceMessageWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+bool HandleVoiceMessage(UINT message, std::uintptr_t wparam, std::uint64_t posted_session)
 {
     switch (message)
     {
     case kStartRecordingMessage:
         EnqueueControlCommand(ControlCommand::Start);
-        return 0;
+        return true;
     case kStopRecordingMessage:
-    case kToggleRecordingMessage: {
-        // Posted recording cookies are owned by this handler. A sender that
-        // posts without one still gets ordinary queue semantics (session 0).
-        const std::unique_ptr<std::uint64_t> posted_session(reinterpret_cast<std::uint64_t *>(lparam));
-        const std::uint64_t session = posted_session ? *posted_session : 0;
+    case kToggleRecordingMessage:
+        // A sender that posts without a cookie still gets ordinary queue semantics (session 0).
         EnqueueControlCommand(message == kStopRecordingMessage ? ControlCommand::Stop : ControlCommand::Toggle,
-                              static_cast<std::uintptr_t>(wparam), session);
-        return 0;
-    }
+                              wparam, posted_session);
+        return true;
     case kLockRecordingMessage:
-        EnqueueControlCommand(ControlCommand::Lock, static_cast<std::uintptr_t>(wparam));
-        return 0;
+        EnqueueControlCommand(ControlCommand::Lock, wparam);
+        return true;
     case kCancelRecordingMessage:
-        EnqueueControlCommand(ControlCommand::Cancel, static_cast<std::uintptr_t>(wparam));
-        return 0;
-    case WM_NCDESTROY: {
-        // Undispatched messages still own their cookie when the window closes.
-        MSG pending{};
-        while (PeekMessageW(&pending, hwnd, kStopRecordingMessage, kToggleRecordingMessage, PM_REMOVE))
-            delete reinterpret_cast<std::uint64_t *>(pending.lParam);
-        return DefWindowProcW(hwnd, message, wparam, lparam);
-    }
+        EnqueueControlCommand(ControlCommand::Cancel, wparam);
+        return true;
     default:
-        return DefWindowProcW(hwnd, message, wparam, lparam);
+        return false;
     }
 }
 
-LRESULT CALLBACK HandleKeyboardHook(int code, WPARAM wparam, LPARAM lparam)
+// Body of the reference's low-level keyboard hook. `key->vkCode` became `vk`; "return 1"
+// became "return true" (consumed) and CallNextHookEx became "return false" (pass through).
+bool HandleKeyboardHook(std::uint32_t vk, bool down)
 {
-    if (code != HC_ACTION)
-        return CallNextHookEx(g_keyboard_hook, code, wparam, lparam);
-    const auto *key = reinterpret_cast<KBDLLHOOKSTRUCT *>(lparam);
-    if (!key)
-        return CallNextHookEx(g_keyboard_hook, code, wparam, lparam);
-    const bool down = wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN;
-    const bool up = wparam == WM_KEYUP || wparam == WM_SYSKEYUP;
+    const bool up = !down;
 
     const VoiceInputConfig config = GetConfiguredVoiceInput();
     const HoldShortcut active_before = g_active_hold_shortcut.load();
 
-    if (key->vkCode == VK_LCONTROL || key->vkCode == VK_RCONTROL)
+    if (vk == VK_LCONTROL || vk == VK_RCONTROL)
     {
-        auto &state = key->vkCode == VK_LCONTROL ? g_lctrl_pressed : g_rctrl_pressed;
+        auto &state = vk == VK_LCONTROL ? g_lctrl_pressed : g_rctrl_pressed;
         if (down)
             state = true;
         else if (up)
             state = false;
     }
-    else if (key->vkCode == VK_LWIN || key->vkCode == VK_RWIN)
+    else if (vk == VK_LWIN || vk == VK_RWIN)
     {
-        auto &state = key->vkCode == VK_LWIN ? g_lwin_pressed : g_rwin_pressed;
+        auto &state = vk == VK_LWIN ? g_lwin_pressed : g_rwin_pressed;
         if (down)
             state = true;
         else if (up)
             state = false;
     }
-    else if (key->vkCode == VK_RMENU)
+    else if (vk == VK_RMENU)
     {
         if (down)
             g_ralt_pressed = true;
@@ -505,44 +502,44 @@ LRESULT CALLBACK HandleKeyboardHook(int code, WPARAM wparam, LPARAM lparam)
     // HWND_TOPMOST 的独立窗口，不随输入法激活状态消失；而长按热键的松手事件在
     // 切走输入法时就收不到了（下面的 !g_ime_active 分支会把它直接放行），
     // 这时 Esc 是唯一的兜底。
-    if (key->vkCode == VK_ESCAPE && g_recording.load())
+    if (vk == VK_ESCAPE && g_recording.load())
     {
         if (down)
-            PostMessageW(g_message_window, kCancelRecordingMessage, CurrentLockTicket(), 0);
-        return 1;
+            PostVoiceMessage(kCancelRecordingMessage, CurrentLockTicket());
+        return true;
     }
 
     if (!g_ime_active)
     {
         // A shortcut key-down already consumed while this TIP was active must
         // keep its matching key-up consumed, even if the user switches IMEs.
-        const bool suppress_ralt = key->vkCode == VK_RMENU && g_suppress_ralt_until_up;
-        const bool suppress_win = (key->vkCode == VK_LWIN || key->vkCode == VK_RWIN) && g_suppress_win_until_up;
-        if (up && key->vkCode == VK_RMENU)
+        const bool suppress_ralt = vk == VK_RMENU && g_suppress_ralt_until_up;
+        const bool suppress_win = (vk == VK_LWIN || vk == VK_RWIN) && g_suppress_win_until_up;
+        if (up && vk == VK_RMENU)
             g_suppress_ralt_until_up = false;
-        if (up && (key->vkCode == VK_LWIN || key->vkCode == VK_RWIN))
+        if (up && (vk == VK_LWIN || vk == VK_RWIN))
             g_suppress_win_until_up = false;
         if (suppress_ralt || suppress_win)
-            return 1;
-        return CallNextHookEx(g_keyboard_hook, code, wparam, lparam);
+            return true;
+        return false;
     }
 
-    if (key->vkCode == VK_F9 && config.hotkey_ctrl_f9)
+    if (vk == VK_F9 && config.hotkey_ctrl_f9)
     {
         if (down && !g_f9_pressed.exchange(true) && IsCtrlPressed())
         {
             g_ctrl_f9_consumed = true;
             PostRecordingControlMessage(kToggleRecordingMessage, CurrentLockTicket());
-            return 1;
+            return true;
         }
         if (up)
         {
             g_f9_pressed = false;
             if (g_ctrl_f9_consumed.exchange(false))
-                return 1;
+                return true;
         }
     }
-    else if (key->vkCode == VK_F9 && up)
+    else if (vk == VK_F9 && up)
     {
         g_f9_pressed = false;
         g_ctrl_f9_consumed = false;
@@ -550,11 +547,11 @@ LRESULT CALLBACK HandleKeyboardHook(int code, WPARAM wparam, LPARAM lparam)
 
     if (active_before == HoldShortcut::None && down)
     {
-        if (config.hotkey_rctrl_ralt && key->vkCode == VK_RMENU && g_rctrl_pressed)
+        if (config.hotkey_rctrl_ralt && vk == VK_RMENU && g_rctrl_pressed)
             ActivateHoldShortcut(HoldShortcut::RCtrlRAlt);
-        else if (config.hotkey_ctrl_win && (key->vkCode == VK_LWIN || key->vkCode == VK_RWIN) && IsCtrlPressed())
+        else if (config.hotkey_ctrl_win && (vk == VK_LWIN || vk == VK_RWIN) && IsCtrlPressed())
             ActivateHoldShortcut(HoldShortcut::CtrlWin);
-        else if (config.hotkey_ralt && key->vkCode == VK_RMENU)
+        else if (config.hotkey_ralt && vk == VK_RMENU)
             ActivateHoldShortcut(HoldShortcut::RAlt);
     }
     else if (active_before != HoldShortcut::None && up && !IsHoldShortcutPressed(active_before))
@@ -564,24 +561,24 @@ LRESULT CALLBACK HandleKeyboardHook(int code, WPARAM wparam, LPARAM lparam)
     }
 
     const HoldShortcut active_now = g_active_hold_shortcut.load();
-    if (key->vkCode == VK_SPACE && active_now != HoldShortcut::None && config.hotkey_hold_space_lock)
+    if (vk == VK_SPACE && active_now != HoldShortcut::None && config.hotkey_hold_space_lock)
     {
         if (down)
             RequestLock();
-        return 1;
+        return true;
     }
 
     // 组合键按书写顺序触发（先 Ctrl，后 Win/RAlt），只屏蔽第二个键的完整
     // 按下/抬起周期。这样既不会打开开始菜单或触发 Alt 行为，也不会制造粘键。
-    const bool suppress_ralt = key->vkCode == VK_RMENU && g_suppress_ralt_until_up;
-    const bool suppress_win = (key->vkCode == VK_LWIN || key->vkCode == VK_RWIN) && g_suppress_win_until_up;
-    if (up && key->vkCode == VK_RMENU)
+    const bool suppress_ralt = vk == VK_RMENU && g_suppress_ralt_until_up;
+    const bool suppress_win = (vk == VK_LWIN || vk == VK_RWIN) && g_suppress_win_until_up;
+    if (up && vk == VK_RMENU)
         g_suppress_ralt_until_up = false;
-    if (up && (key->vkCode == VK_LWIN || key->vkCode == VK_RWIN))
+    if (up && (vk == VK_LWIN || vk == VK_RWIN))
         g_suppress_win_until_up = false;
     if (suppress_ralt || suppress_win)
-        return 1;
-    return CallNextHookEx(g_keyboard_hook, code, wparam, lparam);
+        return true;
+    return false;
 }
 
 size_t WriteResponse(char *data, size_t size, size_t count, void *user)
@@ -678,8 +675,15 @@ std::string JsonErrorMessage(const std::string &body)
     return body;
 }
 
-RecognitionResult Recognize(const std::vector<float> &samples, const VoiceInputConfig &config)
+RecognitionResult Recognize(const std::vector<float> &samples, const VoiceInputConfig &config, std::uint64_t session)
 {
+    if (VoiceInput::IsDeviceAsrProvider(config.asr_provider))
+    {
+        RecognitionResult result;
+        result.text = VoiceInput::Platform::TranscribeOnDevice(samples, kSampleRate, config.language,
+            [session] { return g_voice_session.load() != session; }, result.error);
+        return result;
+    }
     const std::string asr_token = VoiceInput::ResolveAsrToken(config);
     if (asr_token.empty() || config.asr_endpoint.empty())
         return {{}, "ASR Token 或接口地址为空。"};
@@ -705,7 +709,7 @@ RecognitionResult Recognize(const std::vector<float> &samples, const VoiceInputC
     for (int attempt = 0; attempt < attempts; ++attempt)
     {
         if (attempt > 0)
-            Sleep(400);
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
         response.clear();
         trace_id.clear();
         curl_error[0] = 0;
@@ -770,7 +774,8 @@ RecognitionResult Recognize(const std::vector<float> &samples, const VoiceInputC
 
 bool ShouldPolish(const std::string &text, const VoiceInputConfig &config)
 {
-    return config.polish_text && !text.empty() && !VoiceInput::ResolvePolishToken(config).empty() &&
+    return !VoiceInput::IsDeviceAsrProvider(config.asr_provider) && config.polish_text && !text.empty() &&
+           !VoiceInput::ResolvePolishToken(config).empty() &&
            !config.polish_endpoint.empty() && !VoiceInput::ResolvePolishModel(config).empty();
 }
 
@@ -834,56 +839,16 @@ std::string Polish(const std::string &text, const VoiceInputConfig &config)
 // field.
 std::size_t SendTextViaSendInput(const std::wstring &text)
 {
-    return VoiceInput::SendUnicodeTextWith(text, [](wchar_t ch) -> UINT {
-        INPUT input[2]{};
-        input[0].type = INPUT_KEYBOARD;
-        input[0].ki.wScan = ch;
-        input[0].ki.dwFlags = KEYEVENTF_UNICODE;
-        input[1] = input[0];
-        input[1].ki.dwFlags |= KEYEVENTF_KEYUP;
-        return SendInput(2, input, sizeof(INPUT));
-    });
+    // macOS: one CGEvent key-down/up pair per code point (wchar_t is UTF-32 here).
+    return VoiceInput::SendUnicodeTextWith(
+        text, [](wchar_t ch) -> std::uint32_t { return VoiceInput::Platform::PostUnicodeCharacter(ch); });
 }
 
+// macOS: NSPasteboard. The previous pasteboard contents are saved here and restored by
+// SchedulePasteboardRestore after the paste (the Windows build left the result on the clipboard).
 bool CopyUnicodeTextToClipboard(const std::wstring &text)
 {
-    const SIZE_T bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!memory)
-    {
-        return false;
-    }
-    void *destination = GlobalLock(memory);
-    if (!destination)
-    {
-        GlobalFree(memory);
-        return false;
-    }
-    memcpy(destination, text.c_str(), bytes);
-    GlobalUnlock(memory);
-
-    // Allocate and fill before touching the shared clipboard. Open/Empty can
-    // still fail, but no previous clipboard content is cleared merely because
-    // allocation or locking failed.
-    if (!OpenClipboard(nullptr))
-    {
-        GlobalFree(memory);
-        return false;
-    }
-    if (!EmptyClipboard())
-    {
-        CloseClipboard();
-        GlobalFree(memory);
-        return false;
-    }
-    if (!SetClipboardData(CF_UNICODETEXT, memory))
-    {
-        GlobalFree(memory);
-        CloseClipboard();
-        return false;
-    }
-    CloseClipboard();
-    return true;
+    return VoiceInput::Platform::WriteTextToPasteboard(text);
 }
 
 // Immediate, no-COM route check used inside the send lock right before
@@ -929,25 +894,10 @@ bool FastVerifiedSendInput(const std::wstring &text, const VoiceInput::Target &t
 // best-effort cleanup only; it never turns a failed paste into success.
 void ReleasePartiallyInjectedCtrlV(const VoiceInput::CtrlVInjectionOutcome &outcome)
 {
-    INPUT cleanup[2]{};
-    UINT count = 0;
-    if (outcome.v_key_down)
+    // macOS: the shortcut is Command+V; "ctrl" in the outcome names the Command key.
+    if (outcome.v_key_down || outcome.ctrl_key_down)
     {
-        cleanup[count].type = INPUT_KEYBOARD;
-        cleanup[count].ki.wVk = 'V';
-        cleanup[count].ki.dwFlags = KEYEVENTF_KEYUP;
-        ++count;
-    }
-    if (outcome.ctrl_key_down)
-    {
-        cleanup[count].type = INPUT_KEYBOARD;
-        cleanup[count].ki.wVk = VK_CONTROL;
-        cleanup[count].ki.dwFlags = KEYEVENTF_KEYUP;
-        ++count;
-    }
-    if (count != 0)
-    {
-        SendInput(count, cleanup, sizeof(INPUT));
+        VoiceInput::Platform::ReleasePasteShortcutKeys(outcome.v_key_down, outcome.ctrl_key_down);
     }
 }
 
@@ -958,7 +908,7 @@ bool CommitCtrlVViaClipboard(const std::wstring &text, const VoiceInput::Target 
         return false;
     }
     // Let the focused app settle, then re-verify before any clipboard mutation.
-    Sleep(30);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
     const bool target_ok = g_voice_session == voice_session && VoiceInput::IsTargetCurrentFast(target) &&
                            (!VoiceInput::HasBoundRoute(target) || IsPipeRouteCurrent(target));
     if (!target_ok)
@@ -969,19 +919,12 @@ bool CommitCtrlVViaClipboard(const std::wstring &text, const VoiceInput::Target 
     {
         return FastVerifiedSendInput(text, target);
     }
-    INPUT inputs[4]{};
-    inputs[0].type = INPUT_KEYBOARD;
-    inputs[0].ki.wVk = VK_CONTROL;
-    inputs[1].type = INPUT_KEYBOARD;
-    inputs[1].ki.wVk = 'V';
-    inputs[2].type = INPUT_KEYBOARD;
-    inputs[2].ki.wVk = 'V';
-    inputs[2].ki.dwFlags = KEYEVENTF_KEYUP;
-    inputs[3].type = INPUT_KEYBOARD;
-    inputs[3].ki.wVk = VK_CONTROL;
-    inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
-    const UINT injected = SendInput(4, inputs, sizeof(INPUT));
+    // macOS: Command down, V down, V up, Command up.
+    const std::uint32_t injected = VoiceInput::Platform::PostPasteShortcut();
     const VoiceInput::CtrlVInjectionOutcome outcome = VoiceInput::ClassifyCtrlVInjection(injected);
+    // Restore the user's pasteboard once the target has had time to read ours, also after a
+    // failed paste (the result then stays on the card, not on the pasteboard).
+    VoiceInput::Platform::SchedulePasteboardRestore();
     if (outcome.delivered)
     {
         return true;
@@ -996,53 +939,14 @@ bool ShouldStreamInlinePreedit(const VoiceInputConfig &config)
            config.commit_mode == "tsf";
 }
 
-// The TSF client id is a PID<<32|TID of the IME thread inside either the
-// foreground host process or the process that owns the focused child window.
-// A cross-process embedded Edit is valid: its focus PID/TID may differ from the
-// foreground host, but the pair must match exactly. Re-query the live
-// foreground and focus identity here so a stale snapshot cannot bind a route;
-// a background or foreign TIP stays unbound and the result goes to the card.
+// Windows checked that the TSF client id (PID<<32|TID) belonged to the live foreground window
+// and its focus thread. On macOS the IMK frontend reports the focused client with the same id
+// the in-process pipe layer uses (VoiceInput::SetFocusedClient), so the route belongs to the
+// captured target exactly when the active pipe client is that reported client.
 bool IsForegroundPipeClient(const VoiceInput::Target &target, std::uint64_t client_id)
 {
-    if (client_id == 0 || target.process == 0 || target.focus_process == 0 || target.thread == 0 ||
-        target.foreground == 0 || target.focus == 0)
-    {
-        return false;
-    }
-    const HWND foreground = GetForegroundWindow();
-    if (!foreground || foreground != reinterpret_cast<HWND>(target.foreground))
-    {
-        return false;
-    }
-    DWORD foreground_process = 0;
-    const DWORD foreground_thread = GetWindowThreadProcessId(foreground, &foreground_process);
-    if (!foreground_thread || foreground_process == 0)
-    {
-        return false;
-    }
-    const HWND focus = reinterpret_cast<HWND>(target.focus);
-    if (!IsWindow(focus) || GetAncestor(focus, GA_ROOT) != foreground)
-    {
-        return false;
-    }
-    DWORD focus_process = 0;
-    const DWORD focus_thread = GetWindowThreadProcessId(focus, &focus_process);
-    if (!focus_thread || focus_process == 0 || foreground_process != target.process ||
-        focus_process != target.focus_process || focus_thread != target.thread)
-    {
-        return false;
-    }
-    // Ask the focus window's own thread. For a cross-process embedded Edit the
-    // foreground host thread does not own that focus; the live foreground
-    // window and the root-ancestor check above still tie this focus to it.
-    GUITHREADINFO info{sizeof(info)};
-    if (!GetGUIThreadInfo(focus_thread, &info) || info.hwndFocus != focus)
-    {
-        return false;
-    }
-    const std::uint32_t client_pid = static_cast<std::uint32_t>(client_id >> 32);
-    const DWORD client_thread = static_cast<DWORD>(client_id & 0xFFFFFFFFull);
-    return VoiceInput::PipeClientMatchesForeground(target, client_pid, client_thread, foreground_thread);
+    return client_id != 0 && target.editable && target.focus != 0 &&
+           static_cast<std::uint64_t>(target.focus) == client_id;
 }
 
 // Capture a value-only target snapshot and bind the current TSF pipe
@@ -1213,8 +1117,10 @@ std::size_t SendTextViaTsf(const std::wstring &text, const VoiceInput::Target &r
     {
         return 0;
     }
-    constexpr size_t maxCharsPerPacket =
-        (sizeof(((FanyImeNamedpipeDataToTsfWorkerThread *)nullptr)->data) / sizeof(wchar_t)) - 1;
+    // Element count, not bytes: on macOS the wire character is char16_t while wchar_t is 32-bit.
+    constexpr size_t maxCharsPerPacket = (sizeof(((FanyImeNamedpipeDataToTsfWorkerThread *)nullptr)->data) /
+                                          sizeof(((FanyImeNamedpipeDataToTsfWorkerThread *)nullptr)->data[0])) -
+                                         1;
     size_t offset = 0;
     while (offset < text.size())
     {
@@ -1423,11 +1329,15 @@ void AbortPendingStart(const char *reason)
 // 配置类错误仍要告知用户，但绝不能在控制线程上模态等待——弹窗挂着的期间，
 // 下一次语音的指令队列整个被卡住（提示条卡死的元凶之一）。挪到独立线程展示，
 // 队列照常运转；连点几次也只是多几个各自可关闭的窗口。
-void ShowVoiceNotice(std::wstring message, unsigned icon = MB_ICONERROR)
+// macOS: CFUserNotificationDisplayNotice is already asynchronous; no helper thread needed.
+enum NoticeIcon
 {
-    std::thread([message = std::move(message), icon] {
-        MessageBoxW(nullptr, message.c_str(), L"水杉 IME", MB_OK | icon);
-    }).detach();
+    kNoticeError,
+    kNoticeInformation
+};
+void ShowVoiceNotice(std::wstring message, NoticeIcon icon = kNoticeError)
+{
+    VoiceInput::Platform::ShowNotice(message, icon == kNoticeError);
 }
 
 bool StartRecording()
@@ -1448,9 +1358,26 @@ bool StartRecording()
         return false;
     const bool use_doubao = VoiceInput::IsDoubaoAsrProvider(config.asr_provider);
     const std::string asr_token = VoiceInput::ResolveAsrToken(config);
-    if (asr_token.empty())
+    const bool device = VoiceInput::IsDeviceAsrProvider(config.asr_provider);
+    if (device && !VoiceInput::Platform::PrepareDeviceSpeech(config.language))
+        return false;
+    if (!device && asr_token.empty())
     {
-        ShowVoiceNotice(L"请先在设置的“语音输入”分区填写当前 ASR 提供商的 API Token。", MB_ICONINFORMATION);
+        ShowVoiceNotice(L"请先在设置的“语音输入”分区填写当前 ASR 提供商的 API Token。", kNoticeInformation);
+        return false;
+    }
+    // macOS: the host owns microphone permission (engine/voice/AGENTS.md). CoreAudio would
+    // silently deliver zeros without it, so ask TCC first. The first request shows the system
+    // prompt asynchronously; this attempt ends and the user retries after answering.
+    switch (VoiceInput::Platform::MicrophoneAccess())
+    {
+    case VoiceInput::Platform::Permission::Granted:
+        break;
+    case VoiceInput::Platform::Permission::Undetermined:
+        VoiceInput::Platform::RequestMicrophoneAccess();
+        return false;
+    case VoiceInput::Platform::Permission::Denied:
+        ShowVoiceNotice(L"水杉输入法没有麦克风权限。请在“系统设置 → 隐私与安全性 → 麦克风”中允许水杉输入法。");
         return false;
     }
     {
@@ -1540,6 +1467,7 @@ bool StartRecording()
         }
         else
         {
+            g_recording_config = config;
             g_recording = true;
         }
     }
@@ -1572,7 +1500,7 @@ void StopRecording(std::uint64_t voice_session, std::uintptr_t lock_ticket)
         g_recording = false;
         stream_inline = g_stream_inline_this_session.load();
     }
-    const VoiceInputConfig config = GetConfiguredVoiceInput();
+    const VoiceInputConfig config = std::move(g_recording_config);
     // Stop the visible recording state before any blocking capture: the UIA
     // query can take RPC time, and the overlay must not keep showing live input
     // while the recording is already over.
@@ -1650,7 +1578,7 @@ void StopRecording(std::uint64_t voice_session, std::uintptr_t lock_ticket)
                 recognition.error = client->LastError();
             }
             else
-                recognition = Recognize(samples, config);
+                recognition = Recognize(samples, config, voice_session);
             const bool polishing = recognition.error.empty() && ShouldPolish(recognition.text, config);
             {
                 // Session changes and overlay updates share the send lock, so
@@ -1718,7 +1646,7 @@ void StopRecording(std::uint64_t voice_session, std::uintptr_t lock_ticket)
                 }
             }
             // Keep the finalized result visible briefly without delaying the commit.
-            Sleep(recognition.error.empty() ? 160 : 1200);
+            std::this_thread::sleep_for(std::chrono::milliseconds(recognition.error.empty() ? 160 : 1200));
             std::lock_guard<std::mutex> send_lock(g_send_mutex);
             if (g_voice_session == voice_session && !g_recording)
             {
@@ -1834,11 +1762,155 @@ void DiscardRecording(const VoiceInputConfig &config)
 
 namespace VoiceInput::Detail
 {
-LRESULT CALLBACK KeyboardHookProc(int code, WPARAM wparam, LPARAM lparam)
+bool HandleGestureKey(std::uint32_t vk, bool down)
 {
-    return HandleKeyboardHook(code, wparam, lparam);
+    return HandleKeyboardHook(vk, down);
+}
+
+namespace
+{
+// NSEvent / CGEvent modifier bits (IOKit NX_DEVICE* and NSEventModifierFlag*).
+constexpr std::uint64_t kDeviceLeftControl = 0x00000001;
+constexpr std::uint64_t kDeviceLeftCommand = 0x00000008;
+constexpr std::uint64_t kDeviceRightCommand = 0x00000010;
+constexpr std::uint64_t kDeviceLeftOption = 0x00000020;
+constexpr std::uint64_t kDeviceRightOption = 0x00000040;
+constexpr std::uint64_t kDeviceRightControl = 0x00002000;
+constexpr std::uint64_t kFlagControl = 1ull << 18;
+constexpr std::uint64_t kFlagOption = 1ull << 19;
+constexpr std::uint64_t kFlagCommand = 1ull << 20;
+// kVK_* (HIToolbox/Events.h).
+constexpr std::uint16_t kVkCommand = 0x37;
+constexpr std::uint16_t kVkRightCommand = 0x36;
+constexpr std::uint16_t kVkControl = 0x3B;
+constexpr std::uint16_t kVkRightControl = 0x3E;
+constexpr std::uint16_t kVkRightOption = 0x3D;
+constexpr std::uint16_t kVkSpace = 0x31;
+constexpr std::uint16_t kVkEscape = 0x35;
+constexpr std::uint16_t kVkF9 = 0x65;
+
+// Device bits are authoritative; synthetic events that only carry the device-independent
+// family flag fall back to it.
+bool ModifierDown(std::uint64_t flags, std::uint64_t device_bit, std::uint64_t family_device_bits,
+                  std::uint64_t family_flag)
+{
+    if ((flags & family_device_bits) != 0)
+        return (flags & device_bit) != 0;
+    return (flags & family_flag) != 0;
+}
+} // namespace
+
+bool TranslateMacKey(MacKeyEventKind kind, std::uint16_t key_code, std::uint64_t modifier_flags, std::uint32_t &vk,
+                     bool &down)
+{
+    if (kind == MacKeyEventKind::FlagsChanged)
+    {
+        constexpr std::uint64_t control_bits = kDeviceLeftControl | kDeviceRightControl;
+        constexpr std::uint64_t command_bits = kDeviceLeftCommand | kDeviceRightCommand;
+        constexpr std::uint64_t option_bits = kDeviceLeftOption | kDeviceRightOption;
+        switch (key_code)
+        {
+        case kVkControl:
+            vk = VK_LCONTROL;
+            down = ModifierDown(modifier_flags, kDeviceLeftControl, control_bits, kFlagControl);
+            return true;
+        case kVkRightControl:
+            vk = VK_RCONTROL;
+            down = ModifierDown(modifier_flags, kDeviceRightControl, control_bits, kFlagControl);
+            return true;
+        case kVkCommand:
+            vk = VK_LWIN;
+            down = ModifierDown(modifier_flags, kDeviceLeftCommand, command_bits, kFlagCommand);
+            return true;
+        case kVkRightCommand:
+            vk = VK_RWIN;
+            down = ModifierDown(modifier_flags, kDeviceRightCommand, command_bits, kFlagCommand);
+            return true;
+        case kVkRightOption:
+            vk = VK_RMENU;
+            down = ModifierDown(modifier_flags, kDeviceRightOption, option_bits, kFlagOption);
+            return true;
+        default:
+            return false;
+        }
+    }
+    down = kind == MacKeyEventKind::KeyDown;
+    switch (key_code)
+    {
+    case kVkSpace:
+        vk = VK_SPACE;
+        return true;
+    case kVkEscape:
+        vk = VK_ESCAPE;
+        return true;
+    case kVkF9:
+        vk = VK_F9;
+        return true;
+    default:
+        return false;
+    }
 }
 } // namespace VoiceInput::Detail
+
+namespace
+{
+bool HandleMacKey(VoiceInput::Detail::MacKeyEventKind kind, std::uint16_t key_code, std::uint64_t modifier_flags)
+{
+    std::uint32_t vk = 0;
+    bool down = false;
+    if (!VoiceInput::Detail::TranslateMacKey(kind, key_code, modifier_flags, vk, down))
+        return false;
+    return VoiceInput::Detail::HandleGestureKey(vk, down);
+}
+
+// The frontend path. A disabled "hook" passes everything; an installed global tap already ran
+// the state machine for this event before the client saw it.
+bool HandleFrontendKey(VoiceInput::Detail::MacKeyEventKind kind, std::uint16_t key_code, std::uint64_t modifier_flags)
+{
+    if (!g_initialized || !g_keyboard_hook_enabled.load() || VoiceInput::Platform::IsGlobalKeyTapInstalled())
+        return false;
+    return HandleMacKey(kind, key_code, modifier_flags);
+}
+
+void InstallKeyboardHook()
+{
+    g_keyboard_hook_enabled = true;
+    // Mirrors the global WH_KEYBOARD_LL hook when the process is already trusted for
+    // Accessibility; otherwise the IMK frontend path alone drives the gestures.
+    VoiceInput::Platform::InstallGlobalKeyTap(
+        [](int kind, std::uint16_t key_code, std::uint64_t flags, bool is_repeat) {
+            (void)is_repeat;
+            return HandleMacKey(static_cast<VoiceInput::Detail::MacKeyEventKind>(kind), key_code, flags);
+        });
+}
+
+void UninstallKeyboardHook()
+{
+    g_keyboard_hook_enabled = false;
+    VoiceInput::Platform::RemoveGlobalKeyTap();
+}
+} // namespace
+
+bool VoiceInput::HandleFlagsChanged(std::uint16_t key_code, std::uint64_t modifier_flags)
+{
+    return HandleFrontendKey(Detail::MacKeyEventKind::FlagsChanged, key_code, modifier_flags);
+}
+
+bool VoiceInput::HandleKeyDown(std::uint16_t key_code, std::uint64_t modifier_flags, bool is_repeat)
+{
+    (void)is_repeat; // The Windows hook also saw auto-repeat downs; the state machine dedupes.
+    return HandleFrontendKey(Detail::MacKeyEventKind::KeyDown, key_code, modifier_flags);
+}
+
+bool VoiceInput::HandleKeyUp(std::uint16_t key_code, std::uint64_t modifier_flags)
+{
+    return HandleFrontendKey(Detail::MacKeyEventKind::KeyUp, key_code, modifier_flags);
+}
+
+bool VoiceInput::IsGlobalKeyTapActive()
+{
+    return VoiceInput::Platform::IsGlobalKeyTapInstalled();
+}
 
 bool VoiceInput::Initialize()
 {
@@ -1856,15 +1928,11 @@ bool VoiceInput::Initialize()
             EnqueueControlCommand(ControlCommand::Exit);
             g_control_thread.join();
         }
-        if (g_keyboard_hook)
-        {
-            UnhookWindowsHookEx(g_keyboard_hook);
-            g_keyboard_hook = nullptr;
-        }
+        UninstallKeyboardHook();
         if (g_message_window)
         {
-            DestroyWindow(g_message_window);
-            g_message_window = nullptr;
+            g_message_window = false;
+            ++g_message_window_epoch;
         }
         g_cue_player.shutdown();
         g_result_card.shutdown();
@@ -1874,7 +1942,7 @@ bool VoiceInput::Initialize()
         g_initialized = false;
     };
 
-    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    const HINSTANCE instance = nullptr;
     if (!g_overlay.init(instance, [](WaveOverlay::Action action) {
             if (action == WaveOverlay::Action::Cancel)
             {
@@ -1905,40 +1973,17 @@ bool VoiceInput::Initialize()
         g_result_card.shutdown();
         DIAG_LOGF(L"[voice] result card initialization failed; normal delivery remains available");
     }
-    // Focus tracking hooks are installed on the pumping UI thread. A failed
-    // install fails closed: captures report non-editable and results go to the
-    // card, so live voice input still works without tracking.
+    // macOS: focus tracking is fed by the IMK frontend (SetFocusedClient); it cannot fail.
     VoiceInput::InitializeTargetTracking();
     // 开着语音输入时和原先一样立刻打开，第一次录音的提示音不晚到；关着时推迟到第一次播放。
     g_cue_player.init(ResolveCuePath(L"start.mp3"), ResolveCuePath(L"end.mp3"), GetConfiguredVoiceInput().enabled);
-    RestoreOtherSystemAudio();
+    // Clears a device mute left behind by a crash while recording.
+    VoiceInput::RestoreOtherSystemAudio();
 
-    WNDCLASSW window_class{};
-    window_class.lpfnWndProc = VoiceMessageWindowProc;
-    window_class.hInstance = instance;
-    window_class.lpszClassName = kMessageWindowClass;
-    if (!RegisterClassW(&window_class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-    {
-        cleanup_failed_init();
-        return false;
-    }
-    g_message_window =
-        CreateWindowExW(0, kMessageWindowClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, instance, nullptr);
-    if (!g_message_window)
-    {
-        cleanup_failed_init();
-        return false;
-    }
+    g_message_window = true;
     g_control_thread = std::thread(ControlLoop);
     if (ShouldInstallKeyboardHook(GetConfiguredVoiceInput()))
-    {
-        g_keyboard_hook = SetWindowsHookExW(WH_KEYBOARD_LL, VoiceInput::Detail::KeyboardHookProc, instance, 0);
-        if (!g_keyboard_hook)
-        {
-            cleanup_failed_init();
-            return false;
-        }
-    }
+        InstallKeyboardHook();
     g_initialized = true;
     return true;
 }
@@ -1952,11 +1997,7 @@ void VoiceInput::RefreshKeyboardHook()
     const bool release_ralt = g_suppress_ralt_until_up;
     const bool stop_recording = g_active_hold_shortcut != HoldShortcut::None || (!config.enabled && g_recording);
 
-    if (g_keyboard_hook)
-    {
-        UnhookWindowsHookEx(g_keyboard_hook);
-        g_keyboard_hook = nullptr;
-    }
+    UninstallKeyboardHook();
     if (!config.enabled && !g_recording)
     {
         // Cancel covers a Start that is still queued or already marked as
@@ -1973,10 +2014,7 @@ void VoiceInput::RefreshKeyboardHook()
         ForceReleaseRAlt();
 
     if (ShouldInstallKeyboardHook(config))
-    {
-        g_keyboard_hook =
-            SetWindowsHookExW(WH_KEYBOARD_LL, VoiceInput::Detail::KeyboardHookProc, GetModuleHandleW(nullptr), 0);
-    }
+        InstallKeyboardHook();
 }
 
 void VoiceInput::SetImeActive(bool active)
@@ -2020,11 +2058,7 @@ bool VoiceInput::IsRecording()
 void VoiceInput::Shutdown()
 {
     const bool release_ralt = g_suppress_ralt_until_up;
-    if (g_keyboard_hook)
-    {
-        UnhookWindowsHookEx(g_keyboard_hook);
-        g_keyboard_hook = nullptr;
-    }
+    UninstallKeyboardHook();
     if (g_recording)
         EnqueueControlCommand(ControlCommand::Stop, CurrentLockTicket());
     EnqueueControlCommand(ControlCommand::Exit);
@@ -2041,8 +2075,9 @@ void VoiceInput::Shutdown()
     g_network_tasks.clear();
     if (g_message_window)
     {
-        DestroyWindow(g_message_window);
-        g_message_window = nullptr;
+        // DestroyWindow: messages still queued on the main thread are dropped.
+        g_message_window = false;
+        ++g_message_window_epoch;
     }
     g_cue_player.shutdown();
     g_overlay.shutdown();

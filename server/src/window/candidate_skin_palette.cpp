@@ -21,25 +21,25 @@ BYTE ColorByte(float value)
     return static_cast<BYTE>(std::lround((std::clamp)(value, 0.0f, 1.0f) * 255.0f));
 }
 
-D2D1_COLOR_F CompositeColor(D2D1_COLOR_F color, D2D1_COLOR_F background)
+QUARTZ_COLOR_F CompositeColor(QUARTZ_COLOR_F color, QUARTZ_COLOR_F background)
 {
     const float alpha = (std::clamp)(color.a, 0.0f, 1.0f);
-    return D2D1::ColorF(color.r * alpha + background.r * (1.0f - alpha),
+    return Quartz::ColorF(color.r * alpha + background.r * (1.0f - alpha),
                         color.g * alpha + background.g * (1.0f - alpha),
                         color.b * alpha + background.b * (1.0f - alpha), 1.0f);
 }
 } // namespace
 
-D2D1_COLOR_F CandidateColorFromRgb(UINT rgb, float alpha)
+QUARTZ_COLOR_F CandidateColorFromRgb(UINT rgb, float alpha)
 {
-    return D2D1::ColorF(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
+    return Quartz::ColorF(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
 }
 
-D2D1_COLOR_F ParseCandidateCssColor(const std::string &text, D2D1_COLOR_F fallback)
+QUARTZ_COLOR_F ParseCandidateCssColor(const std::string &text, QUARTZ_COLOR_F fallback)
 {
     std::string value = TrimCopy(text);
     if (value.empty() || value == "auto" || value == "none" || value == "transparent")
-        return value == "transparent" ? D2D1::ColorF(0, 0.0f) : fallback;
+        return value == "transparent" ? Quartz::ColorF(0, 0.0f) : fallback;
     if (value.rfind("rgba(", 0) == 0 || value.rfind("rgb(", 0) == 0)
     {
         const auto open = value.find('(');
@@ -56,7 +56,7 @@ D2D1_COLOR_F ParseCandidateCssColor(const std::string &text, D2D1_COLOR_F fallba
             if (stream >> r >> g >> b)
             {
                 stream >> a;
-                return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a);
+                return Quartz::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a);
             }
         }
         return fallback;
@@ -100,7 +100,7 @@ CandidateSkinPalette ResolveCandidateSkinPalette(const CandidateSkinCatalog::Pac
     // 底色、描边与文字取自基底清单；清单没写时（不该发生）退回不透明的深 / 浅中性色，免得画成透明。
     CandidateSkinPalette palette{
         CandidateColorFromRgb(light ? 0xFFFFFF : 0x202020),
-        light ? D2D1::ColorF(0, 0.12f) : CandidateColorFromRgb(0x9B9B9B, 0x2E / 255.0f),
+        light ? Quartz::ColorF(0, 0.12f) : CandidateColorFromRgb(0x9B9B9B, 0x2E / 255.0f),
         CandidateColorFromRgb(light ? 0x1A1A1A : 0xE9E8E8),
     };
     const CandidateSkinCatalog::CandidateColors &baseColors = light ? baseLook.light : baseLook.dark;
@@ -138,14 +138,14 @@ float CandidateSkinBaseItemRadiusDip(const std::string &baseSkinId)
 }
 
 CandidateSkinPalette FlattenCandidateSkinPaletteForGdi(const CandidateSkinPalette &palette,
-                                                       D2D1_COLOR_F fallbackSurface)
+                                                       QUARTZ_COLOR_F fallbackSurface)
 {
-    const D2D1_COLOR_F surface = CompositeColor(palette.surface, fallbackSurface);
+    const QUARTZ_COLOR_F surface = CompositeColor(palette.surface, fallbackSurface);
     return {surface, CompositeColor(palette.border, surface), CompositeColor(palette.text, surface)};
 }
 
-COLORREF FlattenCandidateColor(D2D1_COLOR_F color, D2D1_COLOR_F background)
+COLORREF FlattenCandidateColor(QUARTZ_COLOR_F color, QUARTZ_COLOR_F background)
 {
-    const D2D1_COLOR_F flattened = CompositeColor(color, background);
+    const QUARTZ_COLOR_F flattened = CompositeColor(color, background);
     return RGB(ColorByte(flattened.r), ColorByte(flattened.g), ColorByte(flattened.b));
 }

@@ -47,7 +47,7 @@ void ProgressBar::Arrange(const RectF &finalRect)
 
 void ProgressBar::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -96,7 +96,7 @@ void Slider::Arrange(const RectF &finalRect)
 
 void Slider::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -115,17 +115,17 @@ void Slider::Render(DeviceResources &deviceResources)
 
     const float thumbCenterX = track.x + track.width * NormalizedValue();
     const float thumbCenterY = bounds_.y + bounds_.height * 0.5f;
-    ID2D1SolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(theme.surface);
-    ID2D1SolidColorBrush *strokeBrush =
+    QuartzSolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(theme.surface);
+    QuartzSolidColorBrush *strokeBrush =
         deviceResources.GetSolidColorBrush(focused_ || dragging_ ? theme.primary : theme.thumb);
     if (!fillBrush || !strokeBrush)
     {
         return;
     }
     target->FillEllipse(
-        D2D1::Ellipse(D2D1::Point2F(thumbCenterX, thumbCenterY), kSliderThumbRadius, kSliderThumbRadius), fillBrush);
+        Quartz::Ellipse(Quartz::Point2F(thumbCenterX, thumbCenterY), kSliderThumbRadius, kSliderThumbRadius), fillBrush);
     target->DrawEllipse(
-        D2D1::Ellipse(D2D1::Point2F(thumbCenterX, thumbCenterY), kSliderThumbRadius, kSliderThumbRadius), strokeBrush,
+        Quartz::Ellipse(Quartz::Point2F(thumbCenterX, thumbCenterY), kSliderThumbRadius, kSliderThumbRadius), strokeBrush,
         focused_ || dragging_ ? 2.0f : 1.0f);
 }
 

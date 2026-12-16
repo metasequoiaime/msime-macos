@@ -4,6 +4,7 @@
 #include <string>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 enum class CandidateSource
 {
@@ -76,6 +77,17 @@ struct WordItem
     // 整串输入），canonical_pinyin 是它自己的完整读音。调频只按自己的键加权，不参与按排位挪位置，见
     // InputSession::learn_candidate。
     bool prefix_completion = false;
+    // 英文候选模式里 english.db 短语表（english_phrases）查出的那一行：pinyin 是去掉空格和标点的小写键，
+    // word 是短语写法（according to）。来源记 Generated：短语不在 english_words 里，调频、置顶、删词、
+    // 固定排位都改不到它，按 Generated 走就都不碰它。
+    bool english_phrase = false;
+    // 候选汉字的读音（拼音，轻声音节没有调号），多个读音用逗号分隔（U 模式拆字表最多带两个）。需要
+    // 反显注音的模式由查询方直接填：U 模式拆字表里带了读音列，读到就填在这里；空表示这个字
+    // 在上游数据里没有读音。它不参与上屏、组合推进和调频——拼音候选的输入码仍只看
+    // pinyin / canonical_pinyin。读音跟着候选走过排序、去重和繁体展开，放到查询结果的侧表里
+    // 对不上位置，所以和 corrected_from / output_text 一样留在通用类型上；多出的一个
+    // std::string 只随候选向量存在，不进词库。
+    std::string reading;
     // 繁体模式下这一项显示与上屏的写法，由 server 展开候选列表时填（见
     // server/src/ipc/traditional_variant_expansion_policy.h），组页与上屏读它。空表示这一项没有
     // 展开，输出文字由 server 按当前字形从 word 得到（简体模式、日语方案、U 模式拆字列表下就是 word）。
@@ -84,6 +96,13 @@ struct WordItem
     // 同一个底词展开出的第几项：0 是这个底词在列表里留下的第一项，大于 0 是紧跟在它后面的其余写法。
     // 由同一处展开填，槽位计数、异步候选插入位置与调频前的过滤据此把一组写法当成一个候选。
     int variant_rank = 0;
+    // 大写字母开头时放在首位的原样输入那一行。只有它置位；排位、写法展开、调频与首词统计据此把它排除在外。
+    bool original_input = false;
+    // 繁体模式下展开时因写法全归列表里别的底词而没出现的候选，挂在它前面、离它最近的组首上（它前面没有组首时，
+    // 挂在它第一种写法的归属底词的组首上）。只有组首（variant_rank 为 0）带挂着的项，挂着的项 output_text 为空、
+    // variant_rank 为 0。由 server 的展开填（server/src/ipc/traditional_variant_expansion_policy.h），收拢时放回
+    // 组首后面。引擎不填也不读；默认为空，不走繁体的路径不产生分配。
+    std::vector<WordItem> attached_items;
 
     WordItem() = default;
     WordItem(std::string pinyin_value, std::string word_value, std::int64_t weight_value,

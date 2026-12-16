@@ -1,6 +1,7 @@
 #include "settings/native/native_settings_controls.h"
 
 #include "utils/common_utils.h"
+#include "platform/mac/app_paths.h"
 
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Fonts.h"
@@ -8,8 +9,8 @@
 #include "msimeui/ScrollAxis.h"
 #include "msimeui/Window.h"
 
-#include <d2d1_1.h>
-#include <dwrite_1.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +21,7 @@
 #include <sstream>
 #include <utility>
 
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace native_settings
 {
@@ -33,11 +34,11 @@ struct FormatEntry
 {
     std::wstring family;
     float size = 0.0f;
-    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
-    ComPtr<IDWriteTextFormat> format;
+    CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL;
+    AppleRef<CoreTextFormat> format;
 };
 
-IDWriteTextFormat *GetFormat(const std::wstring &family, float size, DWRITE_FONT_WEIGHT weight)
+CoreTextFormat *GetFormat(const std::wstring &family, float size, CORETEXT_FONT_WEIGHT weight)
 {
     static std::vector<FormatEntry> cache;
     for (const auto &entry : cache)
@@ -45,12 +46,12 @@ IDWriteTextFormat *GetFormat(const std::wstring &family, float size, DWRITE_FONT
         if (entry.size == size && entry.weight == weight && entry.family == family)
             return entry.format.Get();
     }
-    IDWriteFactory *factory = DWriteFactory();
+    CoreTextFactory *factory = DWriteFactory();
     if (!factory)
         return nullptr;
     FormatEntry entry{family, size, weight, nullptr};
-    if (FAILED(factory->CreateTextFormat(family.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-                                         DWRITE_FONT_STRETCH_NORMAL, size, L"zh-cn", entry.format.GetAddressOf())))
+    if (FAILED(factory->CreateTextFormat(family.c_str(), nullptr, weight, CORETEXT_FONT_STYLE_NORMAL,
+                                         CORETEXT_FONT_STRETCH_NORMAL, size, L"zh-cn", entry.format.GetAddressOf())))
         return nullptr;
     msimeui::ApplyUiFontFallback(factory, entry.format.Get());
     cache.push_back(entry);
@@ -66,7 +67,7 @@ float DpiOf(msimeui::DeviceResources &dr)
 {
     float dpiX = 96.0f;
     float dpiY = 96.0f;
-    if (ID2D1RenderTarget *target = dr.GetRenderTarget())
+    if (QuartzRenderTarget *target = dr.GetRenderTarget())
         target->GetDpi(&dpiX, &dpiY);
     return dpiX > 0.0f ? dpiX : 96.0f;
 }
@@ -89,10 +90,10 @@ float OnePixel(msimeui::DeviceResources &dr)
 
 struct LayerStack
 {
-    std::vector<ComPtr<ID2D1Layer>> free;
-    std::vector<ComPtr<ID2D1Layer>> used;
-    std::vector<D2D1_TEXT_ANTIALIAS_MODE> textModes;
-    ComPtr<ID2D1RenderTarget> target;
+    std::vector<AppleRef<QuartzLayer>> free;
+    std::vector<AppleRef<QuartzLayer>> used;
+    std::vector<QUARTZ_TEXT_ANTIALIAS_MODE> textModes;
+    AppleRef<QuartzRenderTarget> target;
 };
 
 LayerStack &Layers()
@@ -116,20 +117,20 @@ bool HitSelf(msimeui::Window *window, const msimeui::Visual &visual, const POINT
 // ---------------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------------
-IDWriteFactory *DWriteFactory()
+CoreTextFactory *DWriteFactory()
 {
-    static ComPtr<IDWriteFactory> factory = [] {
-        ComPtr<IDWriteFactory> created;
-        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+    static AppleRef<CoreTextFactory> factory = [] {
+        AppleRef<CoreTextFactory> created;
+        CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                             reinterpret_cast<IUnknown **>(created.GetAddressOf()));
         return created;
     }();
     return factory.Get();
 }
 
-D2D1_RECT_F ToD2D(const RectF &rect)
+QUARTZ_RECT_F ToD2D(const RectF &rect)
 {
-    return D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    return Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
 }
 
 bool Contains(const RectF &rect, const PointF &point)
@@ -148,21 +149,21 @@ RectF Deflate(const RectF &rect, const Thickness &t)
             std::max(rect.height - t.top - t.bottom, 0.0f)};
 }
 
-void FillRect(msimeui::DeviceResources &dr, const RectF &rect, const D2D1_COLOR_F &color)
+void FillRect(msimeui::DeviceResources &dr, const RectF &rect, const QUARTZ_COLOR_F &color)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target || color.a <= 0.0f)
         return;
-    if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color))
+    if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color))
         target->FillRectangle(ToD2D(Snap(dr, rect)), brush);
 }
 
-void FillRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius, const D2D1_COLOR_F &color)
+void FillRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius, const QUARTZ_COLOR_F &color)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target || color.a <= 0.0f)
         return;
-    ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color);
+    QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color);
     if (!brush)
         return;
     const RectF snapped = Snap(dr, rect);
@@ -172,16 +173,16 @@ void FillRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius, 
         return;
     }
     const float r = std::min(radius, std::min(snapped.width, snapped.height) * 0.5f);
-    target->FillRoundedRectangle(D2D1::RoundedRect(ToD2D(snapped), r, r), brush);
+    target->FillRoundedRectangle(Quartz::RoundedRect(ToD2D(snapped), r, r), brush);
 }
 
-void StrokeRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius, const D2D1_COLOR_F &color,
+void StrokeRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius, const QUARTZ_COLOR_F &color,
                    float width)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target || color.a <= 0.0f || width <= 0.0f)
         return;
-    ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color);
+    QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color);
     if (!brush)
         return;
     // Borders paint in whole device pixels, as the browser rounds them.
@@ -194,40 +195,40 @@ void StrokeRounded(msimeui::DeviceResources &dr, const RectF &rect, float radius
     if (r <= 0.0f)
         target->DrawRectangle(ToD2D(inner), brush, width);
     else
-        target->DrawRoundedRectangle(D2D1::RoundedRect(ToD2D(inner), r, r), brush, width);
+        target->DrawRoundedRectangle(Quartz::RoundedRect(ToD2D(inner), r, r), brush, width);
 }
 
-void DrawLine(msimeui::DeviceResources &dr, PointF from, PointF to, const D2D1_COLOR_F &color, float width)
+void DrawLine(msimeui::DeviceResources &dr, PointF from, PointF to, const QUARTZ_COLOR_F &color, float width)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target || color.a <= 0.0f)
         return;
-    if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color))
-        target->DrawLine(D2D1::Point2F(from.x, from.y), D2D1::Point2F(to.x, to.y), brush, width);
+    if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color))
+        target->DrawLine(Quartz::Point2F(from.x, from.y), Quartz::Point2F(to.x, to.y), brush, width);
 }
 
-void DrawChevron(msimeui::DeviceResources &dr, PointF center, float size, float degrees, const D2D1_COLOR_F &color,
+void DrawChevron(msimeui::DeviceResources &dr, PointF center, float size, float degrees, const QUARTZ_COLOR_F &color,
                  float strokeWidth)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
-    ID2D1SolidColorBrush *brush = target ? dr.GetSolidColorBrush(color) : nullptr;
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    QuartzSolidColorBrush *brush = target ? dr.GetSolidColorBrush(color) : nullptr;
     if (!brush)
         return;
     // A size x size box whose right and bottom borders are `strokeWidth` wide, rotated
     // about its center: the two border strips are filled as rectangles.
-    D2D1_MATRIX_3X2_F previous;
+    QUARTZ_MATRIX_3X2_F previous;
     target->GetTransform(&previous);
-    target->SetTransform(D2D1::Matrix3x2F::Rotation(degrees, D2D1::Point2F(0.0f, 0.0f)) *
-                         D2D1::Matrix3x2F::Translation(center.x, center.y) * previous);
+    target->SetTransform(Quartz::Matrix3x2F::Rotation(degrees, Quartz::Point2F(0.0f, 0.0f)) *
+                         Quartz::Matrix3x2F::Translation(center.x, center.y) * previous);
     const float half = size * 0.5f;
-    target->FillRectangle(D2D1::RectF(half - strokeWidth, -half, half, half), brush);
-    target->FillRectangle(D2D1::RectF(-half, half - strokeWidth, half - strokeWidth, half), brush);
+    target->FillRectangle(Quartz::RectF(half - strokeWidth, -half, half, half), brush);
+    target->FillRectangle(Quartz::RectF(-half, half - strokeWidth, half - strokeWidth, half), brush);
     target->SetTransform(previous);
 }
 
 void PushOpacity(msimeui::DeviceResources &dr, float opacity)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target)
         return;
     LayerStack &stack = Layers();
@@ -238,7 +239,7 @@ void PushOpacity(msimeui::DeviceResources &dr, float opacity)
         stack.textModes.clear();
         stack.target = target;
     }
-    ComPtr<ID2D1Layer> layer;
+    AppleRef<QuartzLayer> layer;
     if (!stack.free.empty())
     {
         layer = stack.free.back();
@@ -252,13 +253,13 @@ void PushOpacity(msimeui::DeviceResources &dr, float opacity)
     // ClearType text drawn into a transparent layer comes out wrong (dark text vanishes);
     // the browser also falls back to grayscale inside an opacity layer.
     stack.textModes.push_back(target->GetTextAntialiasMode());
-    target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                            D2D1::IdentityMatrix(), opacity),
+    target->SetTextAntialiasMode(QUARTZ_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), nullptr, QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                            Quartz::IdentityMatrix(), opacity),
                       layer.Get());
 }
 
-ScopedTextAntialias::ScopedTextAntialias(msimeui::DeviceResources &dr, D2D1_TEXT_ANTIALIAS_MODE mode)
+ScopedTextAntialias::ScopedTextAntialias(msimeui::DeviceResources &dr, QUARTZ_TEXT_ANTIALIAS_MODE mode)
     : target_(dr.GetRenderTarget())
 {
     if (target_)
@@ -276,7 +277,7 @@ ScopedTextAntialias::~ScopedTextAntialias()
 
 void PopOpacity(msimeui::DeviceResources &dr)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     LayerStack &stack = Layers();
     if (!target || stack.used.empty())
         return;
@@ -292,11 +293,11 @@ void PopOpacity(msimeui::DeviceResources &dr)
 
 void DrawSvg(msimeui::DeviceResources &dr, const std::string &markup, const RectF &box, float opacity)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target || markup.empty() || box.width <= 0.0f || box.height <= 0.0f)
         return;
     const float scale = DpiOf(dr) / 96.0f;
-    D2D1_MATRIX_3X2_F transform;
+    QUARTZ_MATRIX_3X2_F transform;
     target->GetTransform(&transform);
     RectF dest = box;
     // Only a translation keeps device pixels on a grid the box can be rounded to.
@@ -310,7 +311,7 @@ void DrawSvg(msimeui::DeviceResources &dr, const std::string &markup, const Rect
         dest = {std::round(x * scale) / scale - transform._31, std::round(y * scale) / scale - transform._32, width,
                 height};
     }
-    if (ID2D1Bitmap *bitmap = dr.GetSvgBitmap(markup, {dest.width, dest.height}))
+    if (QuartzBitmap *bitmap = dr.GetSvgBitmap(markup, {dest.width, dest.height}))
         target->DrawBitmap(bitmap, ToD2D(dest), opacity);
 }
 
@@ -345,14 +346,14 @@ struct BlinkFontMetrics
 // Metrics of the primary font as Blink uses them for line boxes: ascent, descent and line
 // gap each rounded to whole pixels. DirectWrite's natural line height keeps the fractions,
 // so text lines came out up to a pixel taller or shorter than in the page.
-BlinkFontMetrics RoundedFontMetrics(const std::wstring &family, float size, DWRITE_FONT_WEIGHT weight)
+BlinkFontMetrics RoundedFontMetrics(const std::wstring &family, float size, CORETEXT_FONT_WEIGHT weight)
 {
     struct Entry
     {
         std::wstring family;
-        DWRITE_FONT_WEIGHT weight;
+        CORETEXT_FONT_WEIGHT weight;
         bool found;
-        DWRITE_FONT_METRICS metrics;
+        CORETEXT_FONT_METRICS metrics;
     };
     static std::vector<Entry> cache;
     const Entry *entry = nullptr;
@@ -367,15 +368,15 @@ BlinkFontMetrics RoundedFontMetrics(const std::wstring &family, float size, DWRI
     if (!entry)
     {
         Entry created{family, weight, false, {}};
-        ComPtr<IDWriteFontCollection> fonts;
+        AppleRef<CoreTextFontCollection> fonts;
         UINT32 index = 0;
         BOOL exists = FALSE;
-        ComPtr<IDWriteFontFamily> fontFamily;
-        ComPtr<IDWriteFont> font;
+        AppleRef<CoreTextFontFamily> fontFamily;
+        AppleRef<CoreTextFont> font;
         if (DWriteFactory() && SUCCEEDED(DWriteFactory()->GetSystemFontCollection(fonts.GetAddressOf())) &&
             SUCCEEDED(fonts->FindFamilyName(family.c_str(), &index, &exists)) && exists &&
             SUCCEEDED(fonts->GetFontFamily(index, fontFamily.GetAddressOf())) &&
-            SUCCEEDED(fontFamily->GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            SUCCEEDED(fontFamily->GetFirstMatchingFont(weight, CORETEXT_FONT_STRETCH_NORMAL, CORETEXT_FONT_STYLE_NORMAL,
                                                        font.GetAddressOf())))
         {
             font->GetMetrics(&created.metrics);
@@ -396,28 +397,28 @@ BlinkFontMetrics RoundedFontMetrics(const std::wstring &family, float size, DWRI
 }
 } // namespace
 
-IDWriteTextLayout *TextLayout::Get(float maxWidth)
+CoreTextLayout *TextLayout::Get(float maxWidth)
 {
-    const bool fixedWidth = style_.wrap || style_.align != DWRITE_TEXT_ALIGNMENT_LEADING;
+    const bool fixedWidth = style_.wrap || style_.align != CORETEXT_TEXT_ALIGNMENT_LEADING;
     const float width = fixedWidth ? std::max(maxWidth, 1.0f) : kUnbounded;
     if (layout_ && width_ == width)
         return layout_.Get();
     layout_.Reset();
     width_ = width;
-    IDWriteTextFormat *format = GetFormat(FamilyOf(style_), style_.size, style_.weight);
-    IDWriteFactory *factory = DWriteFactory();
+    CoreTextFormat *format = GetFormat(FamilyOf(style_), style_.size, style_.weight);
+    CoreTextFactory *factory = DWriteFactory();
     if (!format || !factory ||
         FAILED(factory->CreateTextLayout(text_.c_str(), static_cast<UINT32>(text_.size()), format, width, kUnbounded,
                                          layout_.GetAddressOf())))
         return nullptr;
-    layout_->SetWordWrapping(style_.wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    layout_->SetWordWrapping(style_.wrap ? CORETEXT_WORD_WRAPPING_WRAP : CORETEXT_WORD_WRAPPING_NO_WRAP);
     layout_->SetTextAlignment(style_.align);
     if (style_.letterSpacing != 0.0f)
     {
-        ComPtr<IDWriteTextLayout1> layout1;
+        AppleRef<CoreTextLayout1> layout1;
         if (SUCCEEDED(layout_.As(&layout1)))
             layout1->SetCharacterSpacing(0.0f, style_.letterSpacing, 0.0f,
-                                         DWRITE_TEXT_RANGE{0, static_cast<UINT32>(text_.size())});
+                                         CORETEXT_TEXT_RANGE{0, static_cast<UINT32>(text_.size())});
     }
     // CSS `text-spacing-trim: normal` (trim-adjacent), which Chrome applies: a full-width
     // closing mark followed by another punctuation mark loses the blank half after it, and
@@ -428,7 +429,7 @@ IDWriteTextLayout *TextLayout::Get(float maxWidth)
         static const std::wstring kOpening = L"（「『【〔〈《\x201C\x2018";
         const auto isClosing = [](wchar_t c) { return kClosing.find(c) != std::wstring::npos; };
         const auto isOpening = [](wchar_t c) { return kOpening.find(c) != std::wstring::npos; };
-        ComPtr<IDWriteTextLayout1> layout1;
+        AppleRef<CoreTextLayout1> layout1;
         const float half = style_.size * 0.5f;
         const bool spacing = SUCCEEDED(layout_.As(&layout1));
         for (size_t i = 0; spacing && i < text_.size(); ++i)
@@ -443,7 +444,7 @@ IDWriteTextLayout *TextLayout::Get(float maxWidth)
             if (isOpening(c) && i > 0 && (isClosing(text_[i - 1]) || isOpening(text_[i - 1])))
                 leading -= half;
             if (leading != 0.0f || trailing != style_.letterSpacing)
-                layout1->SetCharacterSpacing(leading, trailing, 0.0f, DWRITE_TEXT_RANGE{static_cast<UINT32>(i), 1});
+                layout1->SetCharacterSpacing(leading, trailing, 0.0f, CORETEXT_TEXT_RANGE{static_cast<UINT32>(i), 1});
         }
     }
     // Lines are as tall as the browser makes them: line-height normal is the font's rounded
@@ -453,20 +454,20 @@ IDWriteTextLayout *TextLayout::Get(float maxWidth)
     {
         const float content = font.ascent + font.descent;
         const float spacing = style_.lineHeight > 0.0f ? style_.size * style_.lineHeight : content + font.lineGap;
-        layout_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, spacing, font.ascent + (spacing - content) * 0.5f);
+        layout_->SetLineSpacing(CORETEXT_LINE_SPACING_METHOD_UNIFORM, spacing, font.ascent + (spacing - content) * 0.5f);
     }
     return layout_.Get();
 }
 
 SizeF TextLayout::Measure(float maxWidth)
 {
-    IDWriteTextLayout *layout = Get(maxWidth);
+    CoreTextLayout *layout = Get(maxWidth);
     if (!layout)
         return {};
-    DWRITE_TEXT_METRICS metrics{};
+    CORETEXT_TEXT_METRICS metrics{};
     layout->GetMetrics(&metrics);
     float width = metrics.widthIncludingTrailingWhitespace + style_.stroke;
-    if (style_.wrap || style_.align != DWRITE_TEXT_ALIGNMENT_LEADING)
+    if (style_.wrap || style_.align != CORETEXT_TEXT_ALIGNMENT_LEADING)
         width = std::min(width, std::max(maxWidth, 0.0f));
     float height = metrics.height;
     if (text_.empty())
@@ -474,17 +475,17 @@ SizeF TextLayout::Measure(float maxWidth)
     return {std::ceil(width), height};
 }
 
-void TextLayout::Draw(msimeui::DeviceResources &dr, PointF origin, const D2D1_COLOR_F &color, float maxWidth)
+void TextLayout::Draw(msimeui::DeviceResources &dr, PointF origin, const QUARTZ_COLOR_F &color, float maxWidth)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
-    IDWriteTextLayout *layout = Get(maxWidth);
-    ID2D1SolidColorBrush *brush = target ? dr.GetSolidColorBrush(color) : nullptr;
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    CoreTextLayout *layout = Get(maxWidth);
+    QuartzSolidColorBrush *brush = target ? dr.GetSolidColorBrush(color) : nullptr;
     if (!layout || !brush || color.a <= 0.0f)
         return;
-    const D2D1_DRAW_TEXT_OPTIONS options = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
-    target->DrawTextLayout(D2D1::Point2F(origin.x, origin.y), layout, brush, options);
+    const QUARTZ_DRAW_TEXT_OPTIONS options = QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+    target->DrawTextLayout(Quartz::Point2F(origin.x, origin.y), layout, brush, options);
     if (style_.stroke > 0.0f)
-        target->DrawTextLayout(D2D1::Point2F(origin.x + style_.stroke, origin.y), layout, brush, options);
+        target->DrawTextLayout(Quartz::Point2F(origin.x + style_.stroke, origin.y), layout, brush, options);
 }
 
 float MeasureTextWidth(const std::wstring &text, const TextStyle &style)
@@ -492,7 +493,7 @@ float MeasureTextWidth(const std::wstring &text, const TextStyle &style)
     TextLayout layout;
     TextStyle single = style;
     single.wrap = false;
-    single.align = DWRITE_TEXT_ALIGNMENT_LEADING;
+    single.align = CORETEXT_TEXT_ALIGNMENT_LEADING;
     layout.Set(text, single);
     return layout.Measure(kUnbounded).width;
 }
@@ -507,7 +508,7 @@ float LineHeight(const TextStyle &style)
     {
         std::wstring family;
         float size;
-        DWRITE_FONT_WEIGHT weight;
+        CORETEXT_FONT_WEIGHT weight;
         float height;
     };
     static std::vector<Entry> cache;
@@ -522,9 +523,9 @@ float LineHeight(const TextStyle &style)
     single.wrap = false;
     probe.Set(L"水Ag", single);
     float height = style.size * 1.32f;
-    if (IDWriteTextLayout *layout = probe.Get(kUnbounded))
+    if (CoreTextLayout *layout = probe.Get(kUnbounded))
     {
-        DWRITE_TEXT_METRICS metrics{};
+        CORETEXT_TEXT_METRICS metrics{};
         layout->GetMetrics(&metrics);
         height = metrics.height;
     }
@@ -533,20 +534,20 @@ float LineHeight(const TextStyle &style)
 }
 
 void DrawTextInRect(msimeui::DeviceResources &dr, const std::wstring &text, const TextStyle &style, const RectF &rect,
-                    const D2D1_COLOR_F &color, bool center)
+                    const QUARTZ_COLOR_F &color, bool center)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target || text.empty())
         return;
     TextLayout layout;
     TextStyle single = style;
     single.wrap = false;
-    single.align = DWRITE_TEXT_ALIGNMENT_LEADING;
+    single.align = CORETEXT_TEXT_ALIGNMENT_LEADING;
     layout.Set(text, single);
     const SizeF size = layout.Measure(kUnbounded);
     const float x = center ? rect.x + (rect.width - size.width) * 0.5f : rect.x;
     const float y = rect.y + (rect.height - size.height) * 0.5f;
-    target->PushAxisAlignedClip(ToD2D(rect), D2D1_ANTIALIAS_MODE_ALIASED);
+    target->PushAxisAlignedClip(ToD2D(rect), QUARTZ_ANTIALIAS_MODE_ALIASED);
     layout.Draw(dr, {x, y}, color, kUnbounded);
     target->PopAxisAlignedClip();
 }
@@ -555,7 +556,7 @@ ColorTransition::ColorTransition(double durationMs, msimeui::Easing easing) : du
 {
 }
 
-void ColorTransition::SetTarget(const D2D1_COLOR_F &target, msimeui::Window *window)
+void ColorTransition::SetTarget(const QUARTZ_COLOR_F &target, msimeui::Window *window)
 {
     if (!initialized_)
     {
@@ -573,7 +574,7 @@ void ColorTransition::SetTarget(const D2D1_COLOR_F &target, msimeui::Window *win
         window->RequestAnimationFrame();
 }
 
-D2D1_COLOR_F ColorTransition::Value(msimeui::Window *window)
+QUARTZ_COLOR_F ColorTransition::Value(msimeui::Window *window)
 {
     const double now = window ? window->GetFrameTime() : msimeui::NowMs();
     if (progress_.IsRunning(now) && window)
@@ -581,7 +582,7 @@ D2D1_COLOR_F ColorTransition::Value(msimeui::Window *window)
     return msimeui::LerpColor(from_, to_, progress_.Value(now));
 }
 
-D2D1_COLOR_F RoleColor(TextRole role)
+QUARTZ_COLOR_F RoleColor(TextRole role)
 {
     const Palette &p = CurrentPalette();
     switch (role)
@@ -630,7 +631,7 @@ void Label::SetRole(TextRole role)
     InvalidateVisual();
 }
 
-void Label::SetColor(D2D1_COLOR_F color)
+void Label::SetColor(QUARTZ_COLOR_F color)
 {
     role_ = TextRole::Custom;
     color_ = color;
@@ -654,7 +655,7 @@ void Label::SetOnClick(std::function<void()> handler)
     onClick_ = std::move(handler);
 }
 
-void Label::SetHoverColor(D2D1_COLOR_F color)
+void Label::SetHoverColor(QUARTZ_COLOR_F color)
 {
     hoverColor_ = color;
 }
@@ -672,7 +673,7 @@ void Label::Arrange(const RectF &finalRect)
 
 void Label::Render(msimeui::DeviceResources &dr)
 {
-    D2D1_COLOR_F color = role_ == TextRole::Custom ? color_ : RoleColor(role_);
+    QUARTZ_COLOR_F color = role_ == TextRole::Custom ? color_ : RoleColor(role_);
     if (hovered_ && hoverColor_.a > 0.0f)
         color = hoverColor_;
     color.a *= opacity_;
@@ -722,7 +723,7 @@ TextStyle PageTitleStyle()
 {
     TextStyle style;
     style.size = kFontPageTitle;
-    style.weight = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    style.weight = CORETEXT_FONT_WEIGHT_SEMI_BOLD;
     return style;
 }
 
@@ -730,7 +731,7 @@ TextStyle SectionTitleStyle()
 {
     TextStyle style;
     style.size = kFontSectionTitle;
-    style.weight = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    style.weight = CORETEXT_FONT_WEIGHT_SEMI_BOLD;
     return style;
 }
 
@@ -1201,9 +1202,9 @@ void Divider::Render(msimeui::DeviceResources &dr)
     const float pixel = OnePixel(dr);
     const float scale = DpiOf(dr) / 96.0f;
     const float top = std::round(bounds_.y * scale) / scale;
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
-    if (ID2D1SolidColorBrush *brush = target ? dr.GetSolidColorBrush(CurrentPalette().divider) : nullptr)
-        target->FillRectangle(D2D1::RectF(bounds_.x, top, bounds_.x + bounds_.width, top + pixel), brush);
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    if (QuartzSolidColorBrush *brush = target ? dr.GetSolidColorBrush(CurrentPalette().divider) : nullptr)
+        target->FillRectangle(Quartz::RectF(bounds_.x, top, bounds_.x + bounds_.width, top + pixel), brush);
 }
 
 SettingRow::SettingRow(VisualPtr left, VisualPtr control) : left_(std::move(left)), control_(std::move(control))
@@ -1403,16 +1404,16 @@ void ToggleSwitch::Render(msimeui::DeviceResources &dr)
     const RectF track = {bounds_.x, bounds_.y + (bounds_.height - 19.0f) * 0.5f, 38.0f, 19.0f};
     FillRounded(dr, track, 9.0f, msimeui::LerpColor(p.toggleOff, p.toggleOn, t));
 
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     const float cx = track.x + 1.0f + 8.0f + 20.0f * t;
     const float cy = track.y + track.height * 0.5f;
     // box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3)
-    if (ID2D1SolidColorBrush *shadow = dr.GetSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.12f)))
-        target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + 1.0f), 8.8f, 8.8f), shadow);
-    if (ID2D1SolidColorBrush *shadow = dr.GetSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.18f)))
-        target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + 1.0f), 8.2f, 8.2f), shadow);
-    if (ID2D1SolidColorBrush *knob = dr.GetSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f)))
-        target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 8.0f, 8.0f), knob);
+    if (QuartzSolidColorBrush *shadow = dr.GetSolidColorBrush(Quartz::ColorF(0, 0, 0, 0.12f)))
+        target->FillEllipse(Quartz::Ellipse(Quartz::Point2F(cx, cy + 1.0f), 8.8f, 8.8f), shadow);
+    if (QuartzSolidColorBrush *shadow = dr.GetSolidColorBrush(Quartz::ColorF(0, 0, 0, 0.18f)))
+        target->FillEllipse(Quartz::Ellipse(Quartz::Point2F(cx, cy + 1.0f), 8.2f, 8.2f), shadow);
+    if (QuartzSolidColorBrush *knob = dr.GetSolidColorBrush(Quartz::ColorF(1.0f, 1.0f, 1.0f, 1.0f)))
+        target->FillEllipse(Quartz::Ellipse(Quartz::Point2F(cx, cy), 8.0f, 8.0f), knob);
     if (disabled_)
         PopOpacity(dr);
 }
@@ -1578,8 +1579,8 @@ bool CompactMenuScrollbar::Leave()
     return !dragging_;
 }
 
-void CompactMenuScrollbar::Render(msimeui::DeviceResources &dr, const D2D1_COLOR_F &color,
-                                  const D2D1_COLOR_F &hotColor) const
+void CompactMenuScrollbar::Render(msimeui::DeviceResources &dr, const QUARTZ_COLOR_F &color,
+                                  const QUARTZ_COLOR_F &hotColor) const
 {
     if (!CanScroll())
         return;
@@ -1699,11 +1700,11 @@ class DropdownMenu : public msimeui::Visual
 
     void Render(msimeui::DeviceResources &dr) override
     {
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
+        QuartzRenderTarget *target = dr.GetRenderTarget();
         if (!target)
             return;
         const Palette &p = CurrentPalette();
-        target->PushAxisAlignedClip(ToD2D(bounds_), D2D1_ANTIALIAS_MODE_ALIASED);
+        target->PushAxisAlignedClip(ToD2D(bounds_), QUARTZ_ANTIALIAS_MODE_ALIASED);
         const size_t marked = hovered_ != kNone ? hovered_ : focused_;
         for (size_t row = 0; row < filtered_.size(); ++row)
         {
@@ -1714,7 +1715,7 @@ class DropdownMenu : public msimeui::Visual
             const bool hot = row == marked && !option.disabled;
             if (hot)
                 FillRounded(dr, item, 8.0f, p.dropdownItemHover);
-            D2D1_COLOR_F color = hot ? p.text : p.dropdownItem;
+            QUARTZ_COLOR_F color = hot ? p.text : p.dropdownItem;
             if (option.disabled)
                 color = WithAlpha(p.textSecondary, 0.45f);
             DrawTextInRect(dr, option.label, ItemStyle(filtered_[row]),
@@ -1932,7 +1933,7 @@ class DropdownMenu : public msimeui::Visual
     Dropdown *owner_ = nullptr;
     std::vector<size_t> filtered_;
     std::wstring query_;
-    std::vector<ComPtr<IDWriteTextLayout>> layouts_;
+    std::vector<AppleRef<CoreTextLayout>> layouts_;
     size_t hovered_ = kNone;
     size_t pressed_ = kNone;
     size_t focused_ = kNone;
@@ -1964,7 +1965,7 @@ class DropdownPopup : public msimeui::Popup
     void Render(msimeui::DeviceResources &dr) override
     {
         // An open menu is a composited layer of its own in the browser: grayscale text.
-        ScopedTextAntialias grayscale(dr, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        ScopedTextAntialias grayscale(dr, QUARTZ_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         msimeui::Popup::Render(dr);
     }
 
@@ -2474,16 +2475,16 @@ void CheckOption::Render(msimeui::DeviceResources &dr)
         StrokeRounded(dr, box, 2.0f, p.checkboxChecked, 2.0f);
         // ::after: 4x9 box at (4, 1) inside the border, right/bottom 2px white borders,
         // rotated 45deg about its center.
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        if (ID2D1SolidColorBrush *white = dr.GetSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f)))
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        if (QuartzSolidColorBrush *white = dr.GetSolidColorBrush(Quartz::ColorF(1.0f, 1.0f, 1.0f, 1.0f)))
         {
             const PointF center = {box.x + 2.0f + 4.0f + 3.0f, box.y + 2.0f + 1.0f + 5.5f};
-            D2D1_MATRIX_3X2_F previous;
+            QUARTZ_MATRIX_3X2_F previous;
             target->GetTransform(&previous);
-            target->SetTransform(D2D1::Matrix3x2F::Rotation(45.0f) * D2D1::Matrix3x2F::Translation(center.x, center.y) *
+            target->SetTransform(Quartz::Matrix3x2F::Rotation(45.0f) * Quartz::Matrix3x2F::Translation(center.x, center.y) *
                                  previous);
-            target->FillRectangle(D2D1::RectF(1.0f, -5.5f, 3.0f, 5.5f), white);
-            target->FillRectangle(D2D1::RectF(-3.0f, 3.5f, 3.0f, 5.5f), white);
+            target->FillRectangle(Quartz::RectF(1.0f, -5.5f, 3.0f, 5.5f), white);
+            target->FillRectangle(Quartz::RectF(-3.0f, 3.5f, 3.0f, 5.5f), white);
             target->SetTransform(previous);
         }
     }
@@ -2811,7 +2812,7 @@ void Button::Arrange(const RectF &finalRect)
     bounds_ = finalRect;
 }
 
-D2D1_COLOR_F Button::FillColor() const
+QUARTZ_COLOR_F Button::FillColor() const
 {
     const Palette &p = CurrentPalette();
     const bool hot = (hovered_ || pressed_) && !disabled_;
@@ -2824,18 +2825,18 @@ D2D1_COLOR_F Button::FillColor() const
     case ButtonKind::Neutral:
         return hot ? p.buttonSecondaryHover : p.buttonSecondaryBg;
     case ButtonKind::Danger:
-        return hot ? WithAlpha(p.dangerText, 0.12f) : D2D1::ColorF(0, 0.0f);
+        return hot ? WithAlpha(p.dangerText, 0.12f) : Quartz::ColorF(0, 0.0f);
     case ButtonKind::Soft:
         if (active_)
             return p.accentSoft;
         return hot ? p.buttonSecondaryHover : p.buttonSecondaryBg;
     case ButtonKind::Link:
     default:
-        return D2D1::ColorF(0, 0.0f);
+        return Quartz::ColorF(0, 0.0f);
     }
 }
 
-D2D1_COLOR_F Button::BorderColor() const
+QUARTZ_COLOR_F Button::BorderColor() const
 {
     const Palette &p = CurrentPalette();
     const bool hot = (hovered_ || pressed_) && !disabled_;
@@ -2850,17 +2851,17 @@ D2D1_COLOR_F Button::BorderColor() const
     case ButtonKind::Soft:
         return active_ ? p.accentSoftBorder : p.controlBorder;
     default:
-        return D2D1::ColorF(0, 0.0f);
+        return Quartz::ColorF(0, 0.0f);
     }
 }
 
-D2D1_COLOR_F Button::TextColor() const
+QUARTZ_COLOR_F Button::TextColor() const
 {
     const Palette &p = CurrentPalette();
     switch (kind_)
     {
     case ButtonKind::Primary:
-        return D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
+        return Quartz::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
     case ButtonKind::Neutral:
         return p.buttonSecondaryText;
     case ButtonKind::Danger:
@@ -2897,7 +2898,7 @@ void Button::Render(msimeui::DeviceResources &dr)
     }
     if (fontSize_ > 0.0f)
         style.size = fontSize_;
-    const D2D1_COLOR_F color = TextColor();
+    const QUARTZ_COLOR_F color = TextColor();
     const float textWidth = text_.empty() ? 0.0f : MeasureTextWidth(text_, style);
     const float contentWidth = textWidth + (icon_.empty() ? 0.0f : iconSize_ + (text_.empty() ? 0.0f : iconGap_));
     float x = bounds_.x + (bounds_.width - contentWidth) * 0.5f;
@@ -2988,35 +2989,35 @@ class TextField::RevealButton : public msimeui::Visual
     void Render(msimeui::DeviceResources &dr) override
     {
         const Palette &p = CurrentPalette();
-        const D2D1_COLOR_F color = hovered_ ? p.text : p.textMuted;
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color);
+        const QUARTZ_COLOR_F color = hovered_ ? p.text : p.textMuted;
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color);
         if (!target || !brush)
             return;
         // Eye outline, crossed out while the secret is hidden.
         const float cx = bounds_.x + bounds_.width * 0.5f;
         const float cy = bounds_.y + bounds_.height * 0.5f;
-        ComPtr<ID2D1Factory> factory;
+        AppleRef<QuartzFactory> factory;
         target->GetFactory(factory.GetAddressOf());
-        ComPtr<ID2D1PathGeometry> eye;
+        AppleRef<QuartzPathGeometry> eye;
         if (factory && SUCCEEDED(factory->CreatePathGeometry(eye.GetAddressOf())))
         {
-            ComPtr<ID2D1GeometrySink> sink;
+            AppleRef<QuartzGeometrySink> sink;
             if (SUCCEEDED(eye->Open(sink.GetAddressOf())))
             {
-                sink->BeginFigure(D2D1::Point2F(cx - 7.0f, cy), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->BeginFigure(Quartz::Point2F(cx - 7.0f, cy), QUARTZ_FIGURE_BEGIN_HOLLOW);
                 sink->AddQuadraticBezier(
-                    D2D1::QuadraticBezierSegment(D2D1::Point2F(cx, cy - 7.0f), D2D1::Point2F(cx + 7.0f, cy)));
+                    Quartz::QuadraticBezierSegment(Quartz::Point2F(cx, cy - 7.0f), Quartz::Point2F(cx + 7.0f, cy)));
                 sink->AddQuadraticBezier(
-                    D2D1::QuadraticBezierSegment(D2D1::Point2F(cx, cy + 7.0f), D2D1::Point2F(cx - 7.0f, cy)));
-                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    Quartz::QuadraticBezierSegment(Quartz::Point2F(cx, cy + 7.0f), Quartz::Point2F(cx - 7.0f, cy)));
+                sink->EndFigure(QUARTZ_FIGURE_END_CLOSED);
                 sink->Close();
                 target->DrawGeometry(eye.Get(), brush, 1.3f);
             }
         }
-        target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.2f, 2.2f), brush, 1.3f);
+        target->DrawEllipse(Quartz::Ellipse(Quartz::Point2F(cx, cy), 2.2f, 2.2f), brush, 1.3f);
         if (!owner_->revealed_)
-            target->DrawLine(D2D1::Point2F(cx - 6.0f, cy + 6.0f), D2D1::Point2F(cx + 6.0f, cy - 6.0f), brush, 1.3f);
+            target->DrawLine(Quartz::Point2F(cx - 6.0f, cy + 6.0f), Quartz::Point2F(cx + 6.0f, cy - 6.0f), brush, 1.3f);
     }
     bool OnMouseDown(const POINT &, WPARAM) override
     {
@@ -3266,8 +3267,8 @@ void NumberStepper::Render(msimeui::DeviceResources &dr)
         PushOpacity(dr, 0.45f);
     const bool focused = false;
     FillRounded(dr, bounds_, 8.0f, p.controlBg);
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
-    target->PushAxisAlignedClip(ToD2D(Inflate(bounds_, -1.0f)), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    target->PushAxisAlignedClip(ToD2D(Inflate(bounds_, -1.0f)), QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE);
     const RectF minus = {bounds_.x + 1.0f, bounds_.y + 1.0f, 24.0f, bounds_.height - 2.0f};
     const RectF plus = {bounds_.x + bounds_.width - 25.0f, bounds_.y + 1.0f, 24.0f, bounds_.height - 2.0f};
     const bool canMinus = value_ > minimum_ && !disabled_;
@@ -3577,7 +3578,7 @@ void SvgImage::SetMarkup(std::string markup)
     InvalidateVisual();
 }
 
-void SvgImage::SetTint(std::function<D2D1_COLOR_F()> tint)
+void SvgImage::SetTint(std::function<QUARTZ_COLOR_F()> tint)
 {
     tint_ = std::move(tint);
     tinted_.clear();
@@ -3607,7 +3608,7 @@ void SvgImage::Render(msimeui::DeviceResources &dr)
     const std::string *markup = &markup_;
     if (tint_)
     {
-        const D2D1_COLOR_F color = tint_();
+        const QUARTZ_COLOR_F color = tint_();
         if (color.a > 0.0f)
         {
             if (tinted_.empty() || color.r != tintedFor_.r || color.g != tintedFor_.g || color.b != tintedFor_.b ||
@@ -3647,31 +3648,31 @@ void BitmapImage::Arrange(const RectF &finalRect)
 
 void BitmapImage::Render(msimeui::DeviceResources &dr)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
-    ID2D1Bitmap *bitmap = target ? dr.GetBitmapFromFile(path_) : nullptr;
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    QuartzBitmap *bitmap = target ? dr.GetBitmapFromFile(path_) : nullptr;
     if (!bitmap)
         return;
     const float x = bounds_.x + (bounds_.width - width_) * 0.5f;
     const float y = bounds_.y + (bounds_.height - height_) * 0.5f;
-    const D2D1_RECT_F destination = D2D1::RectF(x, y, x + width_, y + height_);
-    ComPtr<ID2D1Layer> layer;
-    ComPtr<ID2D1RoundedRectangleGeometry> clip;
+    const QUARTZ_RECT_F destination = Quartz::RectF(x, y, x + width_, y + height_);
+    AppleRef<QuartzLayer> layer;
+    AppleRef<QuartzRoundedRectangleGeometry> clip;
     if (radius_ > 0.0f)
     {
-        ComPtr<ID2D1Factory> factory;
+        AppleRef<QuartzFactory> factory;
         target->GetFactory(factory.GetAddressOf());
         if (factory &&
-            SUCCEEDED(factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(destination, radius_, radius_),
+            SUCCEEDED(factory->CreateRoundedRectangleGeometry(Quartz::RoundedRect(destination, radius_, radius_),
                                                               clip.GetAddressOf())) &&
             SUCCEEDED(target->CreateLayer(nullptr, layer.GetAddressOf())))
-            target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                                    D2D1::IdentityMatrix(), 1.0f, nullptr,
-                                                    D2D1_LAYER_OPTIONS_INITIALIZE_FOR_CLEARTYPE),
+            target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), clip.Get(), QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                    Quartz::IdentityMatrix(), 1.0f, nullptr,
+                                                    QUARTZ_LAYER_OPTIONS_INITIALIZE_FOR_CLEARTYPE),
                               layer.Get());
     }
-    ComPtr<ID2D1DeviceContext> context;
+    AppleRef<QuartzDeviceContext> context;
     if (SUCCEEDED(target->QueryInterface(IID_PPV_ARGS(context.GetAddressOf()))))
-        context->DrawBitmap(bitmap, destination, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        context->DrawBitmap(bitmap, destination, 1.0f, QUARTZ_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
     else
         target->DrawBitmap(bitmap, destination);
     if (layer)
@@ -3680,8 +3681,17 @@ void BitmapImage::Render(msimeui::DeviceResources &dr)
 
 std::wstring AssetPath(const std::wstring &relativePath)
 {
-    static const std::filesystem::path root =
-        std::filesystem::path(CommonUtils::get_ime_data_path_w()) / L"assets/settings";
+    // macOS：数据目录的 assets/settings 由输入法 app 首次启动时装好（macos/ 的 app_data）；单独运行设置 app
+    // （开发构建、输入法还没启动过）时退回到本 app 的 Contents/Resources/assets/settings。
+    static const std::filesystem::path root = [] {
+        const std::filesystem::path data =
+            std::filesystem::path(CommonUtils::get_ime_data_path_w()) / L"assets/settings";
+        std::error_code ec;
+        if (std::filesystem::is_directory(data, ec))
+            return data;
+        const std::filesystem::path bundled = msime::mac::ResourceDirectory() / "assets/settings";
+        return std::filesystem::is_directory(bundled, ec) ? bundled : data;
+    }();
     return (root / relativePath).wstring();
 }
 
@@ -3697,7 +3707,7 @@ std::string LoadAssetSvg(const std::wstring &relativePath)
 
 namespace
 {
-std::string ReplaceColors(const std::string &markup, const std::function<std::string(const D2D1_COLOR_F &)> &map)
+std::string ReplaceColors(const std::string &markup, const std::function<std::string(const QUARTZ_COLOR_F &)> &map)
 {
     // Hex literals and the two named colors the page's icons use.
     static const std::regex pattern(R"((#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b|"white"|"black"|'white'|'black'))");
@@ -3709,7 +3719,7 @@ std::string ReplaceColors(const std::string &markup, const std::function<std::st
         const std::smatch &match = *it;
         result.append(markup, last, static_cast<size_t>(match.position()) - last);
         std::string token = match.str();
-        D2D1_COLOR_F color{};
+        QUARTZ_COLOR_F color{};
         bool quoted = false;
         if (token == "\"white\"" || token == "'white'")
         {
@@ -3736,15 +3746,15 @@ std::string ReplaceColors(const std::string &markup, const std::function<std::st
 
 std::string InvertSvgColors(const std::string &markup, float brightness)
 {
-    return ReplaceColors(markup, [brightness](const D2D1_COLOR_F &c) {
+    return ReplaceColors(markup, [brightness](const QUARTZ_COLOR_F &c) {
         return ToCssHex({(1.0f - c.r) * brightness, (1.0f - c.g) * brightness, (1.0f - c.b) * brightness, 1.0f});
     });
 }
 
-std::string TintSvg(const std::string &markup, const D2D1_COLOR_F &color)
+std::string TintSvg(const std::string &markup, const QUARTZ_COLOR_F &color)
 {
     const std::string hex = ToCssHex(color);
-    std::string tinted = ReplaceColors(markup, [&hex](const D2D1_COLOR_F &) { return hex; });
+    std::string tinted = ReplaceColors(markup, [&hex](const QUARTZ_COLOR_F &) { return hex; });
     for (size_t pos = 0; (pos = tinted.find("currentColor", pos)) != std::string::npos;)
     {
         tinted.replace(pos, 12, hex);

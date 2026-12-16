@@ -15,7 +15,10 @@
 #include "msimeui/Scene.h"
 #include "msimeui/Window.h"
 
-#include <windowsx.h>
+#include "settings/mac/settings_app_mac.h"
+
+#include <cstdio>
+#include <cstdlib>
 
 #include <algorithm>
 #include <chrono>
@@ -31,8 +34,8 @@ constexpr float kTitleBarHeight = 32.0f;    // --titlebar-height
 constexpr float kSidebarWidth = 200.0f;     // --sidebar-width
 constexpr float kScrollbarWidth = 8.0f;     // ::-webkit-scrollbar { width: 8px }
 constexpr float kContentMaxWidth = 900.0f;  // #content-container > div { max-width: 900px }
-constexpr float kWindowButtonWidth = 42.0f; // .window-button
-constexpr float kWindowButtonGap = 2.0f;    // .window-controls { gap: 2px }
+constexpr float kWindowButtonWidth = 18.0f;
+constexpr float kWindowButtonGap = 2.0f;
 constexpr UINT_PTR kToolTipTimer = 0x4E53;
 constexpr UINT_PTR kToastTimer = 0x4E54;
 // Next frame of an animated skin image (APNG / GIF) in a preview. msimeui::Window does not
@@ -98,19 +101,18 @@ const std::string &ThemedSvg(const std::wstring &relativePath, bool light)
 }
 
 // ---------------------------------------------------------------------------------
-// Title bar: `.titlebar` with the window controls on the right.
+// Custom title bar with macOS close, minimize and zoom controls.
 // ---------------------------------------------------------------------------------
 class TitleBar : public msimeui::Visual
 {
   public:
-    // Maximize is reported as a non-client button (HTMAXBUTTON brings up Snap Layouts);
-    // its input arrives as non-client messages and the host forwards the state.
+    // Keep the buttons in the client area so the host only drags the caption.
     LRESULT HitTestCaption(const PointF &point) const
     {
         if (!Contains(bounds_, point) || Contains(ButtonRect(HTMINBUTTON), point) ||
             Contains(ButtonRect(HTCLOSE), point))
             return HTCLIENT;
-        return Contains(ButtonRect(HTMAXBUTTON), point) ? HTMAXBUTTON : HTCAPTION;
+        return Contains(ButtonRect(HTMAXBUTTON), point) ? HTCLIENT : HTCAPTION;
     }
 
     void SetNonClientButtonState(LRESULT hot, LRESULT pressed)
@@ -172,14 +174,9 @@ class TitleBar : public msimeui::Visual
         if (dim_.IsRunning(now) && window_)
             window_->RequestAnimationFrame();
 
-        // .window-title: 12px, letter-spacing 0.2px, opacity 0.92.
         TextStyle title;
-        title.size = 12.0f;
-        title.letterSpacing = 0.2f;
-        DrawTextInRect(dr, L"Settings", title,
-                       {bounds_.x + 12.0f, bounds_.y, std::max(0.0f, ButtonRect(HTMINBUTTON).x - bounds_.x - 20.0f),
-                        bounds_.height},
-                       WithAlpha(p.text, 0.92f * dim));
+        title.size = 13.0f;
+        DrawTextInRect(dr, L"水杉输入法设置", title, bounds_, WithAlpha(p.text, 0.92f * dim), true);
 
         for (LRESULT button : {HTMINBUTTON, HTMAXBUTTON, HTCLOSE})
             RenderButton(dr, button, dim);
@@ -235,8 +232,16 @@ class TitleBar : public msimeui::Visual
         const bool clicked = button == pressed_;
         // .window-controls-click-reset: the highlight goes away on click.
         UpdateButtons(clicked ? HTNOWHERE : button, HTNOWHERE);
+        // macOS：WM_SYSCOMMAND(SC_MINIMIZE / SC_CLOSE) → 直接最小化 / 发 WM_CLOSE（宿主隐藏或驻留）。
         if (clicked && window_)
-            PostMessageW(window_->GetHandle(), WM_SYSCOMMAND, button == HTMINBUTTON ? SC_MINIMIZE : SC_CLOSE, 0);
+        {
+            if (button == HTMINBUTTON)
+                settings_mac::MinimizeWindow(window_->GetHandle());
+            else if (button == HTMAXBUTTON)
+                settings_mac::ToggleZoomWindow(window_->GetHandle());
+            else
+                PostMessageW(window_->GetHandle(), WM_CLOSE, 0, 0);
+        }
         return true;
     }
 
@@ -255,7 +260,7 @@ class TitleBar : public msimeui::Visual
   private:
     static bool IsClientButton(LRESULT button)
     {
-        return button == HTMINBUTTON || button == HTCLOSE;
+        return button == HTMINBUTTON || button == HTMAXBUTTON || button == HTCLOSE;
     }
 
     std::wstring ToolTipText(LRESULT button) const
@@ -263,19 +268,19 @@ class TitleBar : public msimeui::Visual
         switch (button)
         {
         case HTMINBUTTON:
-            return L"Minimize";
+            return L"最小化";
         case HTMAXBUTTON:
-            return window_ && IsZoomed(window_->GetHandle()) ? L"Restore" : L"Maximize";
+            return window_ && settings_mac::IsWindowZoomed(window_->GetHandle()) ? L"还原" : L"缩放";
         default:
-            return L"Close";
+            return L"关闭";
         }
     }
 
     RectF ButtonRect(LRESULT button) const
     {
-        const float slot = button == HTCLOSE ? 0.0f : button == HTMAXBUTTON ? 1.0f : 2.0f;
-        const float right = bounds_.x + bounds_.width - slot * (kWindowButtonWidth + kWindowButtonGap);
-        return {right - kWindowButtonWidth, bounds_.y, kWindowButtonWidth, bounds_.height};
+        const float slot = button == HTCLOSE ? 0.0f : button == HTMINBUTTON ? 1.0f : 2.0f;
+        const float x = bounds_.x + 10.0f + slot * (kWindowButtonWidth + kWindowButtonGap);
+        return {x, bounds_.y + (bounds_.height - kWindowButtonWidth) / 2, kWindowButtonWidth, kWindowButtonWidth};
     }
 
     LRESULT ClientButtonAt(const POINT &point) const
@@ -283,7 +288,7 @@ class TitleBar : public msimeui::Visual
         if (!window_)
             return HTNOWHERE;
         const PointF dip = window_->ClientPixelsToDips(point);
-        for (LRESULT button : {HTMINBUTTON, HTCLOSE})
+        for (LRESULT button : {HTCLOSE, HTMINBUTTON, HTMAXBUTTON})
         {
             if (Contains(ButtonRect(button), dip))
                 return button;
@@ -320,35 +325,35 @@ class TitleBar : public msimeui::Visual
 
     void RenderButton(msimeui::DeviceResources &dr, LRESULT button, float dim)
     {
-        const Palette &p = CurrentPalette();
         const RectF rect = ButtonRect(button);
-        const bool hot = hot_ == button;
-        const bool pressed = pressed_ == button && hot;
-        const bool close = button == HTCLOSE;
-        if (pressed)
-            FillRect(dr, rect, close ? p.closeActive : p.titlebarBtnActive);
-        else if (hot)
-            FillRect(dr, rect, close ? p.closeHover : p.titlebarBtnHover);
-
-        std::wstring icon = L"close.svg";
-        if (button == HTMINBUTTON)
-            icon = L"minimize.svg";
-        else if (button == HTMAXBUTTON)
-            icon = window_ && IsZoomed(window_->GetHandle()) ? L"restore.svg" : L"maximize.svg";
-        // The close icon stays white on its red hover even in the light theme.
-        const bool lightIcon = p.light && !(close && hot);
-        const std::string &markup = ThemedSvg(icon, lightIcon);
-        // .window-icon { width: 9px; height: 10px; object-fit: contain }
-        const bool flat = button == HTMINBUTTON;
-        const SizeF size = flat ? SizeF{9.0f, 0.9f} : SizeF{9.0f, 9.0f};
-        // Inactive windows mute the buttons, except the one under the pointer.
-        const float opacity = hot ? 1.0f : dim;
-        if (ID2D1Bitmap *bitmap = dr.GetSvgBitmap(markup, flat ? SizeF{9.0f, 1.0f} : size))
+        const float x = rect.x + rect.width * 0.5f;
+        const float y = rect.y + rect.height * 0.5f;
+        const bool hover = IsClientButton(hot_);
+        const auto color = Quartz::ColorF(button == HTCLOSE ? 0xFF5F57 : button == HTMINBUTTON ? 0xFEBC2E : 0x28C840);
+        const auto fill = !active_ && !hover ? Quartz::ColorF(0x939393, dim) : color;
+        const RectF circle{x - 6, y - 6, 12, 12};
+        FillRounded(dr, circle, 6, fill);
+        StrokeRounded(dr, circle, 6, Quartz::ColorF(0, 0.12f), 0.6f);
+        if (!hover)
+            return;
+        if (pressed_ == button && hot_ == button)
+            FillRounded(dr, circle, 6, Quartz::ColorF(0, 0.2f));
+        auto *brush = dr.GetSolidColorBrush(Quartz::ColorF(0, 0.58f));
+        if (!brush)
+            return;
+        auto line = [&](float x1, float y1, float x2, float y2) {
+            dr.GetRenderTarget()->DrawLine(Quartz::Point2F(x + x1, y + y1), Quartz::Point2F(x + x2, y + y2), brush, 1.25f);
+        };
+        if (button == HTCLOSE)
         {
-            const float x = rect.x + (rect.width - size.width) * 0.5f;
-            const float y = rect.y + (rect.height - (flat ? 1.0f : size.height)) * 0.5f;
-            dr.GetRenderTarget()->DrawBitmap(bitmap, D2D1::RectF(x, y, x + size.width, y + (flat ? 1.0f : size.height)),
-                                             opacity);
+            line(-2.5f, -2.5f, 2.5f, 2.5f);
+            line(-2.5f, 2.5f, 2.5f, -2.5f);
+        }
+        else
+        {
+            line(-3.5f, 0, 3.5f, 0);
+            if (button == HTMAXBUTTON)
+                line(0, -3.5f, 0, 3.5f);
         }
     }
 
@@ -413,7 +418,7 @@ class NavItem : public msimeui::Visual
 
         const float textX = bounds_.x + 12.0f + 24.0f + 15.0f;
         const SizeF text = title_.Measure(bounds_.width);
-        const D2D1_COLOR_F color = selected_ && hovered_ ? p.text : p.sidebarItem;
+        const QUARTZ_COLOR_F color = selected_ && hovered_ ? p.text : p.sidebarItem;
         title_.Draw(dr, {textX, bounds_.y + (bounds_.height - text.height) * 0.5f}, color, bounds_.width);
     }
 
@@ -453,17 +458,17 @@ class NavItem : public msimeui::Visual
 // system's token values (ControlFill*, ControlStroke*, SubtleFill*) instead of the CSS palette.
 struct FluentColors
 {
-    D2D1_COLOR_F fillRest;
-    D2D1_COLOR_F fillHover;
-    D2D1_COLOR_F fillFocused;
-    D2D1_COLOR_F stroke;
+    QUARTZ_COLOR_F fillRest;
+    QUARTZ_COLOR_F fillHover;
+    QUARTZ_COLOR_F fillFocused;
+    QUARTZ_COLOR_F stroke;
     // The darker bottom edge that gives a text box its sunken look.
-    D2D1_COLOR_F strokeBottom;
-    D2D1_COLOR_F subtleHover;
-    D2D1_COLOR_F subtlePressed;
-    D2D1_COLOR_F glyph;
-    D2D1_COLOR_F flyoutFill;
-    D2D1_COLOR_F flyoutStroke;
+    QUARTZ_COLOR_F strokeBottom;
+    QUARTZ_COLOR_F subtleHover;
+    QUARTZ_COLOR_F subtlePressed;
+    QUARTZ_COLOR_F glyph;
+    QUARTZ_COLOR_F flyoutFill;
+    QUARTZ_COLOR_F flyoutStroke;
 };
 
 const FluentColors &Fluent(const Palette &p)
@@ -488,7 +493,7 @@ constexpr wchar_t kGlyphSearch[] = L"\xE721";
 constexpr wchar_t kGlyphClear[] = L"\xE894";
 
 void DrawGlyph(msimeui::DeviceResources &dr, const wchar_t *glyph, float size, const RectF &box,
-               const D2D1_COLOR_F &color)
+               const QUARTZ_COLOR_F &color)
 {
     TextStyle style;
     style.family = IconFontFamily();
@@ -641,7 +646,7 @@ class SearchField : public msimeui::Visual
 
         const bool focused = box_->IsFocused();
         const bool hovered = boxHovered_ || selfHovered_;
-        const D2D1_COLOR_F fill = focused ? c.fillFocused : hovered ? c.fillHover : c.fillRest;
+        const QUARTZ_COLOR_F fill = focused ? c.fillFocused : hovered ? c.fillHover : c.fillRest;
         FillRounded(dr, bounds_, kRadius, fill);
         StrokeRounded(dr, bounds_, kRadius, c.stroke, CssBorder());
         // The bottom edge, inside the rounded outline so the corners curve up into it: one hairline
@@ -780,21 +785,21 @@ class SearchField : public msimeui::Visual
         return {glyph.x - kClearSize + 4.0f, bounds_.y + (bounds_.height - kClearSize) * 0.5f, kClearSize, kClearSize};
     }
 
-    void RenderBottomEdge(msimeui::DeviceResources &dr, const D2D1_COLOR_F &color, float thickness)
+    void RenderBottomEdge(msimeui::DeviceResources &dr, const QUARTZ_COLOR_F &color, float thickness)
     {
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        ID2D1SolidColorBrush *brush = target ? dr.GetSolidColorBrush(color) : nullptr;
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        QuartzSolidColorBrush *brush = target ? dr.GetSolidColorBrush(color) : nullptr;
         if (!brush)
             return;
-        Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+        msimeui::apple::AppleRef<QuartzFactory> factory;
         target->GetFactory(factory.GetAddressOf());
-        Microsoft::WRL::ComPtr<ID2D1RoundedRectangleGeometry> shape;
+        msimeui::apple::AppleRef<QuartzRoundedRectangleGeometry> shape;
         if (!factory || FAILED(factory->CreateRoundedRectangleGeometry(
-                            D2D1::RoundedRect(ToD2D(bounds_), kRadius, kRadius), shape.GetAddressOf())))
+                            Quartz::RoundedRect(ToD2D(bounds_), kRadius, kRadius), shape.GetAddressOf())))
             return;
-        target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.Get()), nullptr);
+        target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), shape.Get()), nullptr);
         const float bottom = bounds_.y + bounds_.height;
-        target->FillRectangle(D2D1::RectF(bounds_.x, bottom - thickness, bounds_.x + bounds_.width, bottom), brush);
+        target->FillRectangle(Quartz::RectF(bounds_.x, bottom - thickness, bounds_.x + bounds_.width, bottom), brush);
         target->PopLayer();
     }
 
@@ -976,9 +981,7 @@ class SearchResultItem : public msimeui::Visual
             else
                 high = mid - 1;
         }
-        // Never split a surrogate pair.
-        if (low > 0 && IS_HIGH_SURROGATE(text[low - 1]))
-            --low;
+        // Never split a surrogate pair. macOS：wchar_t 是 UTF-32，一个码点一个元素，不存在半个代理对。
         return text.substr(0, low) + L"\x2026";
     }
 
@@ -1162,7 +1165,7 @@ class SearchPopup : public msimeui::Popup
     void Render(msimeui::DeviceResources &dr) override
     {
         // Like an open dropdown menu, the flyout is a composited layer: grayscale text.
-        ScopedTextAntialias grayscale(dr, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        ScopedTextAntialias grayscale(dr, QUARTZ_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         msimeui::Popup::Render(dr);
     }
 
@@ -1270,7 +1273,7 @@ class SidebarHeader : public msimeui::Visual
     {
         TextStyle style;
         style.size = 19.0f;
-        style.weight = DWRITE_FONT_WEIGHT_MEDIUM;
+        style.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
         title_.Set(L"水杉 IME", style);
         // padding 0 12px 12px 12px; margin-bottom 8px
         SetMargin({0.0f, 0.0f, 0.0f, 8.0f});
@@ -1746,9 +1749,9 @@ class Sidebar : public msimeui::Panel
             window_->RequestAnimationFrame();
         // .active-indicator: 4x22, fully rounded, 2px left of the item's edge.
         const RectF bar = {bounds_.x + 8.0f - 2.0f, bounds_.y + offset, 4.0f, 22.0f};
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(CurrentPalette().accent))
-            target->FillRoundedRectangle(D2D1::RoundedRect(ToD2D(bar), 2.0f, 2.0f), brush);
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(CurrentPalette().accent))
+            target->FillRoundedRectangle(Quartz::RoundedRect(ToD2D(bar), 2.0f, 2.0f), brush);
     }
 
   private:
@@ -1860,8 +1863,8 @@ class ToastView : public msimeui::Visual
         FillRounded(dr, rect, 8.0f, p.toastBg);
         StrokeRounded(dr, rect, 8.0f, p.toastBorder, 1.0f);
         const RectF icon = {rect.x + 1.0f + 16.0f + 1.0f, rect.y + (rect.height - 22.0f) * 0.5f, 22.0f, 22.0f};
-        const D2D1_COLOR_F iconBg = success_ ? Rgba(84, 190, 119, 0.18f) : Rgba(230, 90, 90, 0.14f);
-        const D2D1_COLOR_F iconFg =
+        const QUARTZ_COLOR_F iconBg = success_ ? Rgba(84, 190, 119, 0.18f) : Rgba(230, 90, 90, 0.14f);
+        const QUARTZ_COLOR_F iconFg =
             success_ ? (p.light ? Hex(0x0F7B3A) : Hex(0xB8F2CA)) : (p.light ? Hex(0xB42318) : Hex(0xFFC0C0));
         FillRounded(dr, icon, 11.0f, iconBg);
         if (success_)
@@ -1871,7 +1874,7 @@ class ToastView : public msimeui::Visual
         else
         {
             TextStyle bang = BodyStyle();
-            bang.weight = DWRITE_FONT_WEIGHT_BOLD;
+            bang.weight = CORETEXT_FONT_WEIGHT_BOLD;
             DrawTextInRect(dr, L"!", bang, icon, iconFg, true);
         }
         const float textX = rect.x + 1.0f + 16.0f + 24.0f + 10.0f;
@@ -1883,7 +1886,7 @@ class ToastView : public msimeui::Visual
         if (closeHot_)
             FillRounded(dr, {close.x, close.y + 12.0f * (1.0f - t), close.width, close.height}, 4.0f, p.sidebarHover);
         const PointF c = {close.x + 14.0f, close.y + 14.0f + 12.0f * (1.0f - t)};
-        const D2D1_COLOR_F cross = closeHot_ ? p.text : p.textMuted;
+        const QUARTZ_COLOR_F cross = closeHot_ ? p.text : p.textMuted;
         DrawLine(dr, {c.x - 4.2f, c.y - 4.2f}, {c.x + 4.2f, c.y + 4.2f}, cross, 1.5f);
         DrawLine(dr, {c.x - 4.2f, c.y + 4.2f}, {c.x + 4.2f, c.y - 4.2f}, cross, 1.5f);
         PopOpacity(dr);
@@ -1935,19 +1938,19 @@ class ToastView : public msimeui::Visual
         return {rect.x + rect.width - 2.0f - 28.0f - 1.0f, rect.y + 2.0f + 1.0f, 28.0f, 28.0f};
     }
 
-    static void DrawCheck(msimeui::DeviceResources &dr, PointF center, const D2D1_COLOR_F &color)
+    static void DrawCheck(msimeui::DeviceResources &dr, PointF center, const QUARTZ_COLOR_F &color)
     {
         // ::after: 6x11, right/bottom 2px borders, rotate(40deg) scale(.9)
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color);
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color);
         if (!brush)
             return;
-        D2D1_MATRIX_3X2_F previous;
+        QUARTZ_MATRIX_3X2_F previous;
         target->GetTransform(&previous);
-        target->SetTransform(D2D1::Matrix3x2F::Scale(0.9f, 0.9f) * D2D1::Matrix3x2F::Rotation(40.0f) *
-                             D2D1::Matrix3x2F::Translation(center.x, center.y) * previous);
-        target->FillRectangle(D2D1::RectF(1.0f, -5.5f, 3.0f, 5.5f), brush);
-        target->FillRectangle(D2D1::RectF(-3.0f, 3.5f, 3.0f, 5.5f), brush);
+        target->SetTransform(Quartz::Matrix3x2F::Scale(0.9f, 0.9f) * Quartz::Matrix3x2F::Rotation(40.0f) *
+                             Quartz::Matrix3x2F::Translation(center.x, center.y) * previous);
+        target->FillRectangle(Quartz::RectF(1.0f, -5.5f, 3.0f, 5.5f), brush);
+        target->FillRectangle(Quartz::RectF(-3.0f, 3.5f, 3.0f, 5.5f), brush);
         target->SetTransform(previous);
     }
 
@@ -2203,10 +2206,10 @@ class SplashView : public msimeui::Visual
         style.lineHeight = 1.0f;
         const float scale = 1.0f + 0.12f * eased;
         const PointF center = {bounds_.x + bounds_.width * 0.5f, bounds_.y + bounds_.height * 0.5f};
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        D2D1_MATRIX_3X2_F previous;
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        QUARTZ_MATRIX_3X2_F previous;
         target->GetTransform(&previous);
-        target->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, D2D1::Point2F(center.x, center.y)) * previous);
+        target->SetTransform(Quartz::Matrix3x2F::Scale(scale, scale, Quartz::Point2F(center.x, center.y)) * previous);
         const float box = kGlyphSize * 2.0f;
         DrawTextInRect(dr, L"\xE713", style, {center.x - box * 0.5f, center.y - box * 0.5f, box, box},
                        WithAlpha(p.text, opacity), true);
@@ -2406,7 +2409,7 @@ class RootPanel : public msimeui::Panel
             content_->Render(dr);
             highlight_->RenderOver(dr, content_->GetBounds());
         }
-        ScopedTextAntialias grayscale(dr, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        ScopedTextAntialias grayscale(dr, QUARTZ_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         if (!covered)
             sidebar_->Render(dr);
         titleBar_->Render(dr);
@@ -2474,10 +2477,10 @@ bool IsCaptionButton(WPARAM hit)
     return hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE;
 }
 
-int TopFrameThickness(HWND hwnd)
+// macOS：无边框窗口没有顶部的缩放边框（AppKit 在窗口边缘自己处理缩放），厚度为 0。
+int TopFrameThickness(HWND)
 {
-    const UINT dpi = GetDpiForWindow(hwnd);
-    return GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    return 0;
 }
 } // namespace
 
@@ -2501,8 +2504,9 @@ class SettingsWindowImpl : public HostServices
         // compose an HWND render target's output there, a composition swap chain it does.
         // Opaque, so text can use ClearType.
         window_->SetCompositionRendering(true, true);
-        window_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-        SetLayoutScale(static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f);
+        window_->SetTextAntialiasMode(QUARTZ_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+        // macOS：DIP 就是 point，缩放恒为 1（Retina 由 backing scale 处理）。
+        SetLayoutScale(1.0f);
         window_->SetBackgroundColor(CurrentPalette().chromeBg);
         window_->StartCaretTimer();
         window_->GetDeviceResources().SetAnimationsEnabled(SystemAnimationsEnabled());
@@ -2532,9 +2536,7 @@ class SettingsWindowImpl : public HostServices
         scene->SetRoot(root_);
         window_->SetScene(std::move(scene));
 
-        // Hand the caption strip to the client area; the side and bottom frames stay.
-        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
-                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        // macOS：窗口本来就是无边框的（settings_app_mac.mm），标题栏整条由页面自绘，不需要重算非客户区。
         model_.Post("configRequest");
         ShowPage(initialPage.empty() ? std::string("input") : initialPage);
         // Fill in the pages the user has not opened, one per tick, so search covers the whole
@@ -2579,7 +2581,7 @@ class SettingsWindowImpl : public HostServices
         auto column = std::make_shared<Column>(0.0f);
         TextStyle titleStyle;
         titleStyle.size = 20.0f;
-        titleStyle.weight = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+        titleStyle.weight = CORETEXT_FONT_WEIGHT_SEMI_BOLD;
         auto titleLabel = std::make_shared<Label>(title, titleStyle);
         titleLabel->SetMargin({0.0f, 0.0f, 0.0f, 20.0f});
         column->Add(titleLabel);
@@ -2860,19 +2862,8 @@ class SettingsWindowImpl : public HostServices
             // Until Direct2D has drawn a frame, fill with the theme's window color: the
             // class brush is white, and that is what a dark window would flash first.
             // Afterwards Direct2D covers every pixel and erasing would only flicker.
-            if (!painted_)
-            {
-                const D2D1_COLOR_F c = CurrentPalette().chromeBg;
-                RECT client{};
-                GetClientRect(hwnd_, &client);
-                if (HBRUSH brush = CreateSolidBrush(RGB(static_cast<BYTE>(c.r * 255.0f + 0.5f),
-                                                        static_cast<BYTE>(c.g * 255.0f + 0.5f),
-                                                        static_cast<BYTE>(c.b * 255.0f + 0.5f))))
-                {
-                    FillRect(reinterpret_cast<HDC>(wParam), &client, brush);
-                    DeleteObject(brush);
-                }
-            }
+            // macOS：msimeui 的宿主视图在第一帧之前就用窗口背景色（SetBackgroundColor）填充，
+            // 没有 GDI 擦除这一步。
             result = 1;
             return true;
         case WM_ACTIVATE:
@@ -2971,7 +2962,7 @@ class SettingsWindowImpl : public HostServices
             ScheduleImageFrame();
             return true;
         case WM_SETTINGCHANGE:
-            if (wParam == SPI_SETCLIENTAREAANIMATION)
+            // macOS：「减弱动态效果」变化时宿主发 WM_SETTINGCHANGE（wParam 为 0），每次都重读。
             {
                 window_->GetDeviceResources().SetAnimationsEnabled(SystemAnimationsEnabled());
                 window_->Invalidate();
@@ -3039,25 +3030,13 @@ class SettingsWindowImpl : public HostServices
     {
         switch (message)
         {
-        case WM_NCCALCSIZE: {
-            if (!wParam)
-                return false;
-            auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(lParam);
-            const LONG top = params->rgrc[0].top;
-            result = DefWindowProcW(hwnd_, message, wParam, lParam);
-            // Keep the side and bottom resize borders; the caption strip becomes client.
-            params->rgrc[0].top = top;
-            if (IsZoomed(hwnd_))
-                params->rgrc[0].top += TopFrameThickness(hwnd_);
-            return true;
-        }
         case WM_NCHITTEST: {
             result = DefWindowProcW(hwnd_, message, wParam, lParam);
             if (result != HTCLIENT)
                 return true;
             POINT point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             ScreenToClient(hwnd_, &point);
-            if (!IsZoomed(hwnd_) && point.y < TopFrameThickness(hwnd_))
+            if (!settings_mac::IsWindowZoomed(hwnd_) && point.y < TopFrameThickness(hwnd_))
             {
                 result = HTTOP;
                 return true;
@@ -3067,11 +3046,8 @@ class SettingsWindowImpl : public HostServices
             return true;
         }
         case WM_NCMOUSEMOVE:
-            if (!caption_.tracking)
-            {
-                TRACKMOUSEEVENT tracking = {sizeof(tracking), TME_LEAVE | TME_NONCLIENT, hwnd_, 0};
-                caption_.tracking = TrackMouseEvent(&tracking) != FALSE;
-            }
+            // macOS：宿主不发非客户区的离开消息，按客户区的 WM_MOUSEMOVE / WM_MOUSELEAVE 复位。
+            caption_.tracking = true;
             SetCaptionButtonState(IsCaptionButton(wParam) ? static_cast<LRESULT>(wParam) : HTNOWHERE,
                                   caption_.pressed == static_cast<LRESULT>(wParam) ? caption_.pressed : HTNOWHERE);
             return false;
@@ -3098,10 +3074,13 @@ class SettingsWindowImpl : public HostServices
             SetCaptionButtonState(clicked ? HTNOWHERE : static_cast<LRESULT>(wParam), HTNOWHERE);
             if (clicked)
             {
-                const WPARAM command = wParam == HTMINBUTTON ? SC_MINIMIZE
-                                       : wParam == HTCLOSE   ? SC_CLOSE
-                                                             : (IsZoomed(hwnd_) ? SC_RESTORE : SC_MAXIMIZE);
-                PostMessageW(hwnd_, WM_SYSCOMMAND, command, 0);
+                // macOS：WM_SYSCOMMAND → 直接最小化 / 关闭（WM_CLOSE）/ 铺满可见区域与还原。
+                if (wParam == HTMINBUTTON)
+                    settings_mac::MinimizeWindow(hwnd_);
+                else if (wParam == HTCLOSE)
+                    PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+                else
+                    settings_mac::ToggleZoomWindow(hwnd_);
             }
             result = 0;
             return true;
@@ -3156,19 +3135,16 @@ bool SettingsWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam, L
     }
     catch (const std::exception &error)
     {
-        OutputDebugStringA("native settings: ");
-        OutputDebugStringA(error.what());
-        OutputDebugStringA("\n");
-        wchar_t trace[8]{};
-        if (GetEnvironmentVariableW(L"METASEQUOIA_IME_SETTINGS_TRACE", trace, 8) > 0 && trace[0] == L'1')
+        // macOS：OutputDebugString → stderr；METASEQUOIA_IME_SETTINGS_TRACE=1 时另记到 $TMPDIR。
+        std::fprintf(stderr, "native settings: %s\n", error.what());
+        if (const char *trace = std::getenv("METASEQUOIA_IME_SETTINGS_TRACE"); trace && trace[0] == '1')
         {
-            wchar_t temp[MAX_PATH]{};
-            GetTempPathW(MAX_PATH, temp);
-            FILE *file = nullptr;
-            if (_wfopen_s(&file, (std::wstring(temp) + L"metasequoia-settings-native.log").c_str(), L"a") == 0 && file)
+            const char *temp = std::getenv("TMPDIR");
+            const std::string path = std::string(temp ? temp : "/tmp/") + "/metasequoia-settings-native.log";
+            if (FILE *file = std::fopen(path.c_str(), "a"))
             {
-                fprintf(file, "message 0x%04X: %s\n", message, error.what());
-                fclose(file);
+                std::fprintf(file, "message 0x%04X: %s\n", message, error.what());
+                std::fclose(file);
             }
         }
         result = 0;

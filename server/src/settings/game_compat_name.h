@@ -2,6 +2,8 @@
 
 // Valve game compatibility name.
 //
+// macOS：不适用，见 game_compat_name.cpp 开头的说明。接口保留，QueryStatus 恒为关，Apply 恒失败。
+//
 // CS2 and Dota 2 (Source 2, imemanager.dll) only handle IME messages for input methods whose registered TSF profile
 // name is on a whitelist compiled into the game. For any other input method the composition falls through to
 // Windows' default composition window (CiceroUIWndFrame): a box in the top-left corner and, in exclusive fullscreen,

@@ -7,7 +7,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <wrl/client.h>
+#include "msimeui/apple/AppleRef.h"
 
 class CTextEditor;
 
@@ -28,7 +28,7 @@ class Image : public Visual
     const std::wstring &GetSource() const;
     void SetStretch(ImageStretch stretch);
     void SetOpacity(float opacity);
-    void SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE interpolationMode);
+    void SetInterpolationMode(QUARTZ_BITMAP_INTERPOLATION_MODE interpolationMode);
 
     SizeF Measure(const SizeF &availableSize) override;
     void Arrange(const RectF &finalRect) override;
@@ -42,7 +42,7 @@ class Image : public Visual
     bool naturalSizeLoaded_ = false;
     ImageStretch stretch_ = ImageStretch::Uniform;
     float opacity_ = 1.0f;
-    D2D1_BITMAP_INTERPOLATION_MODE interpolationMode_ = D2D1_BITMAP_INTERPOLATION_MODE_LINEAR;
+    QUARTZ_BITMAP_INTERPOLATION_MODE interpolationMode_ = QUARTZ_BITMAP_INTERPOLATION_MODE_LINEAR;
 };
 
 class TextBox : public Visual
@@ -58,17 +58,17 @@ class TextBox : public Visual
         // Distance from the outer edge to the text.
         float paddingX = 12.0f;
         float paddingY = 6.0f;
-        D2D1_COLOR_F fill = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F border = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F hoverBorder = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F focusBorder = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F text = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F selection = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F placeholder = D2D1::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F fill = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F border = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F hoverBorder = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F focusBorder = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F text = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F selection = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F placeholder = Quartz::ColorF(0, 0.0f);
         // Empty uses ThemeManager's textInputFontFamily.
         std::wstring fontFamily;
         // Applies to the text and the placeholder.
-        DWRITE_FONT_WEIGHT fontWeight = DWRITE_FONT_WEIGHT_NORMAL;
+        CORETEXT_FONT_WEIGHT fontWeight = CORETEXT_FONT_WEIGHT_NORMAL;
         // CSS letter-spacing in DIPs, applied to the text (not the placeholder).
         float letterSpacing = 0.0f;
         // Multi-line only: CSS line-height in DIPs (0 = the font's own) and the width kept
@@ -195,9 +195,9 @@ class Button : public Visual
     void InvalidateTextLayoutCache();
 
     virtual void OnClick();
-    virtual D2D1_COLOR_F GetFillColor() const;
-    virtual D2D1_COLOR_F GetStrokeColor() const;
-    virtual D2D1_COLOR_F GetTextColor() const;
+    virtual QUARTZ_COLOR_F GetFillColor() const;
+    virtual QUARTZ_COLOR_F GetStrokeColor() const;
+    virtual QUARTZ_COLOR_F GetTextColor() const;
 
     std::wstring text_;
     float preferredHeight_ = 44.0f;
@@ -206,7 +206,7 @@ class Button : public Visual
     ClickHandler onClick_;
     std::wstring cachedFontFamily_;
     float cachedLayoutWidth_ = -1.0f;
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> cachedTextLayout_;
+    msimeui::apple::AppleRef<CoreTextLayout> cachedTextLayout_;
 };
 
 class Popup : public Visual
@@ -219,15 +219,15 @@ class Popup : public Visual
     void SetOffset(float x, float y);
     void SetMatchAnchorWidth(bool matchAnchorWidth);
     void SetConstrainToViewport(bool constrainToViewport);
-    void SetBackgroundFill(const D2D1_COLOR_F &fill);
-    void SetBorderColor(const D2D1_COLOR_F &border);
+    void SetBackgroundFill(const QUARTZ_COLOR_F &fill);
+    void SetBorderColor(const QUARTZ_COLOR_F &border);
     void SetCornerRadius(float radius);
     void SetShadowEnabled(bool enabled);
     // Gaussian shadow passes (CSS box-shadow: sigma = blur / 2) replacing the built-in
     // layered shadow; empty keeps the built-in one.
     void SetShadowPasses(std::vector<ShadowPass> passes);
     // A 1 DIP line just inside the top edge, like `box-shadow: inset 0 1px color`.
-    void SetTopHighlight(const D2D1_COLOR_F &color);
+    void SetTopHighlight(const QUARTZ_COLOR_F &color);
     // Fades in from transparent while sliding by `fromOffsetY` and scaling up from
     // `fromScale` about the popup's center. Call right after adding it to the scene.
     void BeginAppearAnimation(double durationMs, float fromOffsetY, float fromScale);
@@ -254,9 +254,9 @@ class Popup : public Visual
     float offsetY_ = 8.0f;
     bool matchAnchorWidth_ = true;
     bool constrainToViewport_ = true;
-    D2D1_COLOR_F backgroundFill_ = D2D1::ColorF(0xFFFFFF);
-    D2D1_COLOR_F borderColor_ = D2D1::ColorF(0xD6DCE5);
-    D2D1_COLOR_F topHighlight_ = D2D1::ColorF(0, 0.0f);
+    QUARTZ_COLOR_F backgroundFill_ = Quartz::ColorF(0xFFFFFF);
+    QUARTZ_COLOR_F borderColor_ = Quartz::ColorF(0xD6DCE5);
+    QUARTZ_COLOR_F topHighlight_ = Quartz::ColorF(0, 0.0f);
     float cornerRadius_ = 16.0f;
     bool shadowEnabled_ = false;
     std::vector<ShadowPass> shadowPasses_;
@@ -265,8 +265,8 @@ class Popup : public Visual
     double appearDurationMs_ = 0.0;
     float appearOffsetY_ = 0.0f;
     float appearScale_ = 1.0f;
-    Microsoft::WRL::ComPtr<ID2D1Layer> layer_;
-    Microsoft::WRL::ComPtr<ID2D1RenderTarget> layerTarget_;
+    msimeui::apple::AppleRef<QuartzLayer> layer_;
+    msimeui::apple::AppleRef<QuartzRenderTarget> layerTarget_;
 };
 
 class MenuFlyoutItem : public Visual
@@ -279,7 +279,7 @@ class MenuFlyoutItem : public Visual
 
     void SetOnClick(ClickHandler handler);
     void SetOnHover(HoverHandler handler);
-    void SetColors(const D2D1_COLOR_F &text, const D2D1_COLOR_F &hoverFill);
+    void SetColors(const QUARTZ_COLOR_F &text, const QUARTZ_COLOR_F &hoverFill);
     void SetHasSubmenu(bool hasSubmenu);
     void SetLeadingSvg(std::string svgUtf8);
     void SetTrailingToggle(bool show);
@@ -310,12 +310,12 @@ class MenuFlyoutItem : public Visual
     bool hasSubmenu_ = false;
     bool hovered_ = false;
     bool pressed_ = false;
-    D2D1_COLOR_F textColor_ = D2D1::ColorF(0xE9E8E8);
-    D2D1_COLOR_F hoverFill_ = D2D1::ColorF(0x414141);
+    QUARTZ_COLOR_F textColor_ = Quartz::ColorF(0xE9E8E8);
+    QUARTZ_COLOR_F hoverFill_ = Quartz::ColorF(0x414141);
     ClickHandler onClick_;
     HoverHandler onHover_;
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> textLayout_;
-    Microsoft::WRL::ComPtr<IUnknown> svgDocument_;
+    msimeui::apple::AppleRef<CoreTextLayout> textLayout_;
+    msimeui::apple::AppleRef<IUnknown> svgDocument_;
     std::wstring cachedFontFamily_;
     float cachedLayoutWidth_ = -1.0f;
     void *svgContext_ = nullptr;
@@ -325,7 +325,7 @@ class MenuFlyoutItem : public Visual
 class MenuSeparator : public Visual
 {
   public:
-    void SetColor(const D2D1_COLOR_F &color);
+    void SetColor(const QUARTZ_COLOR_F &color);
 
     SizeF Measure(const SizeF &availableSize) override;
     void Arrange(const RectF &finalRect) override;
@@ -333,7 +333,7 @@ class MenuSeparator : public Visual
     bool HitTest(const PointF &point) const override;
 
   private:
-    D2D1_COLOR_F color_ = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.125f);
+    QUARTZ_COLOR_F color_ = Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.125f);
 };
 
 class PopupHost : public Visual
@@ -569,9 +569,9 @@ class ListView : public Visual
         float subtitleWidth = -1.0f;
         float badgeWidth = -1.0f;
         std::wstring fontFamily;
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> titleLayout;
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> subtitleLayout;
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> badgeLayout;
+        msimeui::apple::AppleRef<CoreTextLayout> titleLayout;
+        msimeui::apple::AppleRef<CoreTextLayout> subtitleLayout;
+        msimeui::apple::AppleRef<CoreTextLayout> badgeLayout;
     };
 
     void InvalidateLayoutCache();
@@ -671,35 +671,35 @@ class CandidateList : public Visual
         bool showSelectedBar = true;
         // false centres the bar on the row's leading edge; true puts it just inside the row.
         bool selectedBarInside = false;
-        D2D1_COLOR_F rowFillHover = D2D1::ColorF(0x343434);
-        D2D1_COLOR_F rowFillPressed = D2D1::ColorF(0x353535);
-        D2D1_COLOR_F rowFillSelected = D2D1::ColorF(0x3E3E3E, 0.725f);
+        QUARTZ_COLOR_F rowFillHover = Quartz::ColorF(0x343434);
+        QUARTZ_COLOR_F rowFillPressed = Quartz::ColorF(0x353535);
+        QUARTZ_COLOR_F rowFillSelected = Quartz::ColorF(0x3E3E3E, 0.725f);
         // Text/label colors for the selected (and pressed) row. Alpha 0 keeps
         // the normal textColor/labelColor; skins that fill the selected row
         // with an opaque accent set these to the contrasting color (e.g. white
         // on the WeChat green first row). rowTextSelected also drives the
         // annotation (辅助码) and translation on that row, matching the CSS
         // where both inherit the color of `.first .text`.
-        D2D1_COLOR_F rowTextSelected = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F rowLabelSelected = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F selectedBarColor = D2D1::ColorF(0x6B69D6);
-        D2D1_COLOR_F labelColor = D2D1::ColorF(0xE9E8E8, 0.616f);
-        D2D1_COLOR_F textColor = D2D1::ColorF(0xE9E8E8);
-        D2D1_COLOR_F annotationColor = D2D1::ColorF(0xE9E8E8);
+        QUARTZ_COLOR_F rowTextSelected = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F rowLabelSelected = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F selectedBarColor = Quartz::ColorF(0x6B69D6);
+        QUARTZ_COLOR_F labelColor = Quartz::ColorF(0xE9E8E8, 0.616f);
+        QUARTZ_COLOR_F textColor = Quartz::ColorF(0xE9E8E8);
+        QUARTZ_COLOR_F annotationColor = Quartz::ColorF(0xE9E8E8);
         // Alpha 0 derives the translation color from the annotation color
         // (including the selected-row override) at 62% opacity, like the
         // CSS default. Otherwise it is drawn as-is on every row.
-        D2D1_COLOR_F translationColor = D2D1::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F translationColor = Quartz::ColorF(0, 0.0f);
         // Translation color for the selected (and pressed) row. Alpha 0
         // falls back to translationColor, then to the derived color above.
-        D2D1_COLOR_F rowTranslationSelected = D2D1::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F rowTranslationSelected = Quartz::ColorF(0, 0.0f);
         // Colors of the Secondary / Delimiter translation runs. Alpha 0 uses
         // the translation color of that row. The *Selected variants apply to
         // the selected (and pressed) row and fall back to the normal ones.
-        D2D1_COLOR_F translationSecondaryColor = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F translationDelimiterColor = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F rowTranslationSecondarySelected = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F rowTranslationDelimiterSelected = D2D1::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F translationSecondaryColor = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F translationDelimiterColor = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F rowTranslationSecondarySelected = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F rowTranslationDelimiterSelected = Quartz::ColorF(0, 0.0f);
     };
 
     using SelectionChangedHandler = std::function<void(size_t selectedIndex)>;
@@ -754,7 +754,7 @@ class CandidateList : public Visual
     // frames by text, size and box rather than by item: a selection move or a
     // late addition redraws the same strings, and the next keystroke's page
     // usually repeats many of them at other indices.
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> TextLayoutFor(IDWriteFactory *factory, const std::wstring &fontFamily,
+    msimeui::apple::AppleRef<CoreTextLayout> TextLayoutFor(CoreTextFactory *factory, const std::wstring &fontFamily,
                                                             const std::wstring &text, float fontSize, const RectF &box);
     size_t HitTestItem(const PointF &point) const;
     float EstimateTextWidth(const std::wstring &text, float fontSize) const;
@@ -762,7 +762,7 @@ class CandidateList : public Visual
     const std::wstring &ResolvedFontFamily() const;
     // Results of EstimateTextWidth / MeasureTextHeight. A frame measures the
     // list several times (natural size, sticky size, arrange at the final
-    // width) and each measurement used to build a fresh DirectWrite layout per
+    // width) and each measurement used to build a fresh CoreText layout per
     // string; the metrics depend only on the text, size, width and font, so
     // they are memoized until the font changes.
     bool LookupTextMetric(wchar_t kind, const std::wstring &text, float fontSize, float width, float &value) const;
@@ -772,7 +772,7 @@ class CandidateList : public Visual
     std::vector<ItemGeometry> itemGeometry_;
     mutable std::unordered_map<std::wstring, float> textMetricCache_;
     mutable std::wstring textMetricFamily_;
-    std::unordered_map<std::wstring, Microsoft::WRL::ComPtr<IDWriteTextLayout>> textLayoutCache_;
+    std::unordered_map<std::wstring, msimeui::apple::AppleRef<CoreTextLayout>> textLayoutCache_;
     std::wstring textLayoutFamily_;
     float layoutWidth_ = 0.0f;
     Appearance appearance_{};
@@ -824,11 +824,11 @@ class PagerArrows : public Visual
         // button. dividerWidth 0 draws nothing and takes no space.
         float dividerWidth = 0.0f;
         float dividerGap = 0.0f;
-        D2D1_COLOR_F dividerColor = D2D1::ColorF(0, 0.0f);
-        D2D1_COLOR_F glyphColor = D2D1::ColorF(0xE9E8E8, 0.8f);
-        D2D1_COLOR_F disabledGlyphColor = D2D1::ColorF(0xE9E8E8, 0.25f);
-        D2D1_COLOR_F hoverFill = D2D1::ColorF(0x414141);
-        D2D1_COLOR_F pressedFill = D2D1::ColorF(0x353535);
+        QUARTZ_COLOR_F dividerColor = Quartz::ColorF(0, 0.0f);
+        QUARTZ_COLOR_F glyphColor = Quartz::ColorF(0xE9E8E8, 0.8f);
+        QUARTZ_COLOR_F disabledGlyphColor = Quartz::ColorF(0xE9E8E8, 0.25f);
+        QUARTZ_COLOR_F hoverFill = Quartz::ColorF(0x414141);
+        QUARTZ_COLOR_F pressedFill = Quartz::ColorF(0x353535);
 
         // Horizontal extent of one glyph, so callers can line its tip up with neighbouring content.
         float GlyphWidth() const
@@ -913,8 +913,8 @@ class TreeView : public Visual
         float titleWidth = -1.0f;
         float subtitleWidth = -1.0f;
         std::wstring fontFamily;
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> titleLayout;
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> subtitleLayout;
+        msimeui::apple::AppleRef<CoreTextLayout> titleLayout;
+        msimeui::apple::AppleRef<CoreTextLayout> subtitleLayout;
     };
 
     void BuildVisibleNodes();

@@ -6,11 +6,11 @@
 #include "settings/native/native_settings_update_download.h"
 #include "settings/settings_launcher.h"
 #include "settings/update_channel.h"
-#include "utils/network_proxy.h"
+#include "platform/mac/string_convert.h"
+#include "platform/mac/workspace.h"
+#include "utils/http_client.h"
 
 #include <Windows.h>
-#include <shellapi.h>
-#include <winhttp.h>
 
 #include <nlohmann/json.hpp>
 
@@ -50,84 +50,30 @@ bool &Running()
 
 std::wstring Widen(const std::string &text)
 {
-    if (text.empty())
-        return {};
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (length <= 0)
-        return {};
-    std::wstring wide(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), length);
-    return wide;
+    return msime::text::Utf8ToWide(text);
 }
 
 std::string Narrow(const std::wstring &wide)
 {
-    if (wide.empty())
-        return {};
-    const int length =
-        WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
-    if (length <= 0)
-        return {};
-    std::string text(static_cast<size_t>(length), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), text.data(), length, nullptr, nullptr);
-    return text;
+    return msime::text::WideToUtf8(wide);
 }
 
 // GET 一个文本地址。成功返回 true。与其它联网路径一致地走用户配置的代理。
+// macOS：WinHTTP（四项超时 10 秒、跟随重定向、响应体上限 1MB）换成 libcurl。
 bool HttpGetText(const std::string &url, std::string &body)
 {
-    const std::wstring wide = Widen(url);
-    URL_COMPONENTS parts{sizeof(parts)};
-    wchar_t host[256]{};
-    wchar_t path[2048]{};
-    parts.lpszHostName = host;
-    parts.dwHostNameLength = static_cast<DWORD>(std::size(host));
-    parts.lpszUrlPath = path;
-    parts.dwUrlPathLength = static_cast<DWORD>(std::size(path));
-    if (!WinHttpCrackUrl(wide.c_str(), 0, 0, &parts))
+    HttpClient::Request request;
+    request.url = url;
+    request.connect_timeout_ms = 10000;
+    request.receive_timeout_ms = 10000;
+    request.total_timeout_ms = 40000;
+    request.follow_redirects = true;
+    request.max_body_bytes = 1024 * 1024;
+    HttpClient::Response response = HttpClient::Perform(request);
+    if (!response.ok())
         return false;
-
-    HINTERNET session = NetworkProxy::OpenWinHttpSession(L"MetasequoiaImeServer/1.0");
-    if (!session)
-        return false;
-    WinHttpSetTimeouts(session, 10000, 10000, 10000, 10000);
-    HINTERNET connection = WinHttpConnect(session, host, parts.nPort, 0);
-    HINTERNET request =
-        connection
-            ? WinHttpOpenRequest(connection, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                 parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
-            : nullptr;
-    if (request)
-    {
-        DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-        WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-    }
-    DWORD status = 0;
-    DWORD status_size = sizeof(status);
-    const bool ok = request &&
-                    WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-                    WinHttpReceiveResponse(request, nullptr) &&
-                    WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX) &&
-                    status == HTTP_STATUS_OK;
-    if (ok)
-    {
-        DWORD available = 0;
-        while (WinHttpQueryDataAvailable(request, &available) && available > 0 && body.size() < 1024 * 1024)
-        {
-            std::string chunk(available, '\0');
-            DWORD read = 0;
-            if (!WinHttpReadData(request, chunk.data(), available, &read) || read == 0)
-                break;
-            body.append(chunk.data(), read);
-        }
-    }
-    if (request)
-        WinHttpCloseHandle(request);
-    if (connection)
-        WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
-    return ok;
+    body = std::move(response.body);
+    return true;
 }
 
 // 通知所有已连接的 TSF 客户端。用 worker 管道，因为那里本来就不受焦点客户端限制。
@@ -183,8 +129,13 @@ bool ResolveCandidate(const std::string &body, const update_channel::Version &cu
 
     candidate.version = latest.text;
     candidate.release_url = release_url;
-    candidate.installer = manifest.value("installerName", std::string());
-    candidate.sha256 = manifest.value("installerSha256", std::string());
+    // macOS：同一份 update.json 里 installerName / installerSha256 是 Windows 的 Inno Setup 安装包。
+    // macOS 包另起两个字段 macosInstallerName / macosInstallerSha256（MetasequoiaIME_macOS_v<版本>.pkg，
+    // 挂在同一个 GitHub Release 上）。清单没有这两个字段就视为这一版没有 macOS 包，不下载。
+    candidate.installer = manifest.value("macosInstallerName", std::string());
+    candidate.sha256 = manifest.value("macosInstallerSha256", std::string());
+    if (candidate.installer.empty() || candidate.sha256.empty())
+        return false;
     return true;
 }
 
@@ -238,13 +189,14 @@ bool LaunchPendingInstaller(const std::wstring &requested_installer)
     if (!std::filesystem::is_regular_file(path, ec))
         return false;
     // 安装器会替换本进程和几个面板 exe，先让它们退出，避免 Inno 逼用户重启。
+    // （macOS 上面板在输入法进程内，关掉它们只是收起面板；输入法进程本身由 InstallUpdate 的
+    // 处理方随后重启。）
     CloseEmojiPanelApplication();
     CloseKeyboardPanelApplication();
     CloseHandwritingPanelApplication();
-    // 安装包需要提权，交给 ShellExecute 走 UAC；不放参数，让用户在 Inno Setup 里自己确认。
-    const HINSTANCE result =
-        ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, path.parent_path().c_str(), SW_SHOWNORMAL);
-    return reinterpret_cast<INT_PTR>(result) > 32;
+    // macOS：安装包是 .pkg，交给系统「安装器」打开（需要的授权由它向用户要）；不带参数，
+    // 让用户在安装器里自己确认。参考实现是 ShellExecute 打开 Inno Setup 安装程序走 UAC。
+    return msime::mac::workspace::OpenFile(path.string());
 }
 
 void CheckOnce()

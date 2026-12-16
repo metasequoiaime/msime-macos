@@ -216,13 +216,30 @@ VisualPtr BuildDictionaryPage(PageContext &context)
         static const char *const kDictionaries[] = {"quanpin", "wubi", "english", "latin"};
         panel->SetDictionary(kDictionaries[std::min<size_t>(index, std::size(kDictionaries) - 1)]);
     });
+    auto foreignRow = std::make_shared<Row>(10.0f);
+    auto foreignTitle = std::make_shared<Label>(L"导入其他输入法词库", hansStyle);
+    IndexSettingTitle(foreignTitle, L"导入 Rime 或 LibIME 词库");
+    foreignRow->Add(foreignTitle, 1.0f);
+    const auto addImport = [&](const wchar_t *label, const std::string &format) {
+        auto button = std::make_shared<Button>(label, ButtonKind::Neutral);
+        button->SetOnClick([panel, format] { panel->Import(format); });
+        foreignRow->Add(button);
+    };
+    addImport(L"Rime", "rime");
+    addImport(L"LibIME 文本", "libimetxt");
+    addImport(L"LibIME 二进制", "libimebin");
+    auto foreignCard = std::make_shared<PageCard>(foreignRow, PageCard::Style::Section, Thickness{24, 20, 24, 20});
+    foreignCard->SetMargin({0, 0, 0, 18});
+    auto foreign = std::make_shared<Hideable>(foreignCard);
+    page.AddRaw(foreign, 0);
     std::weak_ptr<DictionaryPanel> weakPanel = panel;
-    panel->SetOnModeChanged([weakPanel, hans, hansTitle]() {
+    panel->SetOnModeChanged([weakPanel, hans, hansTitle, foreign]() {
         auto locked = weakPanel.lock();
         if (!locked)
             return;
         // 纯汉字导入按当前标签页出码；英文词库收不了纯汉字，整块隐藏。字母词页换成按词导入、自动注音。
         const std::string &dictionary = locked->Dictionary();
+        foreign->SetVisible(dictionary == "quanpin");
         hans->SetVisible(dictionary != "english");
         hansTitle->SetText(dictionary == "quanpin" ? L"批量导入纯汉字词组(e.g.人名)到拼音词库"
                            : dictionary == "latin" ? L"批量导入字母词(e.g.T恤)，每行一个词，自动注音"

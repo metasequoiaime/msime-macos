@@ -1,16 +1,13 @@
 #include "niutrans_translation.h"
 
 #include "translation_gloss.h"
-#include <Windows.h>
-#include <bcrypt.h>
+#include "platform/mac/crypto.h"
 #include "utils/network_proxy.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
 #include <string_view>
-
-#pragma comment(lib, "bcrypt.lib")
 
 namespace
 {
@@ -51,24 +48,11 @@ std::string HexEncodeLower(const unsigned char *data, size_t size)
     return out;
 }
 
+// macOS：BCrypt 的 MD5 换成 CommonCrypto（platform/mac/crypto.h）。
 std::string Md5Hex(std::string_view data)
 {
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_MD5_ALGORITHM, nullptr, 0) != 0)
-        return {};
-    const NTSTATUS created = BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0);
-    const NTSTATUS hashed = created == 0
-                                ? BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char *>(data.data())),
-                                                 static_cast<ULONG>(data.size()), 0)
-                                : created;
-    unsigned char digest[16]{};
-    const NTSTATUS finished = hashed == 0 ? BCryptFinishHash(hash, digest, sizeof(digest), 0) : hashed;
-    if (hash)
-        BCryptDestroyHash(hash);
-    if (alg)
-        BCryptCloseAlgorithmProvider(alg, 0);
-    return finished == 0 ? HexEncodeLower(digest, sizeof(digest)) : std::string{};
+    const auto digest = msime::mac::crypto::Md5(data);
+    return HexEncodeLower(digest.data(), digest.size());
 }
 
 std::string UrlEncode(CURL *curl, const std::string &value)

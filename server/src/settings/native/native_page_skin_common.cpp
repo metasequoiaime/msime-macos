@@ -11,8 +11,9 @@
 #include "msimeui/Fonts.h"
 #include "msimeui/Window.h"
 
-#include <d2d1_1.h>
-#include <wincodec.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "platform/mac/system_settings.h"
+#include "msimeui/apple/ImageIODecoding.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,7 +23,7 @@
 #include <optional>
 #include <vector>
 
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace native_settings
 {
@@ -30,11 +31,11 @@ namespace skinpreview
 {
 namespace
 {
-ComPtr<IWICImagingFactory> WicFactory()
+AppleRef<ImageIOImagingFactory> WicFactory()
 {
-    static ComPtr<IWICImagingFactory> factory = [] {
-        ComPtr<IWICImagingFactory> created;
-        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(created.GetAddressOf()));
+    static AppleRef<ImageIOImagingFactory> factory = [] {
+        AppleRef<ImageIOImagingFactory> created;
+        CoCreateInstance(CLSID_ImageIOImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(created.GetAddressOf()));
         return created;
     }();
     return factory;
@@ -43,11 +44,8 @@ ComPtr<IWICImagingFactory> WicFactory()
 
 bool SystemPrefersLight()
 {
-    DWORD value = 0;
-    DWORD size = sizeof(value);
-    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                        L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS &&
-           value != 0;
+    // 参考实现读 HKCU\\...\\Themes\\Personalize\\AppsUseLightTheme；macOS 读 AppleInterfaceStyle。
+    return msime::mac::IsSystemAppearanceLight();
 }
 
 bool ResolveSurfaceLight(const SettingsModel &model, const char *surfacePath)
@@ -212,20 +210,20 @@ struct DecodedImage
     std::vector<BYTE> pixels;
 };
 
-std::shared_ptr<DecodedImage> DecodeImageFile(IWICImagingFactory *wic, const std::wstring &path)
+std::shared_ptr<DecodedImage> DecodeImageFile(ImageIOImagingFactory *wic, const std::wstring &path)
 {
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    ComPtr<IWICFormatConverter> converter;
+    AppleRef<ImageIOBitmapDecoder> decoder;
+    AppleRef<ImageIOBitmapFrameDecode> frame;
+    AppleRef<ImageIOFormatConverter> converter;
     auto image = std::make_shared<DecodedImage>();
     // 读进内存再交给 D2D：直接用解码器建的 D2D 位图会一直占着皮肤图文件。
     if (!wic ||
-        FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad,
+        FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, ImageIODecodeMetadataCacheOnLoad,
                                               decoder.GetAddressOf())) ||
         FAILED(decoder->GetFrame(0, frame.GetAddressOf())) ||
         FAILED(wic->CreateFormatConverter(converter.GetAddressOf())) ||
-        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
-                                     WICBitmapPaletteTypeMedianCut)) ||
+        FAILED(converter->Initialize(frame.Get(), ImageIOPixelFormat32bppPBGRA, ImageIOBitmapDitherTypeNone, nullptr, 0.0,
+                                     ImageIOBitmapPaletteTypeMedianCut)) ||
         FAILED(converter->GetSize(&image->width, &image->height)) || image->width == 0 || image->height == 0 ||
         image->width > 16384 || image->height > 16384)
         return nullptr;
@@ -238,8 +236,8 @@ std::shared_ptr<DecodedImage> DecodeImageFile(IWICImagingFactory *wic, const std
 
 struct BitmapEntry
 {
-    ID2D1RenderTarget *target = nullptr;
-    ComPtr<ID2D1Bitmap> bitmap;
+    QuartzRenderTarget *target = nullptr;
+    AppleRef<QuartzBitmap> bitmap;
     // Pixels a worker decoded, waiting to become a bitmap on the next frame.
     std::shared_ptr<DecodedImage> decoded;
     bool pending = false;
@@ -279,8 +277,8 @@ void RequestDecode(const std::wstring &path, BitmapEntry &entry)
         [path, result]() {
             const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             {
-                ComPtr<IWICImagingFactory> wic;
-                CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                AppleRef<ImageIOImagingFactory> wic;
+                CoCreateInstance(CLSID_ImageIOImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                  IID_PPV_ARGS(wic.GetAddressOf()));
                 *result = DecodeImageFile(wic.Get(), path);
             }
@@ -313,9 +311,9 @@ void PrefetchImage(const std::wstring &path)
         RequestDecode(path, entry);
 }
 
-ID2D1Bitmap *CachedBitmap(msimeui::DeviceResources &dr, const std::wstring &path, D2D1_SIZE_F *size)
+QuartzBitmap *CachedBitmap(msimeui::DeviceResources &dr, const std::wstring &path, QUARTZ_SIZE_F *size)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target || path.empty())
         return nullptr;
     BitmapEntry &entry = BitmapCache()[path];
@@ -332,9 +330,9 @@ ID2D1Bitmap *CachedBitmap(msimeui::DeviceResources &dr, const std::wstring &path
         if (!entry.decoded)
             return nullptr;
         const DecodedImage &image = *entry.decoded;
-        const D2D1_BITMAP_PROPERTIES properties =
-            D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-        if (FAILED(target->CreateBitmap(D2D1::SizeU(image.width, image.height), image.pixels.data(), image.width * 4,
+        const QUARTZ_BITMAP_PROPERTIES properties =
+            Quartz::BitmapProperties(Quartz::PixelFormat(QUARTZ_FORMAT_B8G8R8A8_UNORM, QUARTZ_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(target->CreateBitmap(Quartz::SizeU(image.width, image.height), image.pixels.data(), image.width * 4,
                                         properties, entry.bitmap.GetAddressOf())))
             entry.failed = true;
         entry.decoded.reset();
@@ -344,15 +342,15 @@ ID2D1Bitmap *CachedBitmap(msimeui::DeviceResources &dr, const std::wstring &path
     if (size)
     {
         UINT w = 0, h = 0;
-        D2D1_SIZE_U pixels = entry.bitmap->GetPixelSize();
+        QUARTZ_SIZE_U pixels = entry.bitmap->GetPixelSize();
         w = pixels.width;
         h = pixels.height;
-        *size = D2D1::SizeF(static_cast<float>(w), static_cast<float>(h));
+        *size = Quartz::SizeF(static_cast<float>(w), static_cast<float>(h));
     }
     return entry.bitmap.Get();
 }
 
-ID2D1Bitmap *PreviewFrame(msimeui::DeviceResources &dr, const std::wstring &path, bool animated, D2D1_SIZE_F *size)
+QuartzBitmap *PreviewFrame(msimeui::DeviceResources &dr, const std::wstring &path, bool animated, QUARTZ_SIZE_F *size)
 {
     // Only containers that can hold frames go through msimeui (which keeps just a few still
     // bitmaps); everything else, and every image with animations off, stays in our cache.
@@ -362,7 +360,7 @@ ID2D1Bitmap *PreviewFrame(msimeui::DeviceResources &dr, const std::wstring &path
     auto it = mayAnimate.find(path);
     if (it == mayAnimate.end())
     {
-        ComPtr<IWICImagingFactory> wic = WicFactory();
+        AppleRef<ImageIOImagingFactory> wic = WicFactory();
         it = mayAnimate.emplace(path, wic && msimeui::AnimatedImage::MayBeAnimated(wic.Get(), path)).first;
     }
     if (!it->second)
@@ -377,12 +375,12 @@ SizeF ImageFileSize(const std::wstring &path)
     if (it != cache.end())
         return it->second;
     SizeF size{};
-    ComPtr<IWICImagingFactory> wic = WicFactory();
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
+    AppleRef<ImageIOImagingFactory> wic = WicFactory();
+    AppleRef<ImageIOBitmapDecoder> decoder;
+    AppleRef<ImageIOBitmapFrameDecode> frame;
     UINT w = 0, h = 0;
     if (wic &&
-        SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
+        SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, ImageIODecodeMetadataCacheOnDemand,
                                                  decoder.GetAddressOf())) &&
         SUCCEEDED(decoder->GetFrame(0, frame.GetAddressOf())) && SUCCEEDED(frame->GetSize(&w, &h)))
         size = {static_cast<float>(w), static_cast<float>(h)};

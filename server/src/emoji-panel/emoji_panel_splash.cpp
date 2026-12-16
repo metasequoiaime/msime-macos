@@ -1,11 +1,10 @@
 #include "emoji_panel_splash.h"
 
-#include <d2d1.h>
-#include <d2d1helper.h>
-#include <dwrite.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
 #include <dwmapi.h>
 #include <windowsx.h>
-#include <wrl/client.h>
+#include "msimeui/apple/AppleRef.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +13,7 @@
 #pragma comment(lib, "dwrite.lib")
 #pragma comment(lib, "dwmapi.lib")
 
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace
 {
@@ -26,15 +25,15 @@ constexpr float kSpinnerStrokeDip = 3.0f;
 
 HWND g_owner = nullptr;
 HWND g_hwnd = nullptr;
-ComPtr<ID2D1Factory> g_d2d;
-ComPtr<IDWriteFactory> g_dwrite;
-ComPtr<ID2D1HwndRenderTarget> g_rt;
-ComPtr<ID2D1SolidColorBrush> g_text_brush;
-ComPtr<ID2D1SolidColorBrush> g_muted_brush;
-ComPtr<ID2D1SolidColorBrush> g_accent_brush;
-ComPtr<ID2D1SolidColorBrush> g_track_brush;
-ComPtr<IDWriteTextFormat> g_title_format;
-ComPtr<IDWriteTextFormat> g_hint_format;
+AppleRef<QuartzFactory> g_d2d;
+AppleRef<CoreTextFactory> g_dwrite;
+AppleRef<QuartzHwndRenderTarget> g_rt;
+AppleRef<QuartzSolidColorBrush> g_text_brush;
+AppleRef<QuartzSolidColorBrush> g_muted_brush;
+AppleRef<QuartzSolidColorBrush> g_accent_brush;
+AppleRef<QuartzSolidColorBrush> g_track_brush;
+AppleRef<CoreTextFormat> g_title_format;
+AppleRef<CoreTextFormat> g_hint_format;
 bool g_light = false;
 float g_phase = 0.0f;
 ULONGLONG g_last_tick = 0;
@@ -76,7 +75,7 @@ HRESULT EnsureFactories()
 {
     if (!g_d2d)
     {
-        const HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, g_d2d.GetAddressOf());
+        const HRESULT hr = QuartzCreateFactory(QUARTZ_FACTORY_TYPE_SINGLE_THREADED, g_d2d.GetAddressOf());
         if (FAILED(hr))
         {
             return hr;
@@ -84,7 +83,7 @@ HRESULT EnsureFactories()
     }
     if (!g_dwrite)
     {
-        const HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+        const HRESULT hr = CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                                                reinterpret_cast<IUnknown **>(g_dwrite.GetAddressOf()));
         if (FAILED(hr))
         {
@@ -94,26 +93,26 @@ HRESULT EnsureFactories()
     if (!g_title_format)
     {
         const HRESULT hr =
-            g_dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
-                                       DWRITE_FONT_STRETCH_NORMAL, 18.0f, L"zh-cn", &g_title_format);
+            g_dwrite->CreateTextFormat(L"Segoe UI", nullptr, CORETEXT_FONT_WEIGHT_SEMI_BOLD, CORETEXT_FONT_STYLE_NORMAL,
+                                       CORETEXT_FONT_STRETCH_NORMAL, 18.0f, L"zh-cn", &g_title_format);
         if (FAILED(hr))
         {
             return hr;
         }
-        g_title_format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        g_title_format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        g_title_format->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_CENTER);
+        g_title_format->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_NEAR);
     }
     if (!g_hint_format)
     {
         const HRESULT hr =
-            g_dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                       DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"zh-cn", &g_hint_format);
+            g_dwrite->CreateTextFormat(L"Segoe UI", nullptr, CORETEXT_FONT_WEIGHT_NORMAL, CORETEXT_FONT_STYLE_NORMAL,
+                                       CORETEXT_FONT_STRETCH_NORMAL, 13.0f, L"zh-cn", &g_hint_format);
         if (FAILED(hr))
         {
             return hr;
         }
-        g_hint_format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        g_hint_format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        g_hint_format->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_CENTER);
+        g_hint_format->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_NEAR);
     }
     return S_OK;
 }
@@ -136,12 +135,12 @@ HRESULT EnsureRenderTarget()
 
     if (g_rt)
     {
-        const D2D1_SIZE_U size = g_rt->GetPixelSize();
+        const QUARTZ_SIZE_U size = g_rt->GetPixelSize();
         if (size.width == width && size.height == height)
         {
             return S_OK;
         }
-        if (SUCCEEDED(g_rt->Resize(D2D1::SizeU(width, height))))
+        if (SUCCEEDED(g_rt->Resize(Quartz::SizeU(width, height))))
         {
             return S_OK;
         }
@@ -149,18 +148,18 @@ HRESULT EnsureRenderTarget()
     }
 
     const HRESULT hr = g_d2d->CreateHwndRenderTarget(
-        D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                                     D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_PREMULTIPLIED)),
-        D2D1::HwndRenderTargetProperties(g_hwnd, D2D1::SizeU(width, height)), &g_rt);
+        Quartz::RenderTargetProperties(QUARTZ_RENDER_TARGET_TYPE_DEFAULT,
+                                     Quartz::PixelFormat(QUARTZ_FORMAT_UNKNOWN, QUARTZ_ALPHA_MODE_PREMULTIPLIED)),
+        Quartz::HwndRenderTargetProperties(g_hwnd, Quartz::SizeU(width, height)), &g_rt);
     if (FAILED(hr))
     {
         return hr;
     }
 
-    const D2D1_COLOR_F text = g_light ? D2D1::ColorF(0x1A1A1A) : D2D1::ColorF(0xF0F0F0);
-    const D2D1_COLOR_F muted = g_light ? D2D1::ColorF(0x6B6B6B) : D2D1::ColorF(0xA8A8A8);
-    const D2D1_COLOR_F accent = g_light ? D2D1::ColorF(0x0078D4) : D2D1::ColorF(0x60CDFF);
-    const D2D1_COLOR_F track = g_light ? D2D1::ColorF(0xD0D0D0) : D2D1::ColorF(0x3A3A3A);
+    const QUARTZ_COLOR_F text = g_light ? Quartz::ColorF(0x1A1A1A) : Quartz::ColorF(0xF0F0F0);
+    const QUARTZ_COLOR_F muted = g_light ? Quartz::ColorF(0x6B6B6B) : Quartz::ColorF(0xA8A8A8);
+    const QUARTZ_COLOR_F accent = g_light ? Quartz::ColorF(0x0078D4) : Quartz::ColorF(0x60CDFF);
+    const QUARTZ_COLOR_F track = g_light ? Quartz::ColorF(0xD0D0D0) : Quartz::ColorF(0x3A3A3A);
 
     if (FAILED(g_rt->CreateSolidColorBrush(text, &g_text_brush)) ||
         FAILED(g_rt->CreateSolidColorBrush(muted, &g_muted_brush)) ||
@@ -180,19 +179,19 @@ void PaintSplash()
         return;
     }
 
-    const D2D1_SIZE_F size = g_rt->GetSize();
+    const QUARTZ_SIZE_F size = g_rt->GetSize();
     const float cx = size.width * 0.5f;
     const float cy = size.height * 0.5f - 28.0f;
 
     g_rt->BeginDraw();
-    g_rt->SetTransform(D2D1::Matrix3x2F::Identity());
-    g_rt->Clear(g_light ? D2D1::ColorF(0xF7F7FA) : D2D1::ColorF(0x202027));
+    g_rt->SetTransform(Quartz::Matrix3x2F::Identity());
+    g_rt->Clear(g_light ? Quartz::ColorF(0xF7F7FA) : Quartz::ColorF(0x202027));
 
-    const D2D1_ELLIPSE ring = D2D1::Ellipse(D2D1::Point2F(cx, cy), kSpinnerRadiusDip, kSpinnerRadiusDip);
+    const QUARTZ_ELLIPSE ring = Quartz::Ellipse(Quartz::Point2F(cx, cy), kSpinnerRadiusDip, kSpinnerRadiusDip);
     g_rt->DrawEllipse(ring, g_track_brush.Get(), kSpinnerStrokeDip);
 
-    ComPtr<ID2D1PathGeometry> arc;
-    ComPtr<ID2D1GeometrySink> sink;
+    AppleRef<QuartzPathGeometry> arc;
+    AppleRef<QuartzGeometrySink> sink;
     if (SUCCEEDED(g_d2d->CreatePathGeometry(&arc)) && SUCCEEDED(arc->Open(&sink)))
     {
         const float start = g_phase;
@@ -201,10 +200,10 @@ void PaintSplash()
         const float y0 = cy + kSpinnerRadiusDip * std::sin(start);
         const float x1 = cx + kSpinnerRadiusDip * std::cos(start + sweep);
         const float y1 = cy + kSpinnerRadiusDip * std::sin(start + sweep);
-        sink->BeginFigure(D2D1::Point2F(x0, y0), D2D1_FIGURE_BEGIN_HOLLOW);
-        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(x1, y1), D2D1::SizeF(kSpinnerRadiusDip, kSpinnerRadiusDip), 0.0f,
-                                      D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->BeginFigure(Quartz::Point2F(x0, y0), QUARTZ_FIGURE_BEGIN_HOLLOW);
+        sink->AddArc(Quartz::ArcSegment(Quartz::Point2F(x1, y1), Quartz::SizeF(kSpinnerRadiusDip, kSpinnerRadiusDip), 0.0f,
+                                      QUARTZ_SWEEP_DIRECTION_CLOCKWISE, QUARTZ_ARC_SIZE_SMALL));
+        sink->EndFigure(QUARTZ_FIGURE_END_OPEN);
         sink->Close();
         g_rt->DrawGeometry(arc.Get(), g_accent_brush.Get(), kSpinnerStrokeDip);
     }
@@ -214,33 +213,33 @@ void PaintSplash()
         const float pulse = 0.45f + 0.55f * (0.5f + 0.5f * std::sin(g_phase * 2.2f - static_cast<float>(i) * 0.85f));
         const float r = 2.2f * pulse;
         const float dx = static_cast<float>(i - 1) * 10.0f;
-        g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + dx, cy + kSpinnerRadiusDip + 22.0f), r, r),
+        g_rt->FillEllipse(Quartz::Ellipse(Quartz::Point2F(cx + dx, cy + kSpinnerRadiusDip + 22.0f), r, r),
                           g_accent_brush.Get());
     }
 
     const wchar_t *title = L"正在打开表情面板";
     const wchar_t *hint = L"首次加载可能需要稍等片刻";
-    const D2D1_RECT_F title_rect =
-        D2D1::RectF(24.0f, cy + kSpinnerRadiusDip + 42.0f, size.width - 24.0f, cy + kSpinnerRadiusDip + 72.0f);
-    const D2D1_RECT_F hint_rect =
-        D2D1::RectF(24.0f, cy + kSpinnerRadiusDip + 72.0f, size.width - 24.0f, cy + kSpinnerRadiusDip + 96.0f);
+    const QUARTZ_RECT_F title_rect =
+        Quartz::RectF(24.0f, cy + kSpinnerRadiusDip + 42.0f, size.width - 24.0f, cy + kSpinnerRadiusDip + 72.0f);
+    const QUARTZ_RECT_F hint_rect =
+        Quartz::RectF(24.0f, cy + kSpinnerRadiusDip + 72.0f, size.width - 24.0f, cy + kSpinnerRadiusDip + 96.0f);
     g_rt->DrawText(title, static_cast<UINT32>(wcslen(title)), g_title_format.Get(), title_rect, g_text_brush.Get(),
-                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                   QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
     g_rt->DrawText(hint, static_cast<UINT32>(wcslen(hint)), g_hint_format.Get(), hint_rect, g_muted_brush.Get(),
-                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                   QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
 
     const float close_size = 12.0f;
     const float close_pad = 18.0f;
     const float close_cx = size.width - close_pad;
     const float close_cy = close_pad;
-    g_rt->DrawLine(D2D1::Point2F(close_cx - close_size * 0.5f, close_cy - close_size * 0.5f),
-                   D2D1::Point2F(close_cx + close_size * 0.5f, close_cy + close_size * 0.5f), g_muted_brush.Get(),
+    g_rt->DrawLine(Quartz::Point2F(close_cx - close_size * 0.5f, close_cy - close_size * 0.5f),
+                   Quartz::Point2F(close_cx + close_size * 0.5f, close_cy + close_size * 0.5f), g_muted_brush.Get(),
                    1.6f);
-    g_rt->DrawLine(D2D1::Point2F(close_cx + close_size * 0.5f, close_cy - close_size * 0.5f),
-                   D2D1::Point2F(close_cx - close_size * 0.5f, close_cy + close_size * 0.5f), g_muted_brush.Get(),
+    g_rt->DrawLine(Quartz::Point2F(close_cx + close_size * 0.5f, close_cy - close_size * 0.5f),
+                   Quartz::Point2F(close_cx - close_size * 0.5f, close_cy + close_size * 0.5f), g_muted_brush.Get(),
                    1.6f);
 
-    if (g_rt->EndDraw() == D2DERR_RECREATE_TARGET)
+    if (g_rt->EndDraw() == QUARTZERR_RECREATE_TARGET)
     {
         ReleaseDeviceResources();
     }
@@ -255,7 +254,7 @@ bool HitCloseButton(int x, int y)
     const float scale = static_cast<float>(GetDpiForWindow(g_hwnd)) / 96.0f;
     const float x_dip = static_cast<float>(x) / scale;
     const float y_dip = static_cast<float>(y) / scale;
-    const D2D1_SIZE_F size = g_rt->GetSize();
+    const QUARTZ_SIZE_F size = g_rt->GetSize();
     const float close_pad = 18.0f;
     const float hit = 16.0f;
     return std::fabs(x_dip - (size.width - close_pad)) <= hit && std::fabs(y_dip - close_pad) <= hit;

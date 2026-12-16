@@ -460,8 +460,16 @@
               "delete",
               "import",
               "importHans",
+              "importForeign",
               "export"
             ]
+          },
+          "format": {
+            "type": "string",
+            "enum": ["rime", "libimetxt", "libimebin"]
+          },
+          "path": {
+            "type": "string"
           },
           "word": {
             "type": "string"
@@ -887,7 +895,8 @@
         "enum": [
           "quanpin",
           "shuangpin",
-          "wubi"
+          "wubi",
+          "zhuyin"
         ]
       }
     },

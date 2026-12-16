@@ -1,10 +1,10 @@
 #include "utils/network_proxy.h"
 
 #include "config/ime_config.h"
+#include "platform/mac/string_convert.h"
+#include "platform/mac/system_settings.h"
 
 #include <cwctype>
-
-#pragma comment(lib, "winhttp.lib")
 
 namespace NetworkProxy
 {
@@ -16,51 +16,13 @@ constexpr char kCurlNoProxy[] = "localhost,127.0.0.1,::1";
 
 std::string Narrow(const std::wstring &wide)
 {
-    if (wide.empty())
-        return {};
-    const int bytes =
-        WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
-    std::string narrow(bytes > 0 ? static_cast<size_t>(bytes) : 0, '\0');
-    if (bytes > 0)
-        WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), narrow.data(), bytes, nullptr,
-                            nullptr);
-    return narrow;
-}
-
-std::wstring Widen(const std::string &narrow)
-{
-    if (narrow.empty())
-        return {};
-    const int chars = MultiByteToWideChar(CP_UTF8, 0, narrow.data(), static_cast<int>(narrow.size()), nullptr, 0);
-    std::wstring wide(chars > 0 ? static_cast<size_t>(chars) : 0, L'\0');
-    if (chars > 0)
-        MultiByteToWideChar(CP_UTF8, 0, narrow.data(), static_cast<int>(narrow.size()), wide.data(), chars);
-    return wide;
+    return msime::text::WideToUtf8(wide);
 }
 
 // custom 模式且地址有效时返回 host:port，否则空串（空串 = 走 system 或 none 的逻辑）。
 std::string CustomServer(const NetworkProxyConfig &config)
 {
     return config.mode == "custom" ? config.server : std::string();
-}
-
-// 当前用户的静态系统代理（Internet 选项 → 手动设置代理）。PAC 与自动检测不在这里解析：
-// libcurl 没有 PAC 引擎，WinHTTP 一侧由 AUTOMATIC_PROXY 自己处理。
-std::string SystemStaticProxy()
-{
-    WINHTTP_CURRENT_USER_IE_PROXY_CONFIG ie{};
-    if (!WinHttpGetIEProxyConfigForCurrentUser(&ie))
-        return {};
-    std::string proxy;
-    if (ie.lpszProxy != nullptr)
-        proxy = PickHttpsProxyFromWindowsList(ie.lpszProxy);
-    if (ie.lpszProxy != nullptr)
-        GlobalFree(ie.lpszProxy);
-    if (ie.lpszProxyBypass != nullptr)
-        GlobalFree(ie.lpszProxyBypass);
-    if (ie.lpszAutoConfigUrl != nullptr)
-        GlobalFree(ie.lpszAutoConfigUrl);
-    return proxy;
 }
 
 } // namespace
@@ -101,19 +63,26 @@ std::string PickHttpsProxyFromWindowsList(const std::wstring &proxy_list)
     return https.empty() ? http : https;
 }
 
-HINTERNET OpenWinHttpSession(const wchar_t *user_agent)
+std::string PickHttpsProxyFromSystemSettings(const msime::mac::SystemProxySettings &settings)
 {
-    const NetworkProxyConfig config = GetConfiguredNetworkProxy();
-    const std::string custom = CustomServer(config);
-    if (!custom.empty())
-    {
-        const std::wstring server = Widen(custom);
-        return WinHttpOpen(user_agent, WINHTTP_ACCESS_TYPE_NAMED_PROXY, server.c_str(), L"<local>", 0);
-    }
-    if (config.mode == "none")
-        return WinHttpOpen(user_agent, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    return WinHttpOpen(user_agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS,
-                       0);
+    const auto entry = [](bool enabled, const std::string &host, int port) -> std::string {
+        if (!enabled || host.empty() || port <= 0)
+            return {};
+        // IPv6 字面量要加方括号，才能和端口拼成 NormalizeNetworkProxyServer 认的 host:port。
+        const bool ipv6 = host.find(':') != std::string::npos && host.front() != '[';
+        return NormalizeNetworkProxyServer((ipv6 ? "[" + host + "]" : host) + ":" + std::to_string(port));
+    };
+    std::string https = entry(settings.https_enabled, settings.https_host, settings.https_port);
+    if (!https.empty())
+        return https;
+    return entry(settings.http_enabled, settings.http_host, settings.http_port);
+}
+
+// 当前用户的静态系统代理（系统设置 → 网络 → 代理里手动填的那一项）。PAC 与自动发现不在这里
+// 解析：libcurl 没有 PAC 引擎。
+std::string SystemStaticProxy()
+{
+    return PickHttpsProxyFromSystemSettings(msime::mac::ReadSystemProxySettings());
 }
 
 void ApplyToCurl(CURL *curl)

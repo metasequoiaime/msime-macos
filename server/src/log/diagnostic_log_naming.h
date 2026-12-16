@@ -17,8 +17,12 @@ inline constexpr wchar_t kFilePrefix[] = L"水杉IME诊断日志-";
 inline constexpr wchar_t kServerChannel[] = L"server";
 inline constexpr wchar_t kTsfChannel[] = L"tsf";
 
-// <data directory>\logs. The directory follows the location chosen during setup.
+// <data directory>/logs. macOS 上只作后备：诊断日志首选 DefaultDirectory()。
 std::wstring DirectoryFor(const std::wstring &data_directory);
+
+// macOS：~/Library/Logs/MetasequoiaIME（docs/PORTING.md 的日志约定，「控制台」app 也能直接看到）。
+// 取不到主目录时返回空串。
+std::wstring DefaultDirectory();
 
 // 水杉IME诊断日志-server-20261029-153012.log. A sequence above 1 is appended
 // when a file for the same second already exists, which only happens when two

@@ -59,6 +59,11 @@ std::string Lower(std::string_view value)
 }
 } // namespace
 
+bool IsDeviceAsrProvider(std::string_view provider)
+{
+    return Lower(provider) == "apple_device";
+}
+
 bool IsDoubaoAsrProvider(std::string_view provider)
 {
     return Lower(provider) == "doubao";
@@ -224,6 +229,8 @@ std::string PolishTokenSlotKey(std::string_view provider)
 
 std::string ResolveAsrToken(const VoiceInputConfig &config)
 {
+    if (IsDeviceAsrProvider(config.asr_provider))
+        return {};
     return LookupToken(config.asr_tokens, config.asr_provider);
 }
 

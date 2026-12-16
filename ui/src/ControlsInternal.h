@@ -5,38 +5,38 @@
 
 #include "msimeui/Controls.h"
 
-#include <d2d1.h>
-#include <dwrite.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
 #include <string>
 #include <vector>
-#include <wrl/client.h>
+#include "msimeui/apple/AppleRef.h"
 
 namespace msimeui
 {
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace controls_detail
 {
 constexpr float kControlCornerRadius = 12.0f;
 constexpr float kListItemCornerRadius = 14.0f;
 
-IDWriteFactory *GetSharedDWriteFactory();
+CoreTextFactory *GetSharedCoreTextFactory();
 bool PointInRect(const RectF &rect, const PointF &point);
 bool PointInRoundedRect(const RectF &rect, float radius, const PointF &point);
-SizeF MeasureText(IDWriteFactory *factory, const std::wstring &text, float fontSize, bool bold, float maxWidth);
+SizeF MeasureText(CoreTextFactory *factory, const std::wstring &text, float fontSize, bool bold, float maxWidth);
 // Defined once in ControlsInternal.cpp so every control shares the one text-format cache.
-ComPtr<IDWriteTextLayout> CreateCachedTextLayout(IDWriteFactory *factory, const std::wstring &fontFamily,
+AppleRef<CoreTextLayout> CreateCachedTextLayout(CoreTextFactory *factory, const std::wstring &fontFamily,
                                                  const std::wstring &text, float fontSize,
-                                                 DWRITE_FONT_WEIGHT fontWeight, float width, float height,
-                                                 DWRITE_TEXT_ALIGNMENT textAlignment,
-                                                 DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment,
-                                                 DWRITE_WORD_WRAPPING wordWrapping,
+                                                 CORETEXT_FONT_WEIGHT fontWeight, float width, float height,
+                                                 CORETEXT_TEXT_ALIGNMENT textAlignment,
+                                                 CORETEXT_PARAGRAPH_ALIGNMENT paragraphAlignment,
+                                                 CORETEXT_WORD_WRAPPING wordWrapping,
                                                  const std::vector<std::wstring> &fallbackFamilies = {});
-void FillRoundedRect(DeviceResources &deviceResources, const RectF &bounds, float radius, D2D1_COLOR_F fill,
-                     D2D1_COLOR_F stroke, float strokeWidth);
+void FillRoundedRect(DeviceResources &deviceResources, const RectF &bounds, float radius, QUARTZ_COLOR_F fill,
+                     QUARTZ_COLOR_F stroke, float strokeWidth);
 void DrawLabel(DeviceResources &deviceResources, const std::wstring &text, float fontSize, bool bold,
-               D2D1_COLOR_F color, const RectF &rect, DWRITE_TEXT_ALIGNMENT alignment,
-               DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment,
-               DWRITE_WORD_WRAPPING wrapping = DWRITE_WORD_WRAPPING_NO_WRAP);
+               QUARTZ_COLOR_F color, const RectF &rect, CORETEXT_TEXT_ALIGNMENT alignment,
+               CORETEXT_PARAGRAPH_ALIGNMENT paragraphAlignment,
+               CORETEXT_WORD_WRAPPING wrapping = CORETEXT_WORD_WRAPPING_NO_WRAP);
 } // namespace controls_detail
 } // namespace msimeui

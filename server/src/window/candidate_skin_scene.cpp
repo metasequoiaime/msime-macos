@@ -11,7 +11,7 @@
 
 namespace
 {
-D2D1_COLOR_F WithAlpha(D2D1_COLOR_F color, float alpha)
+QUARTZ_COLOR_F WithAlpha(QUARTZ_COLOR_F color, float alpha)
 {
     color.a *= alpha;
     return color;
@@ -170,7 +170,7 @@ void CandidateExpandToggle::Arrange(const msimeui::RectF &finalRect)
 
 void CandidateExpandToggle::Render(msimeui::DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     const msimeui::RectF box = Box();
     if (!target || box.width <= 0.0f || box.height <= 0.0f)
     {
@@ -178,16 +178,16 @@ void CandidateExpandToggle::Render(msimeui::DeviceResources &deviceResources)
     }
     if (pressed_ || hovered_)
     {
-        if (ID2D1SolidColorBrush *fill =
+        if (QuartzSolidColorBrush *fill =
                 deviceResources.GetSolidColorBrush(pressed_ ? appearance_.pressedFill : appearance_.hoverFill))
         {
             target->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(box.x, box.y, box.x + box.width, box.y + box.height),
+                Quartz::RoundedRect(Quartz::RectF(box.x, box.y, box.x + box.width, box.y + box.height),
                                   appearance_.cornerRadius, appearance_.cornerRadius),
                 fill);
         }
     }
-    ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(appearance_.glyphColor);
+    QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(appearance_.glyphColor);
     if (!brush)
     {
         return;
@@ -199,8 +199,8 @@ void CandidateExpandToggle::Render(msimeui::DeviceResources &deviceResources)
     // 展开时尖朝上（∧），收起时尖朝下（∨）。
     const float tipY = expanded_ ? cy - halfHeight : cy + halfHeight;
     const float tailY = expanded_ ? cy + halfHeight : cy - halfHeight;
-    target->DrawLine(D2D1::Point2F(cx - halfWidth, tailY), D2D1::Point2F(cx, tipY), brush, appearance_.strokeWidth);
-    target->DrawLine(D2D1::Point2F(cx, tipY), D2D1::Point2F(cx + halfWidth, tailY), brush, appearance_.strokeWidth);
+    target->DrawLine(Quartz::Point2F(cx - halfWidth, tailY), Quartz::Point2F(cx, tipY), brush, appearance_.strokeWidth);
+    target->DrawLine(Quartz::Point2F(cx, tipY), Quartz::Point2F(cx + halfWidth, tailY), brush, appearance_.strokeWidth);
 }
 
 bool CandidateExpandToggle::HitTest(const msimeui::PointF &point) const
@@ -415,14 +415,14 @@ void CandidateSkinScene::Build(bool horizontal, bool pageArrows, bool expandPane
     root_ = std::make_shared<msimeui::StackPanel>(0.0f);
     decoration_ = std::make_shared<msimeui::Image>(L"");
     decoration_->SetStretch(msimeui::ImageStretch::Uniform);
-    decorationWord_ = std::make_shared<msimeui::TextBlock>(L"", 16.0f, D2D1::ColorF(D2D1::ColorF::White));
+    decorationWord_ = std::make_shared<msimeui::TextBlock>(L"", 16.0f, Quartz::ColorF(Quartz::ColorF::White));
     decorationWord_->SetTextLayoutPadding({0.0f, 0.0f, 0.0f, 0.0f});
     decorationBox_ = std::make_shared<msimeui::OverlayPanel>();
     decorationBox_->SetHorizontalAlignment(msimeui::HorizontalAlignment::Trailing);
     decorationBox_->AddChildAt(decoration_, 0.0f, 0.0f);
     decorationBox_->AddChildAt(decorationWord_, 0.0f, 0.0f);
     decorationWordShown_.clear();
-    preedit_ = std::make_shared<msimeui::TextBlock>(L"", 14.0f, D2D1::ColorF(0xF5F5F5));
+    preedit_ = std::make_shared<msimeui::TextBlock>(L"", 14.0f, Quartz::ColorF(0xF5F5F5));
     preedit_->SetTextLayoutPadding({0.0f, 1.0f, 0.0f, 1.0f});
     preedit_->SetHorizontalAlignment(msimeui::HorizontalAlignment::Leading);
     list_ = std::make_shared<msimeui::CandidateList>(28.0f);
@@ -487,8 +487,8 @@ void CandidateSkinScene::Build(bool horizontal, bool pageArrows, bool expandPane
             body_->AddChild(pager_);
     }
     msimeui::Brush brush;
-    brush.fill = D2D1::ColorF(0x202020);
-    brush.stroke = D2D1::ColorF(0x9B9B9B, 0x2E / 255.0f);
+    brush.fill = Quartz::ColorF(0x202020);
+    brush.stroke = Quartz::ColorF(0x9B9B9B, 0x2E / 255.0f);
     brush.strokeWidth = 1.5f;
     brush.radiusX = 6.0f;
     brush.radiusY = 6.0f;
@@ -793,7 +793,7 @@ CandidateSkinScene::Result CandidateSkinScene::Apply(const Settings &settings)
     preedit_->SetFontSize(settings.preeditFontSize);
     preedit_->SetColor(palette.preeditText);
     preedit_->SetCaretColor(tokens.preeditCaret.a > 0.001f ? tokens.preeditCaret : tokens.accent);
-    preedit_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    preedit_->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_LEADING);
     preedit_->SetTextLayoutPadding({5.0f, 0.0f, 5.0f, 0.0f});
     // 预编辑背景与分隔线：底色带与高亮同圆角，分隔线固定 1px；有其一时预编辑行横向铺满，否则底色只包住文字。
     preedit_->SetBackground(tokens.preeditBackground, tokens.itemRadius);
@@ -853,7 +853,7 @@ CandidateSkinScene::Result CandidateSkinScene::Apply(const Settings &settings)
             decorationWord_->SetFontFamily(appearance.fontFamily);
             decorationWord_->SetFallbackFontFamilies(appearance.fallbackFontFamilies);
             decorationWord_->SetColor(
-                ParseCandidateCssColor(decorationCandidate_->color, D2D1::ColorF(D2D1::ColorF::White)));
+                ParseCandidateCssColor(decorationCandidate_->color, Quartz::ColorF(Quartz::ColorF::White)));
         }
     }
     // v2 挂件挂在卡片外沿，要按 outer_insets_dip 往四边多留出空白，否则立绘被裁掉。
@@ -891,8 +891,8 @@ CandidateSkinScene::Result CandidateSkinScene::Apply(const Settings &settings)
     brush.radiusY = tokens.radius;
     if (panelImage)
     {
-        brush.fill = D2D1::ColorF(0, 0.0f);
-        brush.stroke = D2D1::ColorF(0, 0.0f);
+        brush.fill = Quartz::ColorF(0, 0.0f);
+        brush.stroke = Quartz::ColorF(0, 0.0f);
         brush.strokeWidth = 0.0f;
         brush.radiusX = 0.0f;
         brush.radiusY = 0.0f;

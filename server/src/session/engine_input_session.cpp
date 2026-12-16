@@ -32,7 +32,7 @@ std::string ResolveCollocationModelPath(const std::string &model_id)
     {
         return {};
     }
-    return file.u8string();
+    return file.string();
 }
 
 std::string ResolveNeuralDesktopModelPath()

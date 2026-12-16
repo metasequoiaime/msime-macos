@@ -6,13 +6,14 @@
 #include "window/floating_toolbar_presenter.h"
 #include "defines/globals.h"
 #include "defines/defines.h"
-#include "watchdog/watchdog_protocol.h"
+#include "window/mac/window_platform_mac.h"
+#include "ime_service.h"
 #include "log/ftb_diag_log.h"
 #include <atomic>
 #include <fmt/xchar.h>
-#include <winuser.h>
+#include <spdlog/spdlog.h>
+#include "platform/mac/main_thread.h"
 
-void OnWinEvent(HWND hwnd, DWORD event);
 
 namespace
 {
@@ -32,7 +33,17 @@ void PublishServerCapsLockState(int enabled)
 
 void InitServerCapsLockState()
 {
-    g_caps_lock.store((GetKeyState(VK_CAPITAL) & 0x0001) != 0 ? 1 : 0, std::memory_order_relaxed);
+    g_caps_lock.store(WindowPlatform::IsCapsLockOn() ? 1 : 0, std::memory_order_relaxed);
+}
+
+// macOS：参考实现靠低级键盘钩子跟踪 Caps Lock 的翻转；这里直接读系统状态，变了就照原样发给工具栏。
+void PollServerCapsLockState()
+{
+    const int next = WindowPlatform::IsCapsLockOn() ? 1 : 0;
+    if (g_caps_lock.exchange(next, std::memory_order_relaxed) != next)
+    {
+        PublishServerCapsLockState(next);
+    }
 }
 
 int GetServerCapsLockState()
@@ -49,167 +60,159 @@ void SyncServerCapsLockState(bool enabled)
     }
 }
 
-bool IsKeyPressed(int vk)
-{
-    return (GetAsyncKeyState(vk) & 0x8000) != 0;
-}
-
 void RestartServerProcess()
 {
-    if (g_hHook)
-        UnhookWindowsHookEx(g_hHook);
-    ExitProcess(WatchdogProtocol::kRestartExitCode);
+    // 参考实现以 Watchdog 的重启退出码退出，由 Watchdog 立刻拉起新进程。IMK 进程退出后，下一个需要
+    // 输入法的客户端会让系统重新启动它。
+    UninstallServerKeyboardHook();
+    RequestImeServiceExit(0);
 }
 
-LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam)
+namespace
 {
-    if (nCode == HC_ACTION && (wParam == WM_KEYUP || wParam == WM_SYSKEYUP) &&
-        reinterpret_cast<KBDLLHOOKSTRUCT *>(lParam)->vkCode == VK_CAPITAL)
+// LowLevelKeyboardProc 的对应物：CGEventTap 的回调（主线程）。返回 true 表示吃掉这个键。
+bool HandleGlobalKey(const WindowPlatform::GlobalKeyEvent &key)
+{
+    if (!key.keyDown)
     {
-        g_caps_key_held = false;
+        if (key.vk == VK_CAPITAL)
+        {
+            g_caps_key_held = false;
+        }
+        return false;
     }
 
-    // When Alt is held, Windows normally reports the following non-system key
-    // as WM_SYSKEYDOWN rather than WM_KEYDOWN.  Handle both; otherwise all of
-    // the Ctrl+Shift+Alt shortcuts depend on modifier press order.
-    if (nCode == HC_ACTION && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN))
+    // macOS：Caps Lock 的翻转由系统完成，这里只读结果（按下时状态已经变了）。
+    if (key.vk == VK_CAPITAL && !g_caps_key_held)
     {
-        KBDLLHOOKSTRUCT *p = (KBDLLHOOKSTRUCT *)lParam;
+        g_caps_key_held = true;
+        PollServerCapsLockState();
+    }
 
-        if (p->vkCode == VK_CAPITAL && (p->flags & LLKHF_UP) == 0 && !g_caps_key_held)
+    // Win 键 = Command。
+    const bool ctrl = key.ctrl;
+    const bool alt = key.alt;
+    const bool shift = key.shift;
+    const bool win = key.win;
+
+    // Ctrl + Shift + Win + K opens the standalone screen keyboard. Consume the
+    // shortcut so the foreground application does not receive a stray K.
+    if (ctrl && shift && win && !alt && key.vk == 'K')
+    {
+        OpenKeyboardPanelApplication();
+        return true;
+    }
+
+    //
+    // Ctrl + Shift + Alt + T to terminate
+    //
+    if (ctrl && shift && alt && key.vk == 'T')
+    {
+        CloseSettingsApplication();
+        CloseEmojiPanelApplication();
+        CloseKeyboardPanelApplication();
+        CloseHandwritingPanelApplication();
+        RequestImeServiceExit(0);
+    }
+
+    //
+    // Ctrl + Shift + Alt + R to restart
+    //
+    if (ctrl && shift && alt && key.vk == 'R')
+    {
+        RestartServerProcess();
+    }
+
+    //
+    // Ctrl + Shift + Alt + C to clear ime engine cache
+    //
+    if (ctrl && shift && alt && key.vk == 'C')
+    {
+        PostMessage(::global_hwnd, WM_CLEAR_IME_ENGINE_CACHE, 0, 0);
+    }
+
+    //
+    // Ctrl + Alt + Shift + 1-8 to delete candidate
+    //
+    if (!::is_global_wnd_cand_shown)
+    {
+        return false;
+    }
+
+    if (ctrl && alt && shift)
+    {
+        // 只处理主键盘数字
+        int idx = -1;
+        if (key.vk >= '1' && key.vk <= '8')
+            idx = static_cast<int>(key.vk) - '1';
+
+        if (idx >= 0)
         {
-            g_caps_key_held = true;
-            const int next = g_caps_lock.load(std::memory_order_relaxed) ? 0 : 1;
-            g_caps_lock.store(next, std::memory_order_relaxed);
-            PublishServerCapsLockState(next);
-        }
-
-        bool ctrl = IsKeyPressed(VK_CONTROL);
-        bool alt = IsKeyPressed(VK_MENU);
-        bool shift = IsKeyPressed(VK_SHIFT);
-        bool win = IsKeyPressed(VK_LWIN) || IsKeyPressed(VK_RWIN);
-
-        // Ctrl + Shift + Win + K opens the standalone screen keyboard. Consume the
-        // shortcut so the foreground application does not receive a stray K.
-        if (ctrl && shift && win && !alt && p->vkCode == 'K')
-        {
-            OpenKeyboardPanelApplication();
-            return 1;
-        }
-
-        //
-        // Ctrl + Shift + Alt + T to terminate
-        //
-        if (ctrl && shift && alt && p->vkCode == 'T')
-        {
-            CloseSettingsApplication();
-            CloseEmojiPanelApplication();
-            CloseKeyboardPanelApplication();
-            CloseHandwritingPanelApplication();
-            ExitProcess(WatchdogProtocol::kStopExitCode);
-        }
-
-        //
-        // Ctrl + Shift + Alt + R to restart
-        //
-        if (ctrl && shift && alt && p->vkCode == 'R')
-        {
-            RestartServerProcess();
-        }
-
-        //
-        // Ctrl + Shift + Alt + C to clear ime engine cache
-        //
-        if (ctrl && shift && alt && p->vkCode == 'C')
-        {
-            PostMessage(::global_hwnd, WM_CLEAR_IME_ENGINE_CACHE, 0, 0);
-        }
-
-        //
-        // Ctrl + Alt + Shift + 1-8 to delete candidate
-        //
-        if (!::is_global_wnd_cand_shown)
-        {
-            return CallNextHookEx(g_hHook, nCode, wParam, lParam);
-        }
-
-        if (ctrl && alt && shift)
-        {
-            // 只处理主键盘数字
-            int idx = -1;
-            if (p->vkCode >= '1' && p->vkCode <= '8')
-                idx = p->vkCode - '1';
-
-            if (idx >= 0)
-            {
-// 执行候选项删除逻辑，PostMessage 给窗口过程去执行
-#ifdef FANY_DEBUG
-                (void)0;
-#endif
-                PostMessage(::global_hwnd, WM_DELETE_CANDIDATE, idx + 1, 0);
-                // This is an IME command, not text intended for the foreground
-                // application.  Consuming it also prevents an Alt+number side
-                // effect in the application.
-                return 1;
-            }
+            // 执行候选项删除逻辑，PostMessage 给窗口过程去执行
+            PostMessage(::global_hwnd, WM_DELETE_CANDIDATE, idx + 1, 0);
+            // This is an IME command, not text intended for the foreground
+            // application.  Consuming it also prevents an Alt+number side
+            // effect in the application.
+            return true;
         }
     }
 
     // 放行其他程序
-    return CallNextHookEx(g_hHook, nCode, wParam, lParam);
+    return false;
 }
+} // namespace
 
-LRESULT CALLBACK LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam)
+void InstallServerKeyboardHook()
 {
-    if (nCode >= 0)
+    if (!WindowPlatform::StartGlobalKeyTap(HandleGlobalKey))
     {
-        if (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN)
-        {
-            MSLLHOOKSTRUCT *p = (MSLLHOOKSTRUCT *)lParam;
-            POINT pt = p->pt;
-
-            RECT rc;
-            GetWindowRect(global_hwnd_menu, &rc);
-            if (!PtInRect(&rc, pt))
-            {
-                FTB_DIAG_LOGF(L"menu hide on click-outside {}", DescribeTrayMenuHostState());
-                ShowWindow(global_hwnd_menu, SW_HIDE);
-                UnhookWindowsHookEx(g_mouseHook);
-                g_mouseHook = nullptr;
-            }
-        }
+        spdlog::info("server keyboard hook not installed (accessibility not granted); global shortcuts disabled");
     }
-    return CallNextHookEx(g_mouseHook, nCode, wParam, lParam);
 }
 
-void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG, DWORD, DWORD)
+void UninstallServerKeyboardHook()
 {
-    if (idObject != OBJID_WINDOW || !hwnd)
+    WindowPlatform::StopGlobalKeyTap();
+}
+
+void InstallTrayMenuMouseHook()
+{
+    if (WindowPlatform::IsGlobalMouseDownMonitorActive())
+    {
         return;
-
-    if (event == EVENT_OBJECT_LOCATIONCHANGE || event == EVENT_SYSTEM_FOREGROUND)
-    {
-        OnWinEvent(hwnd, event);
     }
+    // LowLevelMouseProc：菜单外的左 / 右键按下就关菜单。
+    WindowPlatform::StartGlobalMouseDownMonitor([](POINT pt) {
+        RECT rc;
+        GetWindowRect(global_hwnd_menu, &rc);
+        if (!PtInRect(&rc, pt))
+        {
+            FTB_DIAG_LOGF(L"menu hide on click-outside {}", DescribeTrayMenuHostState());
+            ShowWindow(global_hwnd_menu, SW_HIDE);
+            UninstallTrayMenuMouseHook();
+        }
+    });
+}
+
+void UninstallTrayMenuMouseHook()
+{
+    // 回调执行中注销监视器是安全的：AppKit 在回调返回后才释放它。
+    msime::mac::PostToMainThread([] { WindowPlatform::StopGlobalMouseDownMonitor(); });
 }
 
 static bool g_isHiddenDueToFullscreen = false;
 
-void OnWinEvent(HWND hwnd, DWORD event)
+void OnForegroundApplicationChanged()
 {
-    if (!IsWindow(hwnd) || !IsWindowVisible(hwnd))
-        return;
-
     // Stay out of the way while the toolbar cannot paint: without a presenter
     // the host is only ever cloaked, so the check below would act on a toolbar
     // that is not on screen and leave g_isHiddenDueToFullscreen set for a
     // restore nobody asked for.
-    if (!FloatingToolbarPresenter::Instance().IsBound())
+    if (!::global_hwnd_ftb || !FloatingToolbarPresenter::Instance().IsBound())
         return;
 
-    hwnd = GetForegroundWindow();
-    bool nowFullscreen = CheckFullscreen(hwnd);
-    // bool wasFullscreen = g_fullscreen_states[hwnd];
+    // macOS：CheckFullscreen 判断的是前台 app 最前面的普通窗口（参数被忽略）。
+    bool nowFullscreen = CheckFullscreen(nullptr);
 
     if (nowFullscreen)
     {
@@ -217,16 +220,10 @@ void OnWinEvent(HWND hwnd, DWORD event)
         {
             // This hides the toolbar for as long as the foreground window keeps
             // looking fullscreen, so a false positive here is indistinguishable
-            // from the toolbar failing to appear. Name the window that caused
-            // it: an overlay from a screenshot tool or a borderless app is very
-            // hard to tell apart from a real fullscreen client afterwards.
-            wchar_t foreground_class[64] = {};
-            GetClassNameW(hwnd, foreground_class, ARRAYSIZE(foreground_class));
-            RECT foreground_rect{};
-            GetWindowRect(hwnd, &foreground_rect);
-            FTB_DIAG_LOGF(L"fullscreen detected: class={} rect=({},{},{}x{}) -> hiding toolbar", foreground_class,
-                          foreground_rect.left, foreground_rect.top, foreground_rect.right - foreground_rect.left,
-                          foreground_rect.bottom - foreground_rect.top);
+            // from the toolbar failing to appear. Name the app that caused it.
+            FTB_DIAG_LOGF(L"fullscreen detected: app={} -> hiding toolbar",
+                          std::wstring(WindowPlatform::FrontmostApplicationBundleId().begin(),
+                                       WindowPlatform::FrontmostApplicationBundleId().end()));
             HideFloatingToolbarHost();
             g_isHiddenDueToFullscreen = true;
         }
@@ -241,11 +238,6 @@ void OnWinEvent(HWND hwnd, DWORD event)
     }
 
     // Ownership belongs to the focused window, so only a real foreground change
-    // can answer it. Location changes fire per caret move and stay cheap.
-    if (event == EVENT_SYSTEM_FOREGROUND)
-    {
-        ScheduleFloatingToolbarForegroundReconcile();
-    }
-
-    // g_fullscreen_states[hwnd] = nowFullscreen;
+    // can answer it.
+    ScheduleFloatingToolbarForegroundReconcile();
 }

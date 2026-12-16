@@ -11,20 +11,20 @@ std::unique_ptr<Scene> CreateDemoScene()
     auto root = std::make_shared<StackPanel>(0.0f);
     root->AddChild(std::make_shared<Spacer>(14.0f));
     auto appHeader = std::make_shared<StackPanel>(12.0f);
-    auto appTitle = std::make_shared<TextBlock>(L"msimeui", 34.0f, D2D1::ColorF(0x111827), true);
-    appTitle->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    auto appTitle = std::make_shared<TextBlock>(L"msimeui", 34.0f, Quartz::ColorF(0x111827), true);
+    appTitle->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_CENTER);
     auto appSubtitle =
-        std::make_shared<TextBlock>(L"A retained-mode Win32 GUI framework with Direct2D / DirectWrite and in-tree TSF.",
-                                    16.0f, D2D1::ColorF(0x5B6472));
-    appSubtitle->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        std::make_shared<TextBlock>(L"A retained-mode Win32 GUI framework with Quartz / CoreText and in-tree TSF.",
+                                    16.0f, Quartz::ColorF(0x5B6472));
+    appSubtitle->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_CENTER);
     appHeader->AddChild(appTitle);
     appHeader->AddChild(appSubtitle);
     root->AddChild(appHeader);
     root->AddChild(std::make_shared<Spacer>(36.0f));
 
     Brush surface;
-    surface.fill = D2D1::ColorF(0xFFFFFF);
-    surface.stroke = D2D1::ColorF(0xD6DCE5);
+    surface.fill = Quartz::ColorF(0xFFFFFF);
+    surface.stroke = Quartz::ColorF(0xD6DCE5);
     surface.strokeWidth = 1.0f;
     surface.radiusX = 22.0f;
     surface.radiusY = 22.0f;
@@ -32,11 +32,11 @@ std::unique_ptr<Scene> CreateDemoScene()
     auto heroCard = std::make_shared<Card>(surface, 20.0f);
     auto heroStack = std::make_shared<StackPanel>(16.0f);
     auto statusText = std::make_shared<TextBlock>(
-        L"Framework status: base controls are now interactive and composable.", 15.0f, D2D1::ColorF(0x0F172A));
+        L"Framework status: base controls are now interactive and composable.", 15.0f, Quartz::ColorF(0x0F172A));
     auto featureWrap = std::make_shared<WrapPanel>(10.0f, 10.0f);
     featureWrap->SetHorizontalAlignment(HorizontalAlignment::Leading);
-    auto direct2dChip = std::make_shared<Button>(L"Direct2D");
-    direct2dChip->SetWidth(120.0f);
+    auto quartzChip = std::make_shared<Button>(L"Quartz");
+    quartzChip->SetWidth(120.0f);
     auto tsfChip = std::make_shared<Button>(L"TSF Input");
     tsfChip->SetWidth(120.0f);
     auto layoutChip = std::make_shared<Button>(L"Layout");
@@ -47,7 +47,7 @@ std::unique_ptr<Scene> CreateDemoScene()
     sliderChip->SetWidth(104.0f);
     auto progressChip = std::make_shared<Button>(L"Progress");
     progressChip->SetWidth(114.0f);
-    featureWrap->AddChild(direct2dChip);
+    featureWrap->AddChild(quartzChip);
     featureWrap->AddChild(tsfChip);
     featureWrap->AddChild(layoutChip);
     featureWrap->AddChild(buttonChip);
@@ -69,17 +69,17 @@ std::unique_ptr<Scene> CreateDemoScene()
     actionRow->AddChild(primaryButton);
     actionRow->AddChild(secondaryButton);
 
-    heroStack->AddChild(std::make_shared<TextBlock>(L"Component Gallery", 22.0f, D2D1::ColorF(0x1F2937), true));
+    heroStack->AddChild(std::make_shared<TextBlock>(L"Component Gallery", 22.0f, Quartz::ColorF(0x1F2937), true));
     heroStack->AddChild(std::make_shared<TextBlock>(L"Common controls and containers inspired by classic GUI "
                                                     L"frameworks, but implemented in this project's current style.",
-                                                    14.0f, D2D1::ColorF(0x6B7280)));
+                                                    14.0f, Quartz::ColorF(0x6B7280)));
     heroStack->AddChild(featureWrap);
     heroStack->AddChild(statusText);
     heroStack->AddChild(actionRow);
 
     Brush insetBrush;
-    insetBrush.fill = D2D1::ColorF(0xF8FAFC);
-    insetBrush.stroke = D2D1::ColorF(0xCBD5E1);
+    insetBrush.fill = Quartz::ColorF(0xF8FAFC);
+    insetBrush.stroke = Quartz::ColorF(0xCBD5E1);
     insetBrush.strokeWidth = 1.0f;
     insetBrush.radiusX = 16.0f;
     insetBrush.radiusY = 16.0f;
@@ -87,7 +87,7 @@ std::unique_ptr<Scene> CreateDemoScene()
     auto insetText =
         std::make_shared<TextBlock>(L"Border is a general-purpose single-child container with fill, stroke and "
                                     L"padding. It is lighter-weight than Card for simple callouts.",
-                                    13.0f, D2D1::ColorF(0x475569));
+                                    13.0f, Quartz::ColorF(0x475569));
     auto insetBorder = std::make_shared<Border>(insetBrush, insetText);
     insetBorder->SetPadding({14.0f, 12.0f, 14.0f, 12.0f});
     heroStack->AddChild(insetBorder);
@@ -102,10 +102,10 @@ std::unique_ptr<Scene> CreateDemoScene()
     imagePreview->SetHeight(96.0f);
     imagePreview->SetHorizontalAlignment(HorizontalAlignment::Leading);
     imagePreview->SetStretch(ImageStretch::Uniform);
-    imageStack->AddChild(std::make_shared<TextBlock>(L"Image", 20.0f, D2D1::ColorF(0x1F2937), true));
-    imageStack->AddChild(std::make_shared<TextBlock>(L"WIC-backed image decoding supports common Windows image formats "
-                                                     L"and caches Direct2D bitmaps per render target.",
-                                                     14.0f, D2D1::ColorF(0x6B7280)));
+    imageStack->AddChild(std::make_shared<TextBlock>(L"Image", 20.0f, Quartz::ColorF(0x1F2937), true));
+    imageStack->AddChild(std::make_shared<TextBlock>(L"ImageIO-backed image decoding supports common Windows image formats "
+                                                     L"and caches Quartz bitmaps per render target.",
+                                                     14.0f, Quartz::ColorF(0x6B7280)));
     imageStack->AddChild(imagePreview);
     imageCard->AddChild(imageStack);
     root->AddChild(imageCard);
@@ -113,7 +113,7 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto controlsCard = std::make_shared<Card>(surface, 20.0f);
     auto controlsStack = std::make_shared<StackPanel>(16.0f);
-    auto progressLabel = std::make_shared<TextBlock>(L"Progress: 35%", 14.0f, D2D1::ColorF(0x475569), true);
+    auto progressLabel = std::make_shared<TextBlock>(L"Progress: 35%", 14.0f, Quartz::ColorF(0x475569), true);
     auto progressBar = std::make_shared<ProgressBar>(14.0f);
     progressBar->SetValue(0.35f);
     auto slider = std::make_shared<Slider>(0.0f, 100.0f, 35.0f, 34.0f);
@@ -125,7 +125,7 @@ std::unique_ptr<Scene> CreateDemoScene()
     });
 
     auto optionText =
-        std::make_shared<TextBlock>(L"Selection: compact mode is enabled.", 14.0f, D2D1::ColorF(0x475569));
+        std::make_shared<TextBlock>(L"Selection: compact mode is enabled.", 14.0f, Quartz::ColorF(0x475569));
     optionText->SetMaxWidth(520.0f);
     auto checkboxRow = std::make_shared<HorizontalStackPanel>(18.0f);
     auto compactMode = std::make_shared<CheckBox>(L"Compact layout", true);
@@ -153,10 +153,10 @@ std::unique_ptr<Scene> CreateDemoScene()
     checkboxRow->AddChild(compactMode);
     checkboxRow->AddChild(diagnostics);
 
-    controlsStack->AddChild(std::make_shared<TextBlock>(L"Interactive Controls", 20.0f, D2D1::ColorF(0x1F2937), true));
+    controlsStack->AddChild(std::make_shared<TextBlock>(L"Interactive Controls", 20.0f, Quartz::ColorF(0x1F2937), true));
     controlsStack->AddChild(std::make_shared<TextBlock>(
         L"Slider, progress, buttons and toggles can now be composed into higher-level widgets and panels.", 14.0f,
-        D2D1::ColorF(0x6B7280)));
+        Quartz::ColorF(0x6B7280)));
     controlsStack->AddChild(progressLabel);
     controlsStack->AddChild(progressBar);
     controlsStack->AddChild(slider);
@@ -166,7 +166,7 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto alignmentNote = std::make_shared<TextBlock>(
         L"These controls now use shared layout properties like explicit width and per-control margin.", 14.0f,
-        D2D1::ColorF(0x64748B));
+        Quartz::ColorF(0x64748B));
     alignmentNote->SetMargin({0.0f, 6.0f, 0.0f, 0.0f});
     alignmentNote->SetMaxWidth(560.0f);
     controlsStack->AddChild(alignmentNote);
@@ -207,17 +207,17 @@ std::unique_ptr<Scene> CreateDemoScene()
     trailingColumn->AddChild(smallA);
     trailingColumn->AddChild(smallB);
 
-    alignmentStack->AddChild(std::make_shared<TextBlock>(L"Container Alignment", 20.0f, D2D1::ColorF(0x1F2937), true));
+    alignmentStack->AddChild(std::make_shared<TextBlock>(L"Container Alignment", 20.0f, Quartz::ColorF(0x1F2937), true));
     alignmentStack->AddChild(std::make_shared<TextBlock>(L"Panels can now center or trailing-align whole runs of "
                                                          L"children, instead of only stretching from the leading edge.",
-                                                         14.0f, D2D1::ColorF(0x6B7280)));
+                                                         14.0f, Quartz::ColorF(0x6B7280)));
     alignmentStack->AddChild(centeredRow);
     alignmentStack->AddChild(trailingColumn);
 
     auto paddingNote =
         std::make_shared<TextBlock>(L"Container and Border also support shared padding, so content spacing no longer "
                                     L"needs to be hardcoded into every specialized control.",
-                                    14.0f, D2D1::ColorF(0x475569));
+                                    14.0f, Quartz::ColorF(0x475569));
     auto paddingContainer = std::make_shared<Container>(paddingNote);
     paddingContainer->SetPadding({18.0f, 14.0f, 18.0f, 14.0f});
     paddingContainer->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
@@ -237,11 +237,11 @@ std::unique_ptr<Scene> CreateDemoScene()
     formGrid->SetColumnSpacing(14.0f);
     formGrid->SetRowSpacing(12.0f);
 
-    auto nameLabel = std::make_shared<TextBlock>(L"Project Name", 14.0f, D2D1::ColorF(0x334155), true);
+    auto nameLabel = std::make_shared<TextBlock>(L"Project Name", 14.0f, Quartz::ColorF(0x334155), true);
     nameLabel->SetVerticalAlignment(VerticalAlignment::Center);
-    auto modeLabel = std::make_shared<TextBlock>(L"Input Mode", 14.0f, D2D1::ColorF(0x334155), true);
+    auto modeLabel = std::make_shared<TextBlock>(L"Input Mode", 14.0f, Quartz::ColorF(0x334155), true);
     modeLabel->SetVerticalAlignment(VerticalAlignment::Center);
-    auto noteLabel = std::make_shared<TextBlock>(L"Notes", 14.0f, D2D1::ColorF(0x334155), true);
+    auto noteLabel = std::make_shared<TextBlock>(L"Notes", 14.0f, Quartz::ColorF(0x334155), true);
     noteLabel->SetVerticalAlignment(VerticalAlignment::Leading);
 
     auto nameBox = std::make_shared<TextBox>(52.0f, L"msimeui demo");
@@ -254,7 +254,7 @@ std::unique_ptr<Scene> CreateDemoScene()
     auto noteBorder = std::make_shared<Border>(
         insetBrush,
         std::make_shared<TextBlock>(L"Grid is now suitable for forms, property panes, and two-column settings screens.",
-                                    14.0f, D2D1::ColorF(0x475569)));
+                                    14.0f, Quartz::ColorF(0x475569)));
     noteBorder->SetPadding({14.0f, 12.0f, 14.0f, 12.0f});
 
     formGrid->AddChild(nameLabel, 0, 0);
@@ -264,10 +264,10 @@ std::unique_ptr<Scene> CreateDemoScene()
     formGrid->AddChild(noteLabel, 2, 0);
     formGrid->AddChild(noteBorder, 2, 1);
 
-    gridStack->AddChild(std::make_shared<TextBlock>(L"Grid Layout", 20.0f, D2D1::ColorF(0x1F2937), true));
+    gridStack->AddChild(std::make_shared<TextBlock>(L"Grid Layout", 20.0f, Quartz::ColorF(0x1F2937), true));
     gridStack->AddChild(std::make_shared<TextBlock>(
         L"A simple Auto / Pixel / Star grid is now available for forms, settings panes, and split content layouts.",
-        14.0f, D2D1::ColorF(0x6B7280)));
+        14.0f, Quartz::ColorF(0x6B7280)));
     gridStack->AddChild(formGrid);
     gridCard->AddChild(gridStack);
     root->AddChild(gridCard);
@@ -275,7 +275,7 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto listCard = std::make_shared<Card>(surface, 20.0f);
     auto listStack = std::make_shared<StackPanel>(14.0f);
-    auto listStatus = std::make_shared<TextBlock>(L"Selected module: Core Input", 14.0f, D2D1::ColorF(0x475569), true);
+    auto listStatus = std::make_shared<TextBlock>(L"Selected module: Core Input", 14.0f, Quartz::ColorF(0x475569), true);
     auto listView = std::make_shared<ListView>(72.0f);
     listView->AddItem({L"Core Input", L"TSF composition, caret handling, and editor bridge", L"Active"});
     listView->AddItem({L"Layout System", L"Shared sizing, alignment, grid, and scrolling primitives", L"Stable"});
@@ -291,10 +291,10 @@ std::unique_ptr<Scene> CreateDemoScene()
         (void)listView;
     });
 
-    listStack->AddChild(std::make_shared<TextBlock>(L"ListView", 20.0f, D2D1::ColorF(0x1F2937), true));
+    listStack->AddChild(std::make_shared<TextBlock>(L"ListView", 20.0f, Quartz::ColorF(0x1F2937), true));
     listStack->AddChild(std::make_shared<TextBlock>(L"A first-pass selectable list control is now available for "
                                                     L"navigation panes, settings groups, and data summaries.",
-                                                    14.0f, D2D1::ColorF(0x6B7280)));
+                                                    14.0f, Quartz::ColorF(0x6B7280)));
     listStack->AddChild(listStatus);
     listStack->AddChild(listView);
     listCard->AddChild(listStack);
@@ -303,7 +303,7 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto treeCard = std::make_shared<Card>(surface, 20.0f);
     auto treeStack = std::make_shared<StackPanel>(14.0f);
-    auto treeStatus = std::make_shared<TextBlock>(L"Selected node: msimeui", 14.0f, D2D1::ColorF(0x475569), true);
+    auto treeStatus = std::make_shared<TextBlock>(L"Selected node: msimeui", 14.0f, Quartz::ColorF(0x475569), true);
     auto treeView = std::make_shared<TreeView>(64.0f);
 
     TreeView::Node rootNode;
@@ -320,16 +320,16 @@ std::unique_ptr<Scene> CreateDemoScene()
              {L"ListView", L"Selectable summary list", true, {}},
              {L"TreeView", L"Expandable hierarchy view", true, {}},
          }},
-        {L"Rendering", L"Direct2D and DirectWrite device resources", true, {}},
+        {L"Rendering", L"Quartz and CoreText device resources", true, {}},
     };
     treeView->AddRoot(std::move(rootNode));
     treeView->SetOnSelectionChanged(
         [treeStatus](const std::wstring &selectedTitle) { treeStatus->SetText(L"Selected node: " + selectedTitle); });
 
-    treeStack->AddChild(std::make_shared<TextBlock>(L"TreeView", 20.0f, D2D1::ColorF(0x1F2937), true));
+    treeStack->AddChild(std::make_shared<TextBlock>(L"TreeView", 20.0f, Quartz::ColorF(0x1F2937), true));
     treeStack->AddChild(std::make_shared<TextBlock>(L"A first-pass hierarchy control is now available for navigation "
                                                     L"trees, grouped settings, and project/module explorers.",
-                                                    14.0f, D2D1::ColorF(0x6B7280)));
+                                                    14.0f, Quartz::ColorF(0x6B7280)));
     treeStack->AddChild(treeStatus);
     treeStack->AddChild(treeView);
     treeCard->AddChild(treeStack);
@@ -338,12 +338,12 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto tabsCard = std::make_shared<Card>(surface, 20.0f);
     auto tabsStack = std::make_shared<StackPanel>(14.0f);
-    auto tabStatus = std::make_shared<TextBlock>(L"Active tab: Overview", 14.0f, D2D1::ColorF(0x475569), true);
+    auto tabStatus = std::make_shared<TextBlock>(L"Active tab: Overview", 14.0f, Quartz::ColorF(0x475569), true);
     auto tabControl = std::make_shared<TabControl>(46.0f);
 
     auto overviewPanel = std::make_shared<StackPanel>(10.0f);
     auto overviewText = std::make_shared<TextBlock>(
-        L"This tab groups the framework highlights into a compact summary page.", 14.0f, D2D1::ColorF(0x475569));
+        L"This tab groups the framework highlights into a compact summary page.", 14.0f, Quartz::ColorF(0x475569));
     overviewText->SetMargin({0.0f, 0.0f, 0.0f, 4.0f});
     auto overviewAction = std::make_shared<Button>(L"Overview Action", 40.0f);
     overviewAction->SetWidth(220.0f);
@@ -356,7 +356,7 @@ std::unique_ptr<Scene> CreateDemoScene()
     auto layoutPanel = std::make_shared<StackPanel>(10.0f);
     layoutPanel->AddChild(
         std::make_shared<TextBlock>(L"Layout includes stack panels, wrap, scroll, grid, shared sizing, and alignment.",
-                                    14.0f, D2D1::ColorF(0x475569)));
+                                    14.0f, Quartz::ColorF(0x475569)));
     auto layoutBadgeRow = std::make_shared<HorizontalStackPanel>(10.0f);
     auto gridBadge = std::make_shared<Button>(L"Grid", 38.0f);
     gridBadge->SetWidth(90.0f);
@@ -370,11 +370,11 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto navigationPanel = std::make_shared<StackPanel>(10.0f);
     navigationPanel->AddChild(std::make_shared<TextBlock>(
-        L"Navigation now includes ListView, TreeView, and this TabControl container.", 14.0f, D2D1::ColorF(0x475569)));
+        L"Navigation now includes ListView, TreeView, and this TabControl container.", 14.0f, Quartz::ColorF(0x475569)));
     auto navBorder = std::make_shared<Border>(
         insetBrush,
         std::make_shared<TextBlock>(L"Container-style pages can be swapped without rebuilding the visual tree.", 13.0f,
-                                    D2D1::ColorF(0x475569)));
+                                    Quartz::ColorF(0x475569)));
     navBorder->SetPadding({14.0f, 12.0f, 14.0f, 12.0f});
     navigationPanel->AddChild(navBorder);
     auto navigationContent = std::make_shared<Container>(navigationPanel);
@@ -392,10 +392,10 @@ std::unique_ptr<Scene> CreateDemoScene()
         }
     });
 
-    tabsStack->AddChild(std::make_shared<TextBlock>(L"TabControl", 20.0f, D2D1::ColorF(0x1F2937), true));
+    tabsStack->AddChild(std::make_shared<TextBlock>(L"TabControl", 20.0f, Quartz::ColorF(0x1F2937), true));
     tabsStack->AddChild(std::make_shared<TextBlock>(
         L"A first-pass tab container is now available for settings pages, tool panes, and grouped work areas.", 14.0f,
-        D2D1::ColorF(0x6B7280)));
+        Quartz::ColorF(0x6B7280)));
     tabsStack->AddChild(tabStatus);
     tabsStack->AddChild(tabControl);
     tabsCard->AddChild(tabsStack);
@@ -404,16 +404,16 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto popupCard = std::make_shared<Card>(surface, 20.0f);
     auto popupStack = std::make_shared<StackPanel>(14.0f);
-    auto popupStatus = std::make_shared<TextBlock>(L"Popup status: closed", 14.0f, D2D1::ColorF(0x475569), true);
+    auto popupStatus = std::make_shared<TextBlock>(L"Popup status: closed", 14.0f, Quartz::ColorF(0x475569), true);
     auto popupTrigger = std::make_shared<Button>(L"Open Quick Actions", 44.0f);
     popupTrigger->SetWidth(200.0f);
 
     auto popupContent = std::make_shared<StackPanel>(12.0f);
     popupContent->SetHorizontalContentAlignment(HorizontalAlignment::Leading);
-    popupContent->AddChild(std::make_shared<TextBlock>(L"Quick Actions", 16.0f, D2D1::ColorF(0x1F2937), true));
+    popupContent->AddChild(std::make_shared<TextBlock>(L"Quick Actions", 16.0f, Quartz::ColorF(0x1F2937), true));
     auto popupDescription = std::make_shared<TextBlock>(L"This popup is rendered as a scene-level overlay. It sits "
                                                         L"above the normal visual tree and closes on outside click.",
-                                                        13.0f, D2D1::ColorF(0x64748B));
+                                                        13.0f, Quartz::ColorF(0x64748B));
     popupDescription->SetMaxWidth(240.0f);
     popupDescription->SetMargin({0.0f, 2.0f, 0.0f, 6.0f});
     popupContent->AddChild(popupDescription);
@@ -437,10 +437,10 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto popupHost = std::make_shared<PopupHost>(popupTrigger, popup);
 
-    popupStack->AddChild(std::make_shared<TextBlock>(L"PopupHost / Popup", 20.0f, D2D1::ColorF(0x1F2937), true));
+    popupStack->AddChild(std::make_shared<TextBlock>(L"PopupHost / Popup", 20.0f, Quartz::ColorF(0x1F2937), true));
     popupStack->AddChild(std::make_shared<TextBlock>(L"A first overlay path is now available for menus, quick actions, "
                                                      L"tooltips, and future combo-box style interactions.",
-                                                     14.0f, D2D1::ColorF(0x6B7280)));
+                                                     14.0f, Quartz::ColorF(0x6B7280)));
     popupStack->AddChild(popupStatus);
     popupStack->AddChild(popupHost);
     popupCard->AddChild(popupStack);
@@ -449,7 +449,7 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto comboCard = std::make_shared<Card>(surface, 20.0f);
     auto comboStack = std::make_shared<StackPanel>(14.0f);
-    auto comboStatus = std::make_shared<TextBlock>(L"Current mode: Core IME", 14.0f, D2D1::ColorF(0x475569), true);
+    auto comboStatus = std::make_shared<TextBlock>(L"Current mode: Core IME", 14.0f, Quartz::ColorF(0x475569), true);
     auto comboBox = std::make_shared<ComboBox>(46.0f);
     comboBox->SetWidth(260.0f);
     comboBox->AddItem(L"Core IME");
@@ -461,11 +461,11 @@ std::unique_ptr<Scene> CreateDemoScene()
         comboStatus->SetText(L"Current mode: " + value);
     });
 
-    comboStack->AddChild(std::make_shared<TextBlock>(L"ComboBox", 20.0f, D2D1::ColorF(0x1F2937), true));
+    comboStack->AddChild(std::make_shared<TextBlock>(L"ComboBox", 20.0f, Quartz::ColorF(0x1F2937), true));
     comboStack->AddChild(
         std::make_shared<TextBlock>(L"The first drop-down selector is now built on top of the overlay popup path, so "
                                     L"selection controls can expand outside normal layout bounds.",
-                                    14.0f, D2D1::ColorF(0x6B7280)));
+                                    14.0f, Quartz::ColorF(0x6B7280)));
     comboStack->AddChild(comboStatus);
     comboStack->AddChild(comboBox);
     comboCard->AddChild(comboStack);
@@ -475,7 +475,7 @@ std::unique_ptr<Scene> CreateDemoScene()
     auto candidateCard = std::make_shared<Card>(surface, 20.0f);
     auto candidateStack = std::make_shared<StackPanel>(14.0f);
     auto candidateStatus =
-        std::make_shared<TextBlock>(L"Selected candidate: 1 \x4F60(rX)", 14.0f, D2D1::ColorF(0x475569), true);
+        std::make_shared<TextBlock>(L"Selected candidate: 1 \x4F60(rX)", 14.0f, Quartz::ColorF(0x475569), true);
     auto candidateTrigger = std::make_shared<Button>(L"Open Candidate Preview", 44.0f);
     candidateTrigger->SetWidth(220.0f);
 
@@ -485,12 +485,12 @@ std::unique_ptr<Scene> CreateDemoScene()
     candidateHeader->SetVerticalContentAlignment(VerticalAlignment::Center);
     candidateHeader->SetMargin({12.0f, 0.0f, 0.0f, 0.0f});
     candidateHeader->SetWidth(20.0f);
-    auto candidatePinyin = std::make_shared<TextBlock>(L"ni", 15.2f, D2D1::ColorF(0xFFFFFF), false);
+    auto candidatePinyin = std::make_shared<TextBlock>(L"ni", 15.2f, Quartz::ColorF(0xFFFFFF), false);
     candidatePinyin->SetFontFamily(L"Noto Sans SC");
     candidatePinyin->SetTextLayoutPadding({0.0f, 0.0f, 0.0f, 0.0f});
     candidatePinyin->SetWidth(14.0f);
     auto candidateCaret =
-        std::make_shared<Border>(Brush{D2D1::ColorF(0x7B79FF), D2D1::ColorF(0x7B79FF), 0.0f, 0.0f, 0.0f});
+        std::make_shared<Border>(Brush{Quartz::ColorF(0x7B79FF), Quartz::ColorF(0x7B79FF), 0.0f, 0.0f, 0.0f});
     candidateCaret->SetWidth(2.0f);
     candidateCaret->SetHeight(18.0f);
     candidateCaret->SetMargin({0.0f, 1.0f, 0.0f, 0.0f});
@@ -526,8 +526,8 @@ std::unique_ptr<Scene> CreateDemoScene()
     candidatePopup->SetConstrainToViewport(false);
     candidatePopup->SetWidth(118.0f);
     candidatePopup->SetPadding({5.0f, 2.0f, 5.0f, 2.0f});
-    candidatePopup->SetBackgroundFill(D2D1::ColorF(0x252525));
-    candidatePopup->SetBorderColor(D2D1::ColorF(0x3A3A3A));
+    candidatePopup->SetBackgroundFill(Quartz::ColorF(0x252525));
+    candidatePopup->SetBorderColor(Quartz::ColorF(0x3A3A3A));
     candidatePopup->SetCornerRadius(7.0f);
     candidatePopup->SetShadowEnabled(true);
     candidatePopup->SetOffset(0.0f, 6.0f);
@@ -535,11 +535,11 @@ std::unique_ptr<Scene> CreateDemoScene()
     auto candidateHost = std::make_shared<PopupHost>(candidateTrigger, candidatePopup);
 
     candidateStack->AddChild(
-        std::make_shared<TextBlock>(L"Candidate Window Target", 20.0f, D2D1::ColorF(0x1F2937), true));
+        std::make_shared<TextBlock>(L"Candidate Window Target", 20.0f, Quartz::ColorF(0x1F2937), true));
     candidateStack->AddChild(
         std::make_shared<TextBlock>(L"This is the first candidate-window-oriented preview for replacing the web-based "
                                     L"IME candidate popup with native retained-mode rendering.",
-                                    14.0f, D2D1::ColorF(0x6B7280)));
+                                    14.0f, Quartz::ColorF(0x6B7280)));
     candidateStack->AddChild(candidateStatus);
     candidateStack->AddChild(candidateHost);
     candidateCard->AddChild(candidateStack);
@@ -548,19 +548,19 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto contextMenuCard = std::make_shared<Card>(surface, 20.0f);
     auto contextMenuStack = std::make_shared<StackPanel>(14.0f);
-    auto contextMenuStatus = std::make_shared<TextBlock>(L"Last action: none", 14.0f, D2D1::ColorF(0x475569), true);
+    auto contextMenuStatus = std::make_shared<TextBlock>(L"Last action: none", 14.0f, Quartz::ColorF(0x475569), true);
 
     auto contextMenuPreviewText =
         std::make_shared<TextBlock>(L"Right-click this surface to open a context menu. This is the first step toward "
                                     L"file-tree menus, list item actions, and editor command menus.",
-                                    14.0f, D2D1::ColorF(0x475569));
+                                    14.0f, Quartz::ColorF(0x475569));
     auto contextMenuPreview = std::make_shared<Border>(insetBrush, contextMenuPreviewText);
     contextMenuPreview->SetPadding({16.0f, 18.0f, 16.0f, 18.0f});
     contextMenuPreview->SetHeight(92.0f);
 
     auto contextMenuPopupStack = std::make_shared<StackPanel>(8.0f);
     contextMenuPopupStack->AddChild(
-        std::make_shared<TextBlock>(L"Canvas Actions", 15.0f, D2D1::ColorF(0x1F2937), true));
+        std::make_shared<TextBlock>(L"Canvas Actions", 15.0f, Quartz::ColorF(0x1F2937), true));
     auto contextMenuRefresh = std::make_shared<Button>(L"Refresh Preview", 38.0f);
     auto contextMenuInspect = std::make_shared<Button>(L"Inspect Layout", 38.0f);
     auto contextMenuPin = std::make_shared<Button>(L"Pin as Favorite", 38.0f);
@@ -600,11 +600,11 @@ std::unique_ptr<Scene> CreateDemoScene()
         }
     });
 
-    contextMenuStack->AddChild(std::make_shared<TextBlock>(L"ContextMenuHost", 20.0f, D2D1::ColorF(0x1F2937), true));
+    contextMenuStack->AddChild(std::make_shared<TextBlock>(L"ContextMenuHost", 20.0f, Quartz::ColorF(0x1F2937), true));
     contextMenuStack->AddChild(
         std::make_shared<TextBlock>(L"Right-click menus can now reuse the same scene overlay layer, so command lists "
                                     L"no longer need to stay inside normal layout bounds.",
-                                    14.0f, D2D1::ColorF(0x6B7280)));
+                                    14.0f, Quartz::ColorF(0x6B7280)));
     contextMenuStack->AddChild(contextMenuStatus);
     contextMenuStack->AddChild(contextMenuHost);
     contextMenuCard->AddChild(contextMenuStack);
@@ -619,22 +619,22 @@ std::unique_ptr<Scene> CreateDemoScene()
     auto basicsPanel = std::make_shared<StackPanel>(10.0f);
     basicsPanel->AddChild(std::make_shared<TextBlock>(
         L"Basic controls include buttons, checkboxes, sliders, text blocks, and progress indicators.", 14.0f,
-        D2D1::ColorF(0x475569)));
+        Quartz::ColorF(0x475569)));
     basicsPanel->AddChild(std::make_shared<Button>(L"Basic Action", 38.0f));
 
     auto layoutSectionPanel = std::make_shared<StackPanel>(10.0f);
     layoutSectionPanel->AddChild(std::make_shared<TextBlock>(
         L"Layout now covers stack, wrap, grid, scrolling, sizing constraints, and container alignment.", 14.0f,
-        D2D1::ColorF(0x475569)));
+        Quartz::ColorF(0x475569)));
 
     auto navSectionPanel = std::make_shared<StackPanel>(10.0f);
     navSectionPanel->AddChild(std::make_shared<TextBlock>(
         L"Navigation includes ListView, TreeView, and TabControl for higher-level page composition.", 14.0f,
-        D2D1::ColorF(0x475569)));
+        Quartz::ColorF(0x475569)));
     auto navSectionBorder = std::make_shared<Border>(
         insetBrush, std::make_shared<TextBlock>(L"Accordion is useful when you want one long page with grouped "
                                                 L"expandable sections instead of switching tabs.",
-                                                13.0f, D2D1::ColorF(0x475569)));
+                                                13.0f, Quartz::ColorF(0x475569)));
     navSectionBorder->SetPadding({14.0f, 12.0f, 14.0f, 12.0f});
     navSectionPanel->AddChild(navSectionBorder);
 
@@ -642,10 +642,10 @@ std::unique_ptr<Scene> CreateDemoScene()
     accordion->AddSection(L"Layout System", layoutSectionPanel, false);
     accordion->AddSection(L"Navigation & Containers", navSectionPanel, false);
 
-    accordionStack->AddChild(std::make_shared<TextBlock>(L"Accordion", 20.0f, D2D1::ColorF(0x1F2937), true));
+    accordionStack->AddChild(std::make_shared<TextBlock>(L"Accordion", 20.0f, Quartz::ColorF(0x1F2937), true));
     accordionStack->AddChild(std::make_shared<TextBlock>(L"A first-pass accordion container is now available for long "
                                                          L"settings pages and grouped expandable content areas.",
-                                                         14.0f, D2D1::ColorF(0x6B7280)));
+                                                         14.0f, Quartz::ColorF(0x6B7280)));
     accordionStack->AddChild(accordion);
     accordionCard->AddChild(accordionStack);
     root->AddChild(accordionCard);
@@ -653,10 +653,10 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto editorCard = std::make_shared<Card>(surface, 20.0f);
     auto editorStack = std::make_shared<StackPanel>(16.0f);
-    editorStack->AddChild(std::make_shared<TextBlock>(L"TSF Editor", 20.0f, D2D1::ColorF(0x1F2937), true));
+    editorStack->AddChild(std::make_shared<TextBlock>(L"TSF Editor", 20.0f, Quartz::ColorF(0x1F2937), true));
     editorStack->AddChild(std::make_shared<TextBlock>(
         L"Multi-line input area with TSF integration. This remains the project's flagship control.", 14.0f,
-        D2D1::ColorF(0x6B7280)));
+        Quartz::ColorF(0x6B7280)));
     editorStack->AddChild(std::make_shared<TextBox>(220.0f, L"Type with any IME here..."));
     editorCard->AddChild(editorStack);
     root->AddChild(editorCard);
@@ -664,10 +664,10 @@ std::unique_ptr<Scene> CreateDemoScene()
 
     auto searchCard = std::make_shared<Card>(surface, 20.0f);
     auto searchStack = std::make_shared<StackPanel>(14.0f);
-    searchStack->AddChild(std::make_shared<TextBlock>(L"Search Box", 18.0f, D2D1::ColorF(0x1F2937), true));
+    searchStack->AddChild(std::make_shared<TextBlock>(L"Search Box", 18.0f, Quartz::ColorF(0x1F2937), true));
     searchStack->AddChild(std::make_shared<TextBlock>(
         L"Single-line input can now sit alongside the broader control set as a first-class widget.", 14.0f,
-        D2D1::ColorF(0x6B7280)));
+        Quartz::ColorF(0x6B7280)));
     searchStack->AddChild(std::make_shared<TextBox>(52.0f, L"Search controls, themes, layout..."));
     searchCard->AddChild(searchStack);
     root->AddChild(searchCard);

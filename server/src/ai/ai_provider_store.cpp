@@ -3,7 +3,7 @@
 #include "engine/core/data_path.h"
 
 #include <nlohmann/json.hpp>
-#include <process.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -130,7 +130,7 @@ bool Save(const Entries &entries, const std::filesystem::path &explicit_path)
     // Server and the settings process can both save (or seed) at once; a per-process tmp name
     // keeps them from truncating each other's half-written file.
     std::filesystem::path tmp = path;
-    tmp += "." + std::to_string(_getpid()) + ".tmp";
+    tmp += "." + std::to_string(getpid()) + ".tmp";
     {
         std::ofstream output(tmp, std::ios::binary | std::ios::trunc);
         if (!output)

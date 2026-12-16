@@ -7,16 +7,15 @@
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Window.h"
 
-#include <shellapi.h>
-#include <shobjidl.h>
-#include <winhttp.h>
+#include "settings/mac/settings_dialogs_mac.h"
+#include "utils/http_client.h"
 
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <regex>
 
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 // partials/about-settings.html + modules/about-settings.ts + modules/update-manifest.ts;
 // styles in styles/modules/document-settings.css (.about-*).
@@ -27,6 +26,10 @@ namespace
 constexpr char kUpdateManifestUrl[] = "https://msime.app/update.json";
 constexpr char kReleasesPageUrl[] = "https://github.com/metasequoiaime/MSIME-Windows/releases";
 constexpr char kDownloadMirrorPrefix[] = "https://dl.msime.app/gh/";
+// macOS：清单里的 installerName / installerSha256 是 Windows 安装包；macOS 包读 macosInstallerName /
+// macosInstallerSha256（MetasequoiaIME_macOS_v<版本>.pkg），与 update_check.cpp 一致。
+constexpr char kInstallerNameField[] = "macosInstallerName";
+constexpr char kInstallerSha256Field[] = "macosInstallerSha256";
 constexpr char kWebsiteUrl[] = "https://msime.app/";
 constexpr char kLicenseUrl[] = "https://github.com/metasequoiaime/MSIME-Windows/blob/main/LICENSE";
 constexpr char kPrivacyUrl[] = "https://github.com/metasequoiaime/MSIME-Windows/blob/main/PRIVACY.md";
@@ -72,55 +75,18 @@ int CompareVersions(const Version &left, const Version &right)
     return 0;
 }
 
-// GET over WinHTTP; empty on any failure. Runs on a worker thread.
+// GET; empty on any failure. Runs on a worker thread.
+// macOS：WinHTTP → utils/http_client.h（libcurl，按 [network] 配置走代理）。
 std::string HttpGet(const std::string &url)
 {
-    const std::wstring wide = Widen(url);
-    URL_COMPONENTS parts{sizeof(parts)};
-    wchar_t host[256]{};
-    wchar_t path[2048]{};
-    parts.lpszHostName = host;
-    parts.dwHostNameLength = 256;
-    parts.lpszUrlPath = path;
-    parts.dwUrlPathLength = 2048;
-    if (!WinHttpCrackUrl(wide.c_str(), 0, 0, &parts))
-        return {};
-    std::string body;
-    HINTERNET session =
-        WinHttpOpen(L"MetasequoiaImeSettings", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
-    if (!session)
-        return {};
-    WinHttpSetTimeouts(session, 10000, 10000, 10000, 10000);
-    HINTERNET connection = WinHttpConnect(session, host, parts.nPort, 0);
-    HINTERNET request =
-        connection
-            ? WinHttpOpenRequest(connection, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                 parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
-            : nullptr;
-    DWORD status = 0;
-    DWORD statusSize = sizeof(status);
-    if (request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) &&
-        WinHttpReceiveResponse(request, nullptr) &&
-        WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status,
-                            &statusSize, nullptr) &&
-        status == 200)
-    {
-        DWORD available = 0;
-        while (WinHttpQueryDataAvailable(request, &available) && available > 0 && body.size() < 1024 * 1024)
-        {
-            std::string chunk(available, '\0');
-            DWORD read = 0;
-            if (!WinHttpReadData(request, chunk.data(), available, &read) || read == 0)
-                break;
-            body.append(chunk.data(), read);
-        }
-    }
-    if (request)
-        WinHttpCloseHandle(request);
-    if (connection)
-        WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
-    return body;
+    HttpClient::Request request;
+    request.url = url;
+    request.user_agent = "MetasequoiaImeSettings";
+    request.connect_timeout_ms = 10000;
+    request.receive_timeout_ms = 10000;
+    request.max_body_bytes = 1024 * 1024;
+    const HttpClient::Response response = HttpClient::Perform(request);
+    return response.ok() ? response.body : std::string();
 }
 
 // `.about-link-row`: min-height 66px with a hairline under every row but the last.
@@ -299,50 +265,15 @@ void SetBackupBusy(const std::shared_ptr<AboutBackupState> &state, const bool bu
         state->import_button->SetDisabled(busy);
 }
 
+// macOS：IFileSaveDialog / IFileOpenDialog → NSSavePanel / NSOpenPanel（settings/mac/settings_dialogs_mac.h）。
 std::filesystem::path PickBackupDestination(HWND owner)
 {
-    ComPtr<IFileSaveDialog> dialog;
-    if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
-        return {};
-    const COMDLG_FILTERSPEC filters[] = {{L"ZIP 备份 (*.zip)", L"*.zip"}, {L"所有文件", L"*.*"}};
-    dialog->SetFileTypes(ARRAYSIZE(filters), filters);
-    dialog->SetDefaultExtension(L"zip");
-    dialog->SetFileName(L"水杉IME-用户数据.zip");
-    dialog->SetTitle(L"导出用户数据");
-    DWORD options = 0;
-    if (SUCCEEDED(dialog->GetOptions(&options)))
-        dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST);
-    ComPtr<IShellItem> item;
-    if (FAILED(dialog->Show(owner)) || FAILED(dialog->GetResult(&item)))
-        return {};
-    PWSTR path = nullptr;
-    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-        return {};
-    const std::filesystem::path selected = path;
-    CoTaskMemFree(path);
-    return selected;
+    return settings_mac::PromptSaveFile(owner, L"导出用户数据", L"水杉IME-用户数据.zip", {"zip"});
 }
 
 std::filesystem::path PickBackupSource(HWND owner)
 {
-    ComPtr<IFileOpenDialog> dialog;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
-        return {};
-    const COMDLG_FILTERSPEC filters[] = {{L"ZIP 备份 (*.zip)", L"*.zip"}, {L"所有文件", L"*.*"}};
-    dialog->SetFileTypes(ARRAYSIZE(filters), filters);
-    dialog->SetTitle(L"导入用户数据");
-    DWORD options = 0;
-    if (SUCCEEDED(dialog->GetOptions(&options)))
-        dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
-    ComPtr<IShellItem> item;
-    if (FAILED(dialog->Show(owner)) || FAILED(dialog->GetResult(&item)))
-        return {};
-    PWSTR path = nullptr;
-    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-        return {};
-    const std::filesystem::path selected = path;
-    CoTaskMemFree(path);
-    return selected;
+    return settings_mac::PromptOpenFile(owner, L"导入用户数据", {"zip"});
 }
 
 // 收尾：恢复按钮，把结论写给用户看。下载版复用它。
@@ -372,8 +303,8 @@ void FinishUpdateDownload(const std::shared_ptr<AboutState> &state, const std::s
         FinishUpdateDownload(state, false, L"安装包在打开前核对失败，请重试");
         return;
     }
-    const HINSTANCE opened = ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(opened) <= 32)
+    // macOS：.pkg 交给「安装器」打开（参考实现是 ShellExecuteW 拉起 Setup.exe）。
+    if (!settings_mac::OpenPath(path))
         FinishUpdateDownload(state, false, L"安装包已下载，但无法自动打开，请重试");
     else
         FinishUpdateDownload(state, true, L"安装包已下载并通过校验，已打开安装程序");
@@ -385,37 +316,36 @@ void ShowUpdateDialog(PageContext &context, const Version &latest, const std::st
     SettingsModel *model = &context.model;
     HostServices *host = &context.host;
     auto column = std::make_shared<Column>(0.0f);
-    column->Add(MakeLabel(L"发现新版本", DocStyle(16.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD), TextRole::Primary));
+    column->Add(MakeLabel(L"发现新版本", DocStyle(16.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD), TextRole::Primary));
     auto message = MakeLabel(L"水杉 IME v" + Widen(latest.display) + L" 已发布，是否前往下载？",
-                             DocStyle(13.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.65f, true), TextRole::Muted);
+                             DocStyle(13.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.65f, true), TextRole::Muted);
     message->SetMargin({0.0f, 10.0f, 0.0f, 0.0f});
     column->Add(message);
 
     // describeInstallerTrust
-    static const std::regex installerName(R"(^MetasequoiaIME_Setup_v[\w.-]+\.exe$)", std::regex::icase);
+    static const std::regex installerName(R"(^MetasequoiaIME_macOS_v[\w.-]+\.pkg$)", std::regex::icase);
     static const std::regex sha256(R"(^[0-9a-f]{64}$)");
-    const std::string name = manifest.value("installerName", std::string());
-    const std::string digest = manifest.value("installerSha256", std::string());
+    const std::string name = manifest.value(kInstallerNameField, std::string());
+    const std::string digest = manifest.value(kInstallerSha256Field, std::string());
     const bool nameValid = std::regex_match(name, installerName);
     if (manifest.contains("signed") && manifest["signed"].is_boolean() && !manifest["signed"].get<bool>())
     {
-        auto warning = MakeLabel(L"该版本未经代码签名，SmartScreen 会拦截，且 uiAccess "
-                                 L"失效（候选窗无法浮在以管理员身份运行的程序之上）。请务必核对下面的校验值。",
-                                 DocStyle(13.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.65f, true), TextRole::Danger);
+        auto warning = MakeLabel(L"该版本未经代码签名与公证，Gatekeeper 会拦截安装。请务必核对下面的校验值。",
+                                 DocStyle(13.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.65f, true), TextRole::Danger);
         warning->SetMargin({0.0f, 10.0f, 0.0f, 0.0f});
         column->Add(warning);
     }
     if (std::regex_match(digest, sha256))
     {
-        auto label = MakeLabel(L"下载后请核对 SHA256：", DocStyle(13.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.65f, true),
+        auto label = MakeLabel(L"下载后请核对 SHA256：", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.65f, true),
                                TextRole::Muted);
         label->SetMargin({0.0f, 10.0f, 0.0f, 6.0f});
         column->Add(label);
-        const std::wstring file = nameValid ? Widen(name) : L"MetasequoiaIME_Setup_v<版本>.exe";
+        const std::wstring file = nameValid ? Widen(name) : L"MetasequoiaIME_macOS_v<版本>.pkg";
         TextStyle code = MonoStyle(11.0f);
         code.lineHeight = 1.5f;
         code.wrap = true;
-        column->Add(MakeLabel(L"Get-FileHash .\\" + file + L" -Algorithm SHA256", code, TextRole::Primary));
+        column->Add(MakeLabel(L"shasum -a 256 " + file, code, TextRole::Primary));
         auto digestLabel = MakeLabel(Widen(digest), code, TextRole::Primary);
         digestLabel->SetMargin({0.0f, 6.0f, 0.0f, 0.0f});
         column->Add(digestLabel);
@@ -496,9 +426,9 @@ void CheckForUpdate(PageContext &context, const std::shared_ptr<AboutState> &sta
             // mirrorDownloadUrl
             std::string mirror;
             static const std::regex tag(R"(^https://github\.com/metasequoiaime/([\w.-]+)/releases/tag/([\w.+-]+)$)");
-            static const std::regex installer(R"(^MetasequoiaIME_Setup_v[\w.-]+\.exe$)", std::regex::icase);
+            static const std::regex installer(R"(^MetasequoiaIME_macOS_v[\w.-]+\.pkg$)", std::regex::icase);
             std::smatch match;
-            const std::string name = manifest.value("installerName", std::string());
+            const std::string name = manifest.value(kInstallerNameField, std::string());
             if (std::regex_match(releaseUrl, match, tag) && std::regex_match(name, installer))
                 mirror = std::string(kDownloadMirrorPrefix) + "https://github.com/metasequoiaime/" + match[1].str() +
                          "/releases/download/" + match[2].str() + "/" + name;
@@ -562,8 +492,8 @@ void DownloadUpdate(PageContext &context, const std::shared_ptr<AboutState> &sta
                 return;
             }
 
-            const std::string name = manifest.value("installerName", std::string());
-            const std::string digest = manifest.value("installerSha256", std::string());
+            const std::string name = manifest.value(kInstallerNameField, std::string());
+            const std::string digest = manifest.value(kInstallerSha256Field, std::string());
             if (!update_download::IsInstallerName(name) || !update_download::IsSha256Hex(digest))
             {
                 // 清单没给可用的包装与摘要，退回到原来那条路：让用户自己去下载页。
@@ -596,7 +526,7 @@ void DownloadUpdate(PageContext &context, const std::shared_ptr<AboutState> &sta
                     {
                         update_download::PruneOldInstallers(request.directory, request.installer_name);
                         // 四段结果：状态、路径、摘要、说明，用换行分隔。
-                        return std::string("ok\n") + result.path.u8string() + "\n" + request.installer_sha256 + "\n";
+                        return std::string("ok\n") + result.path.string() + "\n" + request.installer_sha256 + "\n";
                     }
                     return std::string("err\n\n\n") + result.message;
                 },
@@ -637,7 +567,7 @@ VisualPtr BuildAboutPage(PageContext &context)
     // .about-hero: mark, then eyebrow / title / text, gap 20px. The eyebrow is uppercased.
     auto heroRow = std::make_shared<Row>(20.0f);
     heroRow->Add(std::make_shared<AboutMark>());
-    heroRow->Add(MakeDocumentHero(L"METASEQUOIA IME", L"水杉 IME", L"为现代 Windows 桌面体验打造的开放中文输入法。"),
+    heroRow->Add(MakeDocumentHero(L"METASEQUOIA IME", L"水杉 IME", L"为现代 macOS 桌面体验打造的开放中文输入法。"),
                  1.0f);
     page.AddRaw(std::make_shared<PaddedSection>(heroRow, Thickness{28.0f, 26.0f, 28.0f, 26.0f}));
 
@@ -646,7 +576,7 @@ VisualPtr BuildAboutPage(PageContext &context)
     auto links = std::make_shared<Column>(0.0f);
     {
         auto left = std::make_shared<Column>(0.0f);
-        left->Add(MakeLabel(L"当前版本", DocStyle(13.0f, DWRITE_FONT_WEIGHT_MEDIUM), TextRole::Primary));
+        left->Add(MakeLabel(L"当前版本", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary));
         auto version = MakeLabel(Widen(kShownVersion), DocStyle(12.0f), TextRole::Muted);
         version->SetMargin({0.0f, 5.0f, 0.0f, 0.0f});
         left->Add(version);
@@ -679,7 +609,7 @@ VisualPtr BuildAboutPage(PageContext &context)
     if (update_download::IsReleaseVersion(MSIME_PRODUCT_VERSION))
     {
         auto left = std::make_shared<Column>(0.0f);
-        left->Add(MakeLabel(L"自动下载更新", DocStyle(13.0f, DWRITE_FONT_WEIGHT_MEDIUM), TextRole::Primary));
+        left->Add(MakeLabel(L"自动下载更新", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary));
         auto detail =
             MakeLabel(L"发现新版本时由输入法后台下载并校验，下载完成后询问是否安装", DocStyle(12.0f), TextRole::Muted);
         detail->SetMargin({0.0f, 5.0f, 0.0f, 0.0f});
@@ -759,7 +689,7 @@ VisualPtr BuildAboutPage(PageContext &context)
     };
     for (size_t i = 0; i < std::size(documents); ++i)
     {
-        auto title = MakeLabel(documents[i].title, DocStyle(13.0f, DWRITE_FONT_WEIGHT_MEDIUM), TextRole::Primary);
+        auto title = MakeLabel(documents[i].title, DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary);
         auto titleRow = std::make_shared<Row>(8.0f);
         titleRow->SetAlign(Row::Align::End);
         titleRow->Add(title);
@@ -856,7 +786,7 @@ VisualPtr BuildAboutPage(PageContext &context)
                 return;
             SetBackupBusy(current, true);
             model->Post("userDataBackupRequest", Json{{"action", "export"},
-                                                      {"path", destination.u8string()},
+                                                      {"path", destination.string()},
                                                       {"includeModels", include_models->IsChecked()}});
         });
         import_button->SetOnClick([model, owner, weak_backup]() {
@@ -866,15 +796,15 @@ VisualPtr BuildAboutPage(PageContext &context)
             const std::filesystem::path source = PickBackupSource(owner);
             if (source.empty())
                 return;
-            const int answer =
-                MessageBoxW(owner,
-                            L"导入会先停止输入法后台进程，并把将被覆盖的配置、统计、皮肤和模型备份到数据目录的 "
-                            L".backup-before-import。词库只合并条目，不会替换现有数据库。\n\n继续导入吗？",
-                            L"导入用户数据", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2);
-            if (answer != IDOK)
+            const bool answer = settings_mac::ShowAlert(
+                owner,
+                L"导入会先停止输入法后台进程，并把将被覆盖的配置、统计、皮肤和模型备份到数据目录的 "
+                L".backup-before-import。词库只合并条目，不会替换现有数据库。\n\n继续导入吗？",
+                L"导入用户数据", settings_mac::AlertButtons::OkCancel, settings_mac::AlertStyle::Warning);
+            if (!answer)
                 return;
             SetBackupBusy(current, true);
-            model->Post("userDataBackupRequest", Json{{"action", "import"}, {"path", source.u8string()}});
+            model->Post("userDataBackupRequest", Json{{"action", "import"}, {"path", source.string()}});
         });
         context.OnMessage("userDataBackupDone", [weak_backup, host = &context.host](const Json &message) {
             const std::shared_ptr<AboutBackupState> current = weak_backup.lock();

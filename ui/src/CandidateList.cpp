@@ -22,17 +22,17 @@ using namespace controls_detail;
 
 namespace
 {
-constexpr D2D1_DRAW_TEXT_OPTIONS kColorClipTextOptions =
-    static_cast<D2D1_DRAW_TEXT_OPTIONS>(D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+constexpr QUARTZ_DRAW_TEXT_OPTIONS kColorClipTextOptions =
+    static_cast<QUARTZ_DRAW_TEXT_OPTIONS>(QUARTZ_DRAW_TEXT_OPTIONS_CLIP | QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 
 constexpr float kCandidateItemGap = 1.0f;
 
 // Per-corner radii in top-left, top-right, bottom-right, bottom-left order.
 void FillRoundedRectCorners(DeviceResources &deviceResources, const RectF &bounds, const float (&radii)[4],
-                            D2D1_COLOR_F fill)
+                            QUARTZ_COLOR_F fill)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
-    ID2D1SolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(fill);
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzSolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(fill);
     if (!target || !fillBrush)
     {
         return;
@@ -48,10 +48,10 @@ void FillRoundedRectCorners(DeviceResources &deviceResources, const RectF &bound
     const float right = bounds.x + bounds.width;
     const float bottom = bounds.y + bounds.height;
 
-    ComPtr<ID2D1Factory> factory;
+    AppleRef<QuartzFactory> factory;
     target->GetFactory(factory.GetAddressOf());
-    ComPtr<ID2D1PathGeometry> geometry;
-    ComPtr<ID2D1GeometrySink> sink;
+    AppleRef<QuartzPathGeometry> geometry;
+    AppleRef<QuartzGeometrySink> sink;
     if (!factory || FAILED(factory->CreatePathGeometry(geometry.GetAddressOf())) ||
         FAILED(geometry->Open(sink.GetAddressOf())))
     {
@@ -61,20 +61,20 @@ void FillRoundedRectCorners(DeviceResources &deviceResources, const RectF &bound
     const auto arcTo = [&sink](float x, float y, float radius) {
         if (radius > 0.0f)
         {
-            sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(x, y), D2D1::SizeF(radius, radius), 0.0f,
-                                          D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+            sink->AddArc(Quartz::ArcSegment(Quartz::Point2F(x, y), Quartz::SizeF(radius, radius), 0.0f,
+                                          QUARTZ_SWEEP_DIRECTION_CLOCKWISE, QUARTZ_ARC_SIZE_SMALL));
         }
     };
-    sink->BeginFigure(D2D1::Point2F(left + tl, top), D2D1_FIGURE_BEGIN_FILLED);
-    sink->AddLine(D2D1::Point2F(right - tr, top));
+    sink->BeginFigure(Quartz::Point2F(left + tl, top), QUARTZ_FIGURE_BEGIN_FILLED);
+    sink->AddLine(Quartz::Point2F(right - tr, top));
     arcTo(right, top + tr, tr);
-    sink->AddLine(D2D1::Point2F(right, bottom - br));
+    sink->AddLine(Quartz::Point2F(right, bottom - br));
     arcTo(right - br, bottom, br);
-    sink->AddLine(D2D1::Point2F(left + bl, bottom));
+    sink->AddLine(Quartz::Point2F(left + bl, bottom));
     arcTo(left, bottom - bl, bl);
-    sink->AddLine(D2D1::Point2F(left, top + tl));
+    sink->AddLine(Quartz::Point2F(left, top + tl));
     arcTo(left + tl, top, tl);
-    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->EndFigure(QUARTZ_FIGURE_END_CLOSED);
     if (SUCCEEDED(sink->Close()))
     {
         target->FillGeometry(geometry.Get(), fillBrush);
@@ -233,7 +233,7 @@ void CandidateList::StoreTextMetric(wchar_t kind, const std::wstring &text, floa
     textMetricCache_[TextCacheKey(kind, text, {fontSize, width})] = value;
 }
 
-ComPtr<IDWriteTextLayout> CandidateList::TextLayoutFor(IDWriteFactory *factory, const std::wstring &fontFamily,
+AppleRef<CoreTextLayout> CandidateList::TextLayoutFor(CoreTextFactory *factory, const std::wstring &fontFamily,
                                                        const std::wstring &text, float fontSize, const RectF &box)
 {
     if (text.empty())
@@ -252,9 +252,9 @@ ComPtr<IDWriteTextLayout> CandidateList::TextLayoutFor(IDWriteFactory *factory, 
     {
         return found->second;
     }
-    ComPtr<IDWriteTextLayout> layout = CreateCachedTextLayout(
-        factory, fontFamily, text, fontSize, DWRITE_FONT_WEIGHT_NORMAL, width, height, DWRITE_TEXT_ALIGNMENT_LEADING,
-        DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_WRAP, appearance_.fallbackFontFamilies);
+    AppleRef<CoreTextLayout> layout = CreateCachedTextLayout(
+        factory, fontFamily, text, fontSize, CORETEXT_FONT_WEIGHT_NORMAL, width, height, CORETEXT_TEXT_ALIGNMENT_LEADING,
+        CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_WRAP, appearance_.fallbackFontFamilies);
     if (!layout)
     {
         return {};
@@ -296,11 +296,11 @@ float CandidateList::EstimateTextWidth(const std::wstring &text, float fontSize)
         return cached;
     }
 
-    IDWriteFactory *factory = GetSharedDWriteFactory();
+    CoreTextFactory *factory = GetSharedCoreTextFactory();
     const std::wstring &fontFamily = ResolvedFontFamily();
-    ComPtr<IDWriteTextLayout> layout = CreateCachedTextLayout(
-        factory, fontFamily, text, fontSize, DWRITE_FONT_WEIGHT_NORMAL, 4096.0f, std::max(fontSize * 2.0f, 1.0f),
-        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    AppleRef<CoreTextLayout> layout = CreateCachedTextLayout(
+        factory, fontFamily, text, fontSize, CORETEXT_FONT_WEIGHT_NORMAL, 4096.0f, std::max(fontSize * 2.0f, 1.0f),
+        CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP,
         appearance_.fallbackFontFamilies);
     if (!layout)
     {
@@ -312,9 +312,9 @@ float CandidateList::EstimateTextWidth(const std::wstring &text, float fontSize)
         return width;
     }
 
-    DWRITE_TEXT_METRICS metrics = {};
+    CORETEXT_TEXT_METRICS metrics = {};
     layout->GetMetrics(&metrics);
-    DWRITE_OVERHANG_METRICS overhang = {};
+    CORETEXT_OVERHANG_METRICS overhang = {};
     layout->GetOverhangMetrics(&overhang);
     const float width = std::ceil(metrics.widthIncludingTrailingWhitespace + std::max(overhang.right, 0.0f) + 1.0f);
     StoreTextMetric(L'w', text, fontSize, 0.0f, width);
@@ -328,11 +328,11 @@ float CandidateList::MeasureTextHeight(const std::wstring &text, float fontSize,
     float cached = 0.0f;
     if (LookupTextMetric(L'h', text, fontSize, width, cached))
         return cached;
-    const auto layout = CreateCachedTextLayout(GetSharedDWriteFactory(), ResolvedFontFamily(), text, fontSize,
-                                               DWRITE_FONT_WEIGHT_NORMAL, width, 65536.0f,
-                                               DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-                                               DWRITE_WORD_WRAPPING_WRAP, appearance_.fallbackFontFamilies);
-    DWRITE_TEXT_METRICS metrics{};
+    const auto layout = CreateCachedTextLayout(GetSharedCoreTextFactory(), ResolvedFontFamily(), text, fontSize,
+                                               CORETEXT_FONT_WEIGHT_NORMAL, width, 65536.0f,
+                                               CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_PARAGRAPH_ALIGNMENT_NEAR,
+                                               CORETEXT_WORD_WRAPPING_WRAP, appearance_.fallbackFontFamilies);
+    CORETEXT_TEXT_METRICS metrics{};
     if (layout && SUCCEEDED(layout->GetMetrics(&metrics)))
     {
         const float height = std::ceil(metrics.height);
@@ -531,8 +531,8 @@ void CandidateList::Arrange(const RectF &finalRect)
 
 void CandidateList::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
-    IDWriteFactory *factory = deviceResources.GetDWriteFactory();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
+    CoreTextFactory *factory = deviceResources.GetCoreTextFactory();
     if (!target || !factory || itemGeometry_.size() != items_.size())
     {
         return;
@@ -561,7 +561,7 @@ void CandidateList::Render(DeviceResources &deviceResources)
 
         if (selected || pressed || (hovered && !selected))
         {
-            const D2D1_COLOR_F fill = pressed ? appearance_.rowFillPressed
+            const QUARTZ_COLOR_F fill = pressed ? appearance_.rowFillPressed
                                               : (selected ? appearance_.rowFillSelected : appearance_.rowFillHover);
             if (fill.a > 0.001f)
             {
@@ -611,31 +611,31 @@ void CandidateList::Render(DeviceResources &deviceResources)
         const RectF translationRect = absolute(geometry.translation);
 
         const Item &item = items_[index];
-        const ComPtr<IDWriteTextLayout> labelLayout =
+        const AppleRef<CoreTextLayout> labelLayout =
             TextLayoutFor(factory, fontFamily, item.label, appearance_.labelFontSize, labelRect);
-        const ComPtr<IDWriteTextLayout> textLayout =
+        const AppleRef<CoreTextLayout> textLayout =
             TextLayoutFor(factory, fontFamily, item.text, appearance_.fontSize, textRect);
-        const ComPtr<IDWriteTextLayout> annotationLayout =
+        const AppleRef<CoreTextLayout> annotationLayout =
             TextLayoutFor(factory, fontFamily, item.annotation, appearance_.annotationFontSize, annotationRect);
-        const ComPtr<IDWriteTextLayout> translationLayout =
+        const AppleRef<CoreTextLayout> translationLayout =
             TextLayoutFor(factory, fontFamily, item.translation, translationFontSize, translationRect);
 
         const bool highlighted = selected || pressed;
-        const D2D1_COLOR_F &labelColor = highlighted && appearance_.rowLabelSelected.a > 0.001f
+        const QUARTZ_COLOR_F &labelColor = highlighted && appearance_.rowLabelSelected.a > 0.001f
                                              ? appearance_.rowLabelSelected
                                              : appearance_.labelColor;
-        const D2D1_COLOR_F &textColor =
+        const QUARTZ_COLOR_F &textColor =
             highlighted && appearance_.rowTextSelected.a > 0.001f ? appearance_.rowTextSelected : appearance_.textColor;
-        ID2D1SolidColorBrush *labelBrush = deviceResources.GetSolidColorBrush(labelColor);
-        ID2D1SolidColorBrush *textBrush = deviceResources.GetSolidColorBrush(textColor);
+        QuartzSolidColorBrush *labelBrush = deviceResources.GetSolidColorBrush(labelColor);
+        QuartzSolidColorBrush *textBrush = deviceResources.GetSolidColorBrush(textColor);
         // 辅助码与翻译在 CSS 里都是 .text 的子节点（.cand-content / .cand-translation），
         // 颜色继承自 .text，选中行的 `.first .text { color: ... }` 会一并覆盖它们。
-        // D2D 端分开绘制，所以这里显式跟随选中行文字色，translation 再乘 CSS 的 opacity .62。
-        const D2D1_COLOR_F &annotationColor = highlighted && appearance_.rowTextSelected.a > 0.001f
+        // Quartz 端分开绘制，所以这里显式跟随选中行文字色，translation 再乘 CSS 的 opacity .62。
+        const QUARTZ_COLOR_F &annotationColor = highlighted && appearance_.rowTextSelected.a > 0.001f
                                                   ? appearance_.rowTextSelected
                                                   : appearance_.annotationColor;
-        ID2D1SolidColorBrush *annotationBrush = deviceResources.GetSolidColorBrush(annotationColor);
-        D2D1_COLOR_F translationColor = highlighted && appearance_.rowTranslationSelected.a > 0.001f
+        QuartzSolidColorBrush *annotationBrush = deviceResources.GetSolidColorBrush(annotationColor);
+        QUARTZ_COLOR_F translationColor = highlighted && appearance_.rowTranslationSelected.a > 0.001f
                                             ? appearance_.rowTranslationSelected
                                             : appearance_.translationColor;
         if (translationColor.a <= 0.001f)
@@ -643,7 +643,7 @@ void CandidateList::Render(DeviceResources &deviceResources)
             translationColor = annotationColor;
             translationColor.a *= 0.62f;
         }
-        ID2D1SolidColorBrush *translationBrush = deviceResources.GetSolidColorBrush(translationColor);
+        QuartzSolidColorBrush *translationBrush = deviceResources.GetSolidColorBrush(translationColor);
         if (translationLayout)
         {
             // 布局按文本缓存、各行共用，所以每次绘制都先清掉上一次留下的分段画刷。
@@ -653,14 +653,14 @@ void CandidateList::Render(DeviceResources &deviceResources)
         {
             // 选中行先看选中专用色，再看普通色，都没有就与本行翻译同色，对应 CSS 里
             // .first .cand-pos → .cand-pos → 继承 .cand-translation。
-            const auto runColor = [&](const D2D1_COLOR_F &selectedColor, const D2D1_COLOR_F &normalColor) {
+            const auto runColor = [&](const QUARTZ_COLOR_F &selectedColor, const QUARTZ_COLOR_F &normalColor) {
                 if (highlighted && selectedColor.a > 0.001f)
                     return selectedColor;
                 return normalColor.a > 0.001f ? normalColor : translationColor;
             };
-            ID2D1SolidColorBrush *secondaryBrush = deviceResources.GetSolidColorBrush(
+            QuartzSolidColorBrush *secondaryBrush = deviceResources.GetSolidColorBrush(
                 runColor(appearance_.rowTranslationSecondarySelected, appearance_.translationSecondaryColor));
-            ID2D1SolidColorBrush *delimiterBrush = deviceResources.GetSolidColorBrush(
+            QuartzSolidColorBrush *delimiterBrush = deviceResources.GetSolidColorBrush(
                 runColor(appearance_.rowTranslationDelimiterSelected, appearance_.translationDelimiterColor));
             for (const TextRun &run : item.translationRuns)
             {
@@ -670,22 +670,22 @@ void CandidateList::Render(DeviceResources &deviceResources)
         }
         if (labelLayout && labelBrush)
         {
-            target->DrawTextLayout(D2D1::Point2F(labelRect.x, labelRect.y), labelLayout.Get(), labelBrush,
+            target->DrawTextLayout(Quartz::Point2F(labelRect.x, labelRect.y), labelLayout.Get(), labelBrush,
                                    kColorClipTextOptions);
         }
         if (textLayout && textBrush)
         {
-            target->DrawTextLayout(D2D1::Point2F(textRect.x, textRect.y), textLayout.Get(), textBrush,
+            target->DrawTextLayout(Quartz::Point2F(textRect.x, textRect.y), textLayout.Get(), textBrush,
                                    kColorClipTextOptions);
         }
         if (annotationLayout && annotationBrush)
         {
-            target->DrawTextLayout(D2D1::Point2F(annotationRect.x, annotationRect.y), annotationLayout.Get(),
+            target->DrawTextLayout(Quartz::Point2F(annotationRect.x, annotationRect.y), annotationLayout.Get(),
                                    annotationBrush, kColorClipTextOptions);
         }
         if (translationLayout && translationBrush)
         {
-            target->DrawTextLayout(D2D1::Point2F(translationRect.x, translationRect.y), translationLayout.Get(),
+            target->DrawTextLayout(Quartz::Point2F(translationRect.x, translationRect.y), translationLayout.Get(),
                                    translationBrush, kColorClipTextOptions);
         }
     }

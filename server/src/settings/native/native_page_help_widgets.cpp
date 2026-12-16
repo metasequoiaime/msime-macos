@@ -2,6 +2,7 @@
 
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Window.h"
+#include "platform/mac/main_thread.h"
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +20,7 @@ bool Hit(msimeui::Window *window, const msimeui::Visual &visual, const POINT &po
 }
 } // namespace
 
-TextStyle DocStyle(float size, DWRITE_FONT_WEIGHT weight, float lineHeight, bool wrap)
+TextStyle DocStyle(float size, CORETEXT_FONT_WEIGHT weight, float lineHeight, bool wrap)
 {
     TextStyle style;
     style.size = size;
@@ -29,7 +30,7 @@ TextStyle DocStyle(float size, DWRITE_FONT_WEIGHT weight, float lineHeight, bool
     return style;
 }
 
-TextStyle MonoStyle(float size, DWRITE_FONT_WEIGHT weight)
+TextStyle MonoStyle(float size, CORETEXT_FONT_WEIGHT weight)
 {
     TextStyle style;
     style.size = size;
@@ -46,13 +47,13 @@ std::shared_ptr<Label> MakeLabel(std::wstring text, TextStyle style, TextRole ro
 VisualPtr MakeDocumentHero(const std::wstring &eyebrow, const std::wstring &title, const std::wstring &text)
 {
     auto column = std::make_shared<Column>(0.0f);
-    TextStyle eyebrowStyle = DocStyle(11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    TextStyle eyebrowStyle = DocStyle(11.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
     eyebrowStyle.letterSpacing = 11.0f * 0.08f;
     auto eyebrowLabel = MakeLabel(eyebrow, eyebrowStyle, TextRole::Accent);
     eyebrowLabel->SetMargin({0.0f, 0.0f, 0.0f, 7.0f});
     column->Add(eyebrowLabel);
-    column->Add(MakeLabel(title, DocStyle(18.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD), TextRole::Primary));
-    auto paragraph = MakeLabel(text, DocStyle(12.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.7f, true), TextRole::Muted);
+    column->Add(MakeLabel(title, DocStyle(18.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD), TextRole::Primary));
+    auto paragraph = MakeLabel(text, DocStyle(12.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.7f, true), TextRole::Muted);
     paragraph->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
     column->Add(paragraph);
     return column;
@@ -121,9 +122,9 @@ void CssButton::Render(msimeui::DeviceResources &dr)
 {
     const Palette &p = CurrentPalette();
     const bool hot = hovered_ && !disabled_;
-    D2D1_COLOR_F fill = p.buttonSecondaryBg;
-    D2D1_COLOR_F border = style_.controlBorder ? p.controlBorder : p.border;
-    D2D1_COLOR_F text = p.text;
+    QUARTZ_COLOR_F fill = p.buttonSecondaryBg;
+    QUARTZ_COLOR_F border = style_.controlBorder ? p.controlBorder : p.border;
+    QUARTZ_COLOR_F text = p.text;
     switch (style_.look)
     {
     case Look::Secondary:
@@ -134,13 +135,13 @@ void CssButton::Render(msimeui::DeviceResources &dr)
         break;
     case Look::Accent:
         fill = hot ? p.accent : p.accentStrong;
-        border = D2D1::ColorF(0, 0.0f);
-        text = D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
+        border = Quartz::ColorF(0, 0.0f);
+        text = Quartz::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
         break;
     case Look::StatsPrimary:
         fill = hot ? p.accentStrong : p.accent;
         border = p.accent;
-        text = D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
+        text = Quartz::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
         break;
     case Look::StatsDanger:
         fill = hot ? p.buttonSecondaryHover : p.buttonSecondaryBg;
@@ -211,7 +212,7 @@ HCURSOR CssButton::GetCursor() const
 }
 
 // ---------------------------------------------------------------------------------
-RichParagraph::RichParagraph(std::vector<Run> runs, TextStyle style, std::function<D2D1_COLOR_F()> color,
+RichParagraph::RichParagraph(std::vector<Run> runs, TextStyle style, std::function<QUARTZ_COLOR_F()> color,
                              std::function<void(const std::string &url)> onLink)
     : color_(std::move(color)), onLink_(std::move(onLink))
 {
@@ -239,15 +240,15 @@ void RichParagraph::Arrange(const RectF &finalRect)
 
 void RichParagraph::Render(msimeui::DeviceResources &dr)
 {
-    IDWriteTextLayout *layout = layout_.Get(bounds_.width);
+    CoreTextLayout *layout = layout_.Get(bounds_.width);
     if (!layout)
         return;
     const Palette &p = CurrentPalette();
     for (size_t i = 0; i < links_.size(); ++i)
     {
-        const DWRITE_TEXT_RANGE range = {links_[i].start, links_[i].length};
+        const CORETEXT_TEXT_RANGE range = {links_[i].start, links_[i].length};
         const bool hot = static_cast<int>(i) == hovered_;
-        if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(hot ? p.accentStrong : p.accent))
+        if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(hot ? p.accentStrong : p.accent))
             layout->SetDrawingEffect(brush, range);
         layout->SetUnderline(hot ? TRUE : FALSE, range);
     }
@@ -260,13 +261,13 @@ int RichParagraph::LinkAt(const POINT &point)
 {
     if (!window_)
         return -1;
-    IDWriteTextLayout *layout = layout_.Get(bounds_.width);
+    CoreTextLayout *layout = layout_.Get(bounds_.width);
     if (!layout)
         return -1;
     const PointF dip = window_->ClientPixelsToDips(point);
     BOOL trailing = FALSE;
     BOOL inside = FALSE;
-    DWRITE_HIT_TEST_METRICS metrics{};
+    CORETEXT_HIT_TEST_METRICS metrics{};
     if (FAILED(layout->HitTestPoint(dip.x - bounds_.x, dip.y - bounds_.y, &trailing, &inside, &metrics)) || !inside)
         return -1;
     for (size_t i = 0; i < links_.size(); ++i)
@@ -546,8 +547,10 @@ std::map<WPARAM, std::shared_ptr<BackgroundJob>> &Jobs()
 
 UINT BackgroundJobMessage()
 {
-    static const UINT message = RegisterWindowMessageW(L"MetasequoiaImeSettings.BackgroundJobDone");
-    return message;
+    // 参考实现是 RegisterWindowMessageW("MetasequoiaImeSettings.BackgroundJobDone")。macOS 上完成通知
+    // 经 PostToMainThread 直接回到主线程（见 RunInBackground），不再经过窗口过程；保留一个固定值以免
+    // 窗口过程误把别的消息当成它。
+    return WM_APP + 0x3B0D;
 }
 
 void CompleteBackgroundJob(WPARAM id)
@@ -581,7 +584,9 @@ void RunInBackground(HWND hwnd, std::function<std::string()> work, std::function
         {
         }
         job->result = std::move(result);
-        PostMessageW(hwnd, BackgroundJobMessage(), id, 0);
+        // 参考实现 PostMessageW(hwnd, BackgroundJobMessage(), id, 0)，由窗口过程调 CompleteBackgroundJob。
+        (void)hwnd;
+        msime::mac::PostToMainThread([id]() { CompleteBackgroundJob(id); });
     }).detach();
 }
 } // namespace native_settings

@@ -57,10 +57,8 @@ LRESULT CALLBACK WndProcMenuWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
         {
             TrayMenuPresenter::Instance().ShowFromLangBar();
             SetHostWindowCloaked(::global_hwnd_menu, false);
-            if (!g_mouseHook)
-            {
-                g_mouseHook = SetWindowsHookEx(WH_MOUSE_LL, LowLevelMouseProc, nullptr, 0);
-            }
+            // macOS：WH_MOUSE_LL → NSEvent 全局鼠标监视（window_hook.cpp）。
+            InstallTrayMenuMouseHook();
         }
         break;
     }

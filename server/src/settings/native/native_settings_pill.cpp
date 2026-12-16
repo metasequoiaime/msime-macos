@@ -16,7 +16,7 @@ constexpr float kGap = 6.0f;
 constexpr float kPaddingX = 8.0f;
 constexpr float kHeight = 22.0f;
 
-D2D1_COLOR_F DotColor(const std::string &kind, const Palette &p)
+QUARTZ_COLOR_F DotColor(const std::string &kind, const Palette &p)
 {
     // 与 StatusText 的三档语义一致；颜色取调色板里的危险色与强调色，深色主题下也不会掉对比度。
     if (kind == "success")
@@ -73,12 +73,12 @@ void StatusPill::Render(msimeui::DeviceResources &dr)
     FillRounded(dr, bounds_, kHeight * 0.5f, p.surfaceSubtle);
     StrokeRounded(dr, bounds_, kHeight * 0.5f, p.border, 1.0f);
     // 指示点，垂直居中。
-    const D2D1_COLOR_F dot = DotColor(kind_, p);
-    if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(dot))
+    const QUARTZ_COLOR_F dot = DotColor(kind_, p);
+    if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(dot))
     {
-        const D2D1_POINT_2F center =
-            D2D1::Point2F(bounds_.x + kPaddingX + kDot * 0.5f, bounds_.y + bounds_.height * 0.5f);
-        dr.GetRenderTarget()->FillEllipse(D2D1::Ellipse(center, kDot * 0.5f, kDot * 0.5f), brush);
+        const QUARTZ_POINT_2F center =
+            Quartz::Point2F(bounds_.x + kPaddingX + kDot * 0.5f, bounds_.y + bounds_.height * 0.5f);
+        dr.GetRenderTarget()->FillEllipse(Quartz::Ellipse(center, kDot * 0.5f, kDot * 0.5f), brush);
     }
     const float textLeft = bounds_.x + kPaddingX + kDot + kGap;
     const float width = std::max(bounds_.x + bounds_.width - kPaddingX - textLeft, 0.0f);

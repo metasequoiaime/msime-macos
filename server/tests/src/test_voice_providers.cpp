@@ -4,6 +4,16 @@
 #include "voice-input/voice_providers.h"
 #include "tests/includes/test_framework.h"
 
+TEST_CASE(device_speech_has_no_cloud_credential_slot)
+{
+    VoiceInputConfig config;
+    config.asr_provider = "apple_device";
+    config.asr_tokens[config.asr_provider] = "unused";
+    REQUIRE(VoiceInput::IsDeviceAsrProvider(config.asr_provider));
+    REQUIRE(VoiceInput::AsrTokenSlotKey(config.asr_provider).empty());
+    REQUIRE(VoiceInput::ResolveAsrToken(config).empty());
+}
+
 TEST_CASE(voice_providers_resolve_openai_compatible_defaults)
 {
     REQUIRE(VoiceInput::IsDoubaoAsrProvider("doubao"));

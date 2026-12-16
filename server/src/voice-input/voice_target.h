@@ -95,24 +95,24 @@ inline bool PipeClientMatchesForeground(const Target &target, std::uint32_t clie
            (client_pid == target.focus_process && client_tid == target.thread);
 }
 
-// The WinEvent hooks must be installed and uninstalled on the Server UI thread,
-// which pumps the WinEvent message queue; the focus-generation callbacks only
-// run while that thread is pumping. Both functions are idempotent and safe to
-// call again after a failed init (partial hooks are unhooked).
+// macOS: there is no WinEvent/UIA. The IMK frontend is the only party that knows which text
+// client owns keyboard focus, so it reports it through VoiceInput::SetFocusedClient (see
+// voice_input_service.h). Tracking is "live" between InitializeTargetTracking and
+// ShutdownTargetTracking; every change of the reported client advances the focus generation,
+// exactly like EVENT_SYSTEM_FOREGROUND / EVENT_OBJECT_FOCUS did on Windows. Both functions are
+// idempotent.
 bool InitializeTargetTracking();
 void ShutdownTargetTracking();
-// Capture a target snapshot on a background thread, never from the keyboard
-// hook or the UI thread: this performs the cross-process UIA provider query.
-// The 100 ms provider connection/transaction timeouts apply to each UIA call
-// individually; a multi-step query over several RPCs can take longer, and there
-// is no single whole-capture deadline.
+// Snapshot of the reported focused client. On macOS `focus` is the IMK client id (the same id
+// the in-process pipe layer uses for GetActivePipeClient), `foreground`/`process`/`focus_process`
+// are the client's pid (or the client id when the pid is unknown) and `thread` is a constant
+// non-zero placeholder. IMK only activates an input method for a text input client, so a
+// reported client is editable. Cheap; safe on any thread.
 Target CaptureTarget();
-// No-COM re-validation for use inside the voice service's send lock right
-// before delivering: re-checks tracking is live, the focus generation, the
-// foreground window and host pid, and the focus HWND and its pid/tid against
-// the snapshot; for the native Edit/RichEdit fast path it also re-checks
-// enabled/read-only.
-// Returns false for any non-editable snapshot. The full CaptureTarget, which
-// performs the UIA provider query, must be called outside the lock.
+// Re-validation inside the send lock: tracking is live, the focus generation is unchanged and
+// the reported focused client is still the snapshot's client.
 bool IsTargetCurrentFast(const Target &target);
+// Current focused client as reported by the frontend (0 when none). Used by the overlay anchor.
+std::uint64_t FocusedClientId();
+std::int32_t FocusedClientProcess();
 } // namespace VoiceInput

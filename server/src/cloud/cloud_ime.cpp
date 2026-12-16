@@ -7,12 +7,9 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <winhttp.h>
 #include <fmt/xchar.h>
 #include "utils/common_utils.h"
-#include "utils/network_proxy.h"
-
-#pragma comment(lib, "winhttp.lib")
+#include "utils/http_client.h"
 
 namespace
 {
@@ -51,68 +48,20 @@ std::string UrlEncode(const std::string &input)
     return out;
 }
 
+// macOS：参考实现走 WinHTTP（HTTPS 443，四项超时都是 kTimeoutMs）；这里走 libcurl
+// （utils/http_client.h，代理规则同 NetworkProxy）。与参考实现一样不看状态码，只要收到非空响应体。
 bool HttpGet(const std::wstring &host, const std::wstring &path, std::string &response_out)
 {
-    HINTERNET hSession = NetworkProxy::OpenWinHttpSession(L"MetasequoiaImeServer/1.0");
-    if (!hSession)
+    HttpClient::Request request;
+    request.url = "https://" + wstring_to_string(host) + wstring_to_string(path);
+    request.connect_timeout_ms = kTimeoutMs;
+    request.receive_timeout_ms = kTimeoutMs;
+    request.total_timeout_ms = kTimeoutMs * 2;
+    request.follow_redirects = false;
+    HttpClient::Response response = HttpClient::Perform(request);
+    if (!response.transport_ok)
         return false;
-
-    WinHttpSetTimeouts(hSession, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs);
-
-    HINTERNET hConnect = WinHttpConnect(hSession, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!hConnect)
-    {
-        WinHttpCloseHandle(hSession);
-        return false;
-    }
-
-    HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path.c_str(), NULL, WINHTTP_NO_REFERER,
-                                            WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    if (!hRequest)
-    {
-        WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
-        return false;
-    }
-
-    BOOL send_ok = WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
-    if (!send_ok)
-    {
-        WinHttpCloseHandle(hRequest);
-        WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
-        return false;
-    }
-
-    BOOL recv_ok = WinHttpReceiveResponse(hRequest, NULL);
-    if (!recv_ok)
-    {
-        WinHttpCloseHandle(hRequest);
-        WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
-        return false;
-    }
-
-    std::string response;
-    DWORD bytes_available = 0;
-    do
-    {
-        if (!WinHttpQueryDataAvailable(hRequest, &bytes_available))
-            break;
-        if (bytes_available == 0)
-            break;
-        std::string buffer(bytes_available, '\0');
-        DWORD bytes_read = 0;
-        if (!WinHttpReadData(hRequest, buffer.data(), bytes_available, &bytes_read))
-            break;
-        response.append(buffer.data(), bytes_read);
-    } while (bytes_available > 0);
-
-    WinHttpCloseHandle(hRequest);
-    WinHttpCloseHandle(hConnect);
-    WinHttpCloseHandle(hSession);
-
-    response_out = std::move(response);
+    response_out = std::move(response.body);
     return !response_out.empty();
 }
 

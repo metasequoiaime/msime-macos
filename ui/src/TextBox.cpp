@@ -6,16 +6,16 @@
 #include "msimeui/Window.h"
 
 #include "TextEditor.h"
-#include "TsfTextServices.h"
+#include "mac/HostInternal.h"
 
 #include <algorithm>
 #include <cmath>
-#include <commdlg.h>
-#include <wrl/client.h>
+#include <cwchar>
+#include "msimeui/apple/AppleRef.h"
 
 namespace msimeui
 {
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 using std::max;
 using std::min;
 
@@ -72,72 +72,26 @@ bool IsCtrlPressed()
     return (GetKeyState(VK_CONTROL) & 0x80) != 0;
 }
 
+// 剪贴板：macOS 上是 NSPasteboard（纯文本）。hwnd 参数保留参考实现的调用形式。
 bool CopyTextToClipboard(HWND hwnd, const std::wstring &text)
 {
-    if (!hwnd || !OpenClipboard(hwnd))
-    {
-        return false;
-    }
-
-    const auto closeClipboard = []() { CloseClipboard(); };
-
-    EmptyClipboard();
-
-    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL global = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!global)
-    {
-        closeClipboard();
-        return false;
-    }
-
-    void *buffer = GlobalLock(global);
-    if (!buffer)
-    {
-        GlobalFree(global);
-        closeClipboard();
-        return false;
-    }
-
-    memcpy(buffer, text.c_str(), bytes);
-    GlobalUnlock(global);
-
-    if (!SetClipboardData(CF_UNICODETEXT, global))
-    {
-        GlobalFree(global);
-        closeClipboard();
-        return false;
-    }
-
-    closeClipboard();
-    return true;
+    (void)hwnd;
+    return mac::CopyTextToPasteboard(text);
 }
 
 std::wstring ReadClipboardText(HWND hwnd)
 {
-    if (!hwnd || !OpenClipboard(hwnd))
-    {
-        return {};
-    }
-
-    HANDLE data = GetClipboardData(CF_UNICODETEXT);
-    if (!data)
-    {
-        CloseClipboard();
-        return {};
-    }
-
-    const wchar_t *buffer = static_cast<const wchar_t *>(GlobalLock(data));
-    if (!buffer)
-    {
-        CloseClipboard();
-        return {};
-    }
-
-    std::wstring text(buffer);
-    GlobalUnlock(data);
-    CloseClipboard();
+    (void)hwnd;
+    std::wstring text = mac::ReadPasteboardText();
+    // NSPasteboard 里的换行是 \n；参考实现从 CF_UNICODETEXT 读到的是 \r\n，后面的代码两种都能处理。
     return text;
+}
+
+void CopyFaceName(LOGFONT &font, const std::wstring &family)
+{
+    const size_t count = std::min(family.size(), static_cast<size_t>(LF_FACESIZE - 1));
+    std::wmemcpy(font.lfFaceName, family.c_str(), count);
+    font.lfFaceName[count] = L'\0';
 }
 } // namespace
 
@@ -154,10 +108,11 @@ TextBox::TextBox(float height, std::wstring placeholder)
         InvalidateVisual();
     });
 
-    HFONT defaultFont = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
-    GetObject(defaultFont, sizeof(LOGFONT), &font_);
+    // 参考实现从 DEFAULT_GUI_FONT 取一份 LOGFONT 再改字号和字体名；编辑器只用这三项。
+    font_ = {};
+    font_.lfWeight = FW_NORMAL;
     font_.lfHeight = -18;
-    wcscpy_s(font_.lfFaceName, LF_FACESIZE, ThemeManager::GetCurrent().textInputFontFamily.c_str());
+    CopyFaceName(font_, ThemeManager::GetCurrent().textInputFontFamily);
 }
 
 TextBox::~TextBox()
@@ -165,7 +120,6 @@ TextBox::~TextBox()
     if (tsfInitialized_)
     {
         editor_->UninitTSF();
-        UninitializeTsfTextServices();
     }
 
     delete editor_;
@@ -277,7 +231,7 @@ void TextBox::ApplyFont()
 {
     const std::wstring &family =
         appearance_.fontFamily.empty() ? ThemeManager::GetCurrent().textInputFontFamily : appearance_.fontFamily;
-    wcscpy_s(font_.lfFaceName, LF_FACESIZE, family.c_str());
+    CopyFaceName(font_, family);
     font_.lfWeight = static_cast<LONG>(appearance_.fontWeight);
     if (editor_ && window_)
     {
@@ -363,7 +317,7 @@ void TextBox::Render(DeviceResources &deviceResources)
         return;
     }
 
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -375,13 +329,13 @@ void TextBox::Render(DeviceResources &deviceResources)
     }
 
     const Theme &theme = ThemeManager::GetCurrent();
-    const auto pick = [](const D2D1_COLOR_F &color, const D2D1_COLOR_F &fallback) {
+    const auto pick = [](const QUARTZ_COLOR_F &color, const QUARTZ_COLOR_F &fallback) {
         return color.a > 0.0f ? color : fallback;
     };
     editor_->SetColors(pick(appearance_.text, theme.textPrimary), pick(appearance_.selection, theme.primary));
     if (chromeVisible_)
     {
-        D2D1_COLOR_F border = pick(appearance_.border, theme.borderStrong);
+        QUARTZ_COLOR_F border = pick(appearance_.border, theme.borderStrong);
         if (focused_)
         {
             border = pick(appearance_.focusBorder, theme.primaryFocusStrong);
@@ -390,8 +344,8 @@ void TextBox::Render(DeviceResources &deviceResources)
         {
             border = appearance_.hoverBorder;
         }
-        ID2D1SolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(pick(appearance_.fill, theme.surface));
-        ID2D1SolidColorBrush *strokeBrush = deviceResources.GetSolidColorBrush(border);
+        QuartzSolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(pick(appearance_.fill, theme.surface));
+        QuartzSolidColorBrush *strokeBrush = deviceResources.GetSolidColorBrush(border);
         if (!fillBrush || !strokeBrush)
         {
             return;
@@ -401,13 +355,13 @@ void TextBox::Render(DeviceResources &deviceResources)
         const float half = stroke * 0.5f;
         const float radius = appearance_.cornerRadius;
         target->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height),
+            Quartz::RoundedRect(Quartz::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height),
                               radius, radius),
             fillBrush);
         if (stroke > 0.0f)
         {
             target->DrawRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(bounds_.x + half, bounds_.y + half, bounds_.x + bounds_.width - half,
+                Quartz::RoundedRect(Quartz::RectF(bounds_.x + half, bounds_.y + half, bounds_.x + bounds_.width - half,
                                               bounds_.y + bounds_.height - half),
                                   std::max(radius - half, 0.0f), std::max(radius - half, 0.0f)),
                 strokeBrush, stroke);
@@ -419,15 +373,15 @@ void TextBox::Render(DeviceResources &deviceResources)
     const float hostX = PixelsToDips(static_cast<float>(hostRectPixels.left), dpi);
     const float hostY = PixelsToDips(static_cast<float>(hostRectPixels.top), dpi);
     const float contentWidth =
-        PixelsToDips(static_cast<float>(std::max(hostRectPixels.right - hostRectPixels.left, 0L)), dpi);
+        PixelsToDips(static_cast<float>(std::max(hostRectPixels.right - hostRectPixels.left, LONG{0})), dpi);
     const float contentHeight =
-        PixelsToDips(static_cast<float>(std::max(hostRectPixels.bottom - hostRectPixels.top, 0L)), dpi);
+        PixelsToDips(static_cast<float>(std::max(hostRectPixels.bottom - hostRectPixels.top, LONG{0})), dpi);
 
-    D2D1_MATRIX_3X2_F oldTransform = {};
+    QUARTZ_MATRIX_3X2_F oldTransform = {};
     target->GetTransform(&oldTransform);
-    target->SetTransform(D2D1::Matrix3x2F::Translation(hostX, hostY) * oldTransform);
-    target->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, contentWidth, contentHeight),
-                                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    target->SetTransform(Quartz::Matrix3x2F::Translation(hostX, hostY) * oldTransform);
+    target->PushAxisAlignedClip(Quartz::RectF(0.0f, 0.0f, contentWidth, contentHeight),
+                                QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE);
     if (!enabled_)
     {
         // Disabled boxes keep their text but read as inactive.
@@ -439,11 +393,11 @@ void TextBox::Render(DeviceResources &deviceResources)
     {
         const std::wstring &family =
             appearance_.fontFamily.empty() ? ThemeManager::GetCurrent().textInputFontFamily : appearance_.fontFamily;
-        IDWriteTextFormat *placeholderFormat = deviceResources.GetTextFormat(
-            family, placeholderFontSizeDips_, appearance_.fontWeight, DWRITE_TEXT_ALIGNMENT_LEADING,
-            IsMultiline() ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR : DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-            IsMultiline() ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
-        ID2D1SolidColorBrush *placeholderBrush =
+        CoreTextFormat *placeholderFormat = deviceResources.GetTextFormat(
+            family, placeholderFontSizeDips_, appearance_.fontWeight, CORETEXT_TEXT_ALIGNMENT_LEADING,
+            IsMultiline() ? CORETEXT_PARAGRAPH_ALIGNMENT_NEAR : CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+            IsMultiline() ? CORETEXT_WORD_WRAPPING_WRAP : CORETEXT_WORD_WRAPPING_NO_WRAP);
+        QuartzSolidColorBrush *placeholderBrush =
             deviceResources.GetSolidColorBrush(pick(appearance_.placeholder, theme.textSecondary));
         if (placeholderFormat && placeholderBrush)
         {
@@ -453,8 +407,8 @@ void TextBox::Render(DeviceResources &deviceResources)
             const float right = PixelsToDips(static_cast<float>(padding.right), dpi);
             const float bottom = PixelsToDips(static_cast<float>(padding.bottom), dpi);
             target->DrawTextW(placeholder_.c_str(), static_cast<UINT32>(placeholder_.size()), placeholderFormat,
-                              D2D1::RectF(left, top, contentWidth - right, contentHeight - bottom), placeholderBrush,
-                              D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                              Quartz::RectF(left, top, contentWidth - right, contentHeight - bottom), placeholderBrush,
+                              QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     target->PopAxisAlignedClip();
@@ -471,7 +425,7 @@ void TextBox::Attach(Window *window)
         editor_->SetCaretVisible(FALSE);
         if (!tsfInitialized_)
         {
-            tsfInitialized_ = InitializeTsfTextServices(window->GetInstance()) && editor_->InitTSF();
+            tsfInitialized_ = editor_->InitTSF() == TRUE;
         }
         if (tsfInitialized_ && hasPendingText_)
         {
@@ -950,7 +904,7 @@ bool TextBox::EnsureInitialized(DeviceResources *deviceResources)
 
     if (!renderInitialized_)
     {
-        renderInitialized_ = editor_->InitializeRenderResources(deviceResources->GetDWriteFactory()) == TRUE;
+        renderInitialized_ = editor_->InitializeRenderResources(deviceResources->GetCoreTextFactory()) == TRUE;
         if (renderInitialized_)
         {
             editor_->SetMaskCharacter(password_ ? L'\x2022' : 0);

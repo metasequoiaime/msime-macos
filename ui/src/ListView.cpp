@@ -88,8 +88,8 @@ void ListView::Arrange(const RectF &finalRect)
 
 void ListView::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
-    IDWriteFactory *factory = deviceResources.GetDWriteFactory();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
+    CoreTextFactory *factory = deviceResources.GetCoreTextFactory();
     if (!target || !factory)
     {
         return;
@@ -109,8 +109,8 @@ void ListView::Render(DeviceResources &deviceResources)
         const bool pressed = pressed_ && index == pressedIndex_;
 
         FillRoundedRect(deviceResources, itemRect, kListItemCornerRadius,
-                        pressed ? D2D1::ColorF(0xDBEAFE) : (selected ? D2D1::ColorF(0xEFF6FF) : D2D1::ColorF(0xFFFFFF)),
-                        selected ? D2D1::ColorF(0x60A5FA) : D2D1::ColorF(0xD6DCE5), selected || focused_ ? 2.0f : 1.0f);
+                        pressed ? Quartz::ColorF(0xDBEAFE) : (selected ? Quartz::ColorF(0xEFF6FF) : Quartz::ColorF(0xFFFFFF)),
+                        selected ? Quartz::ColorF(0x60A5FA) : Quartz::ColorF(0xD6DCE5), selected || focused_ ? 2.0f : 1.0f);
 
         const RectF titleRect = {itemRect.x + 16.0f, itemRect.y + 10.0f, std::max(itemRect.width - 120.0f, 0.0f),
                                  22.0f};
@@ -120,57 +120,57 @@ void ListView::Render(DeviceResources &deviceResources)
         if (cache.fontFamily != theme.uiFontFamily || cache.titleWidth != titleRect.width)
         {
             cache.titleLayout = CreateCachedTextLayout(factory, theme.uiFontFamily, items_[index].title, 15.0f,
-                                                       DWRITE_FONT_WEIGHT_SEMI_BOLD, std::max(titleRect.width, 1.0f),
-                                                       std::max(titleRect.height, 1.0f), DWRITE_TEXT_ALIGNMENT_LEADING,
-                                                       DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_WORD_WRAPPING_NO_WRAP);
+                                                       CORETEXT_FONT_WEIGHT_SEMI_BOLD, std::max(titleRect.width, 1.0f),
+                                                       std::max(titleRect.height, 1.0f), CORETEXT_TEXT_ALIGNMENT_LEADING,
+                                                       CORETEXT_PARAGRAPH_ALIGNMENT_NEAR, CORETEXT_WORD_WRAPPING_NO_WRAP);
             cache.titleWidth = titleRect.width;
             cache.fontFamily = theme.uiFontFamily;
         }
         if (cache.fontFamily != theme.uiFontFamily || cache.subtitleWidth != subtitleRect.width)
         {
             cache.subtitleLayout = CreateCachedTextLayout(
-                factory, theme.uiFontFamily, items_[index].subtitle, 13.0f, DWRITE_FONT_WEIGHT_NORMAL,
-                std::max(subtitleRect.width, 1.0f), std::max(subtitleRect.height, 1.0f), DWRITE_TEXT_ALIGNMENT_LEADING,
-                DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_WORD_WRAPPING_NO_WRAP);
+                factory, theme.uiFontFamily, items_[index].subtitle, 13.0f, CORETEXT_FONT_WEIGHT_NORMAL,
+                std::max(subtitleRect.width, 1.0f), std::max(subtitleRect.height, 1.0f), CORETEXT_TEXT_ALIGNMENT_LEADING,
+                CORETEXT_PARAGRAPH_ALIGNMENT_NEAR, CORETEXT_WORD_WRAPPING_NO_WRAP);
             cache.subtitleWidth = subtitleRect.width;
             cache.fontFamily = theme.uiFontFamily;
         }
 
-        ID2D1SolidColorBrush *titleBrush = deviceResources.GetSolidColorBrush(D2D1::ColorF(0x0F172A));
-        ID2D1SolidColorBrush *subtitleBrush = deviceResources.GetSolidColorBrush(D2D1::ColorF(0x64748B));
+        QuartzSolidColorBrush *titleBrush = deviceResources.GetSolidColorBrush(Quartz::ColorF(0x0F172A));
+        QuartzSolidColorBrush *subtitleBrush = deviceResources.GetSolidColorBrush(Quartz::ColorF(0x64748B));
         if (cache.titleLayout && titleBrush)
         {
-            target->DrawTextLayout(D2D1::Point2F(titleRect.x, titleRect.y), cache.titleLayout.Get(), titleBrush,
-                                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            target->DrawTextLayout(Quartz::Point2F(titleRect.x, titleRect.y), cache.titleLayout.Get(), titleBrush,
+                                   QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
         }
         if (cache.subtitleLayout && subtitleBrush)
         {
-            target->DrawTextLayout(D2D1::Point2F(subtitleRect.x, subtitleRect.y), cache.subtitleLayout.Get(),
-                                   subtitleBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            target->DrawTextLayout(Quartz::Point2F(subtitleRect.x, subtitleRect.y), cache.subtitleLayout.Get(),
+                                   subtitleBrush, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
         }
 
         if (!items_[index].badge.empty())
         {
             const RectF badgeRect = {itemRect.x + itemRect.width - 88.0f, itemRect.y + 18.0f, 72.0f, 28.0f};
             FillRoundedRect(deviceResources, badgeRect, 14.0f,
-                            selected ? D2D1::ColorF(0x2563EB) : D2D1::ColorF(0xE2E8F0),
-                            selected ? D2D1::ColorF(0x2563EB) : D2D1::ColorF(0xCBD5E1), 1.0f);
+                            selected ? Quartz::ColorF(0x2563EB) : Quartz::ColorF(0xE2E8F0),
+                            selected ? Quartz::ColorF(0x2563EB) : Quartz::ColorF(0xCBD5E1), 1.0f);
             if (cache.fontFamily != theme.uiFontFamily || cache.badgeWidth != badgeRect.width)
             {
                 cache.badgeLayout = CreateCachedTextLayout(
-                    factory, theme.uiFontFamily, items_[index].badge, 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    std::max(badgeRect.width, 1.0f), std::max(badgeRect.height, 1.0f), DWRITE_TEXT_ALIGNMENT_CENTER,
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+                    factory, theme.uiFontFamily, items_[index].badge, 12.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD,
+                    std::max(badgeRect.width, 1.0f), std::max(badgeRect.height, 1.0f), CORETEXT_TEXT_ALIGNMENT_CENTER,
+                    CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
                 cache.badgeWidth = badgeRect.width;
                 cache.fontFamily = theme.uiFontFamily;
             }
 
-            ID2D1SolidColorBrush *badgeBrush =
-                deviceResources.GetSolidColorBrush(selected ? D2D1::ColorF(0xFFFFFF) : D2D1::ColorF(0x334155));
+            QuartzSolidColorBrush *badgeBrush =
+                deviceResources.GetSolidColorBrush(selected ? Quartz::ColorF(0xFFFFFF) : Quartz::ColorF(0x334155));
             if (cache.badgeLayout && badgeBrush)
             {
-                target->DrawTextLayout(D2D1::Point2F(badgeRect.x, badgeRect.y), cache.badgeLayout.Get(), badgeBrush,
-                                       D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                target->DrawTextLayout(Quartz::Point2F(badgeRect.x, badgeRect.y), cache.badgeLayout.Get(), badgeBrush,
+                                       QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
             }
         }
     }

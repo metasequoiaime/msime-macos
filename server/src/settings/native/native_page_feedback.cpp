@@ -29,7 +29,7 @@ class FeedbackIcon : public msimeui::Visual
     {
         const Palette &p = CurrentPalette();
         FillRounded(dr, bounds_, 8.0f, p.accentSoft);
-        DrawTextInRect(dr, text_, MonoStyle(12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD), bounds_, p.accentStrong, true);
+        DrawTextInRect(dr, text_, MonoStyle(12.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD), bounds_, p.accentStrong, true);
     }
 
   private:
@@ -57,25 +57,25 @@ class MonoLine : public msimeui::Visual
     {
         const Palette &p = CurrentPalette();
         const bool hot = hovered_ && onClick_;
-        IDWriteTextLayout *layout = layout_.Get(bounds_.width);
+        CoreTextLayout *layout = layout_.Get(bounds_.width);
         if (!layout)
             return;
-        const DWRITE_TEXT_RANGE all = {0, static_cast<UINT32>(layout_.Text().size())};
+        const CORETEXT_TEXT_RANGE all = {0, static_cast<UINT32>(layout_.Text().size())};
         layout->SetUnderline(hot ? TRUE : FALSE, all);
         // text-overflow: ellipsis
         layout->SetMaxWidth(std::max(bounds_.width, 1.0f));
         if (!trimming_)
         {
-            DWRITE_TRIMMING trimming = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-            IDWriteInlineObject *sign = nullptr;
+            CORETEXT_TRIMMING trimming = {CORETEXT_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            CoreTextInlineObject *sign = nullptr;
             if (SUCCEEDED(DWriteFactory()->CreateEllipsisTrimmingSign(layout, &sign)))
             {
                 layout->SetTrimming(&trimming, sign);
                 sign->Release();
             }
         }
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        target->PushAxisAlignedClip(ToD2D(bounds_), D2D1_ANTIALIAS_MODE_ALIASED);
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        target->PushAxisAlignedClip(ToD2D(bounds_), QUARTZ_ANTIALIAS_MODE_ALIASED);
         layout_.Draw(dr, {bounds_.x, bounds_.y}, hot ? p.accentStrong : p.textMuted, bounds_.width);
         target->PopAxisAlignedClip();
     }
@@ -136,9 +136,9 @@ class DocumentNote : public msimeui::Panel
   public:
     DocumentNote(std::wstring title, std::wstring text)
     {
-        TextStyle titleStyle = DocStyle(12.0f, DWRITE_FONT_WEIGHT_BOLD, 1.6f);
+        TextStyle titleStyle = DocStyle(12.0f, CORETEXT_FONT_WEIGHT_BOLD, 1.6f);
         title_ = MakeLabel(std::move(title), titleStyle, TextRole::Primary);
-        text_ = MakeLabel(std::move(text), DocStyle(12.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.6f, true), TextRole::Muted);
+        text_ = MakeLabel(std::move(text), DocStyle(12.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.6f, true), TextRole::Muted);
         AddChild(title_);
         AddChild(text_);
     }
@@ -204,10 +204,10 @@ VisualPtr BuildFeedbackPage(PageContext &context)
     for (const Channel &channel : channels)
     {
         auto body = std::make_shared<Column>(0.0f);
-        TextStyle titleStyle = DocStyle(13.0f, static_cast<DWRITE_FONT_WEIGHT>(550));
+        TextStyle titleStyle = DocStyle(13.0f, static_cast<CORETEXT_FONT_WEIGHT>(550));
         body->Add(MakeLabel(channel.title, titleStyle, TextRole::Primary));
         auto paragraph =
-            MakeLabel(channel.text, DocStyle(12.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.7f, true), TextRole::Muted);
+            MakeLabel(channel.text, DocStyle(12.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.7f, true), TextRole::Muted);
         paragraph->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
         body->Add(paragraph);
         std::function<void()> linkClick;

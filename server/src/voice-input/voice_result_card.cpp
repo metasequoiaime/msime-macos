@@ -2,19 +2,19 @@
 #include "mvi_utils.h"
 #include "config/ime_config.h"
 
-#include <d2d1.h>
-#include <d2d1helper.h>
-#include <dwrite.h>
-#include <windowsx.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/mac/HostWindow.h"
+#include "platform/mac/main_thread.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cwchar>
-#include <dwmapi.h>
 
 namespace
 {
-constexpr wchar_t kClassName[] = L"MviVoiceResultCardWindow";
+// SPI_SETWORKAREA（见 wave_overlay.cpp 同名常量的说明）。
+constexpr WPARAM kSpiSetWorkArea = 0x002F;
 constexpr UINT kModelChangedMessage = WM_APP + 190;
 constexpr UINT kAnchorChangedMessage = WM_APP + 191;
 constexpr UINT_PTR kAnimationTimerId = 1;
@@ -58,16 +58,16 @@ constexpr float kEntranceLiftDip = 8.0f;
 
 struct Palette
 {
-    D2D1_COLOR_F panel;
-    D2D1_COLOR_F border;
-    D2D1_COLOR_F text;
-    D2D1_COLOR_F secondary;
-    D2D1_COLOR_F header;
-    D2D1_COLOR_F hover;
-    D2D1_COLOR_F accent;
-    D2D1_COLOR_F primary;
-    D2D1_COLOR_F primary_hover;
-    D2D1_COLOR_F on_primary;
+    QUARTZ_COLOR_F panel;
+    QUARTZ_COLOR_F border;
+    QUARTZ_COLOR_F text;
+    QUARTZ_COLOR_F secondary;
+    QUARTZ_COLOR_F header;
+    QUARTZ_COLOR_F hover;
+    QUARTZ_COLOR_F accent;
+    QUARTZ_COLOR_F primary;
+    QUARTZ_COLOR_F primary_hover;
+    QUARTZ_COLOR_F on_primary;
 };
 
 Palette PaletteFor(bool light)
@@ -75,19 +75,19 @@ Palette PaletteFor(bool light)
     if (light)
     {
         return Palette{
-            D2D1::ColorF(1.0f, 1.0f, 1.0f),       D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.09f),
-            D2D1::ColorF(0.090f, 0.098f, 0.114f), D2D1::ColorF(0.380f, 0.404f, 0.443f),
-            D2D1::ColorF(0.529f, 0.553f, 0.592f), D2D1::ColorF(0.945f, 0.949f, 0.957f),
-            D2D1::ColorF(0.184f, 0.416f, 0.345f), D2D1::ColorF(0.106f, 0.114f, 0.129f),
-            D2D1::ColorF(0.165f, 0.176f, 0.196f), D2D1::ColorF(1.0f, 1.0f, 1.0f),
+            Quartz::ColorF(1.0f, 1.0f, 1.0f),       Quartz::ColorF(0.0f, 0.0f, 0.0f, 0.09f),
+            Quartz::ColorF(0.090f, 0.098f, 0.114f), Quartz::ColorF(0.380f, 0.404f, 0.443f),
+            Quartz::ColorF(0.529f, 0.553f, 0.592f), Quartz::ColorF(0.945f, 0.949f, 0.957f),
+            Quartz::ColorF(0.184f, 0.416f, 0.345f), Quartz::ColorF(0.106f, 0.114f, 0.129f),
+            Quartz::ColorF(0.165f, 0.176f, 0.196f), Quartz::ColorF(1.0f, 1.0f, 1.0f),
         };
     }
     return Palette{
-        D2D1::ColorF(0.098f, 0.106f, 0.125f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f),
-        D2D1::ColorF(0.945f, 0.949f, 0.957f), D2D1::ColorF(0.702f, 0.722f, 0.757f),
-        D2D1::ColorF(0.529f, 0.557f, 0.600f), D2D1::ColorF(0.180f, 0.192f, 0.220f),
-        D2D1::ColorF(0.612f, 0.804f, 0.741f), D2D1::ColorF(0.945f, 0.949f, 0.957f),
-        D2D1::ColorF(0.886f, 0.898f, 0.914f), D2D1::ColorF(0.071f, 0.078f, 0.094f),
+        Quartz::ColorF(0.098f, 0.106f, 0.125f), Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.10f),
+        Quartz::ColorF(0.945f, 0.949f, 0.957f), Quartz::ColorF(0.702f, 0.722f, 0.757f),
+        Quartz::ColorF(0.529f, 0.557f, 0.600f), Quartz::ColorF(0.180f, 0.192f, 0.220f),
+        Quartz::ColorF(0.612f, 0.804f, 0.741f), Quartz::ColorF(0.945f, 0.949f, 0.957f),
+        Quartz::ColorF(0.886f, 0.898f, 0.914f), Quartz::ColorF(0.071f, 0.078f, 0.094f),
     };
 }
 
@@ -110,35 +110,25 @@ template <typename T> void safe_release(T **obj)
 
 // 剪贴板操作只在显式 Copy 点击（UI 线程）时发生。先备好完整的 UTF-16 内存（含结尾 NUL），
 // 再打开剪贴板提交；分配、打开或提交任一步失败都保留卡片全文，并释放尚未转移所有权的内存。
-bool CopyToClipboard(HWND hwnd, const std::wstring &text)
+bool CopyToClipboard(HWND, const std::wstring &text)
 {
+    // macOS：GlobalAlloc + OpenClipboard + SetClipboardData(CF_UNICODETEXT) → NSPasteboard 纯文本。
     if (text.empty())
         return false;
+    return msimeui::mac::CopyTextToPasteboard(text);
+}
 
-    const SIZE_T bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!handle)
-        return false;
-
-    wchar_t *dst = static_cast<wchar_t *>(GlobalLock(handle));
-    if (!dst)
-    {
-        GlobalFree(handle);
-        return false;
-    }
-    memcpy(dst, text.c_str(), bytes);
-    GlobalUnlock(handle);
-
-    bool copied = false;
-    if (OpenClipboard(hwnd))
-    {
-        if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, handle) != nullptr)
-            copied = true; // Ownership transferred to the system on success.
-        CloseClipboard();
-    }
-    if (!copied)
-        GlobalFree(handle); // The system never took ownership when any step failed.
-    return copied;
+// macOS：PostMessageW 要查宿主窗口表，只能在主线程用；后台线程（识别结果回调）经主队列转一次，
+// 到了主线程再确认这个窗口仍是发布出来的那个。
+void PostCardMessage(const std::atomic<HWND> &target, UINT message)
+{
+    HWND hwnd = target.load(std::memory_order_acquire);
+    if (!hwnd)
+        return;
+    msime::mac::PostToMainThread([&target, hwnd, message] {
+        if (target.load(std::memory_order_acquire) == hwnd && IsWindow(hwnd))
+            SendMessageW(hwnd, message, 0, 0);
+    });
 }
 } // namespace
 
@@ -158,65 +148,51 @@ bool VoiceResultCard::init(HINSTANCE instance)
 
     instance_ = instance;
 
-    const HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory_);
+    const HRESULT hr = QuartzCreateFactory(QUARTZ_FACTORY_TYPE_SINGLE_THREADED, &factory_);
     if (FAILED(hr))
     {
         return false;
     }
-    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+    if (FAILED(CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                                    reinterpret_cast<IUnknown **>(&write_factory_))) ||
-        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"zh-cn",
+        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, CORETEXT_FONT_WEIGHT_NORMAL,
+                                                CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, 12.0f, L"zh-cn",
                                                 &title_text_format_)) ||
-        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, kBodyFontSize,
+        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, CORETEXT_FONT_WEIGHT_NORMAL,
+                                                CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, kBodyFontSize,
                                                 L"zh-cn", &body_text_format_)) ||
-        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"zh-cn",
+        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, CORETEXT_FONT_WEIGHT_SEMI_BOLD,
+                                                CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, 13.0f, L"zh-cn",
                                                 &button_text_format_)))
     {
         shutdown();
         return false;
     }
-    title_text_format_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-    title_text_format_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    body_text_format_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-    body_text_format_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    body_text_format_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-    body_text_format_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, kBodyLineStep, 18.5f);
-    button_text_format_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-    button_text_format_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    title_text_format_->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_LEADING);
+    title_text_format_->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
+    body_text_format_->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_CENTER);
+    body_text_format_->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_NEAR);
+    body_text_format_->SetWordWrapping(CORETEXT_WORD_WRAPPING_WRAP);
+    body_text_format_->SetLineSpacing(CORETEXT_LINE_SPACING_METHOD_UNIFORM, kBodyLineStep, 18.5f);
+    button_text_format_->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_LEADING);
+    button_text_format_->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
 
     // Measure the fixed reassurance label once so the check mark and text can be centered as
     // one optical group instead of centering the text alone.
-    IDWriteTextLayout *title_layout = nullptr;
+    CoreTextLayout *title_layout = nullptr;
     if (SUCCEEDED(write_factory_->CreateTextLayout(kTitleText, static_cast<UINT32>(wcslen(kTitleText)),
                                                    title_text_format_, 300.0f, kHeaderHeight, &title_layout)) &&
         title_layout)
     {
-        DWRITE_TEXT_METRICS metrics{};
+        CORETEXT_TEXT_METRICS metrics{};
         if (SUCCEEDED(title_layout->GetMetrics(&metrics)) && metrics.width > 0.0f)
             title_label_width_dip_ = metrics.width;
         title_layout->Release();
     }
 
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = VoiceResultCard::wnd_proc;
-    wc.hInstance = instance_;
-    wc.hbrBackground = nullptr;
-    wc.lpszClassName = kClassName;
-    wc.style = CS_HREDRAW | CS_VREDRAW;
-
-    const ATOM atom = RegisterClassW(&wc);
-    if (atom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-    {
-        shutdown();
-        return false;
-    }
-
-    hwnd_ = CreateWindowExW(                                                 //
+    // macOS：RegisterClassW + CreateWindowExW → msimeui 宿主窗口（非激活 NSPanel，同样的窗口过程）。
+    hwnd_ = msimeui::mac::CreateHostWindow(                                  //
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE, //
-        kClassName,                                                          //
         L"",                                                                 //
         WS_POPUP,                                                            //
         0,                                                                   //
@@ -224,8 +200,7 @@ bool VoiceResultCard::init(HINSTANCE instance)
         static_cast<int>(std::lround(card_width_dip_)),                      //
         static_cast<int>(std::lround(card_height_dip_)),                     //
         nullptr,                                                             //
-        nullptr,                                                             //
-        instance_,                                                           //
+        VoiceResultCard::wnd_proc,                                           //
         this);
 
     if (!hwnd_)
@@ -235,9 +210,9 @@ bool VoiceResultCard::init(HINSTANCE instance)
     }
 
     post_hwnd_.store(hwnd_, std::memory_order_release);
-    SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
-    MARGINS mar = {-1};
-    DwmExtendFrameIntoClientArea(hwnd_, &mar);
+    // SetLayeredWindowAttributes(LWA_ALPHA) → SetHostAlpha；DwmExtendFrameIntoClientArea 不需要（无边框、背景透明）。
+    msimeui::mac::SetHostAlpha(hwnd_, 1.0f);
+    msimeui::mac::SetHostHasShadow(hwnd_, false);
 
     // Adopt any desired state that was updated before init.
     apply_desired_model();
@@ -269,16 +244,14 @@ void VoiceResultCard::set_anchor(const VoiceOverlayAnchor &anchor)
         std::lock_guard<std::mutex> lock(anchor_mutex_);
         anchor_ = anchor;
     }
-    if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-        PostMessageW(hwnd, kAnchorChangedMessage, 0, 0);
+    PostCardMessage(post_hwnd_, kAnchorChangedMessage);
 }
 
 void VoiceResultCard::reset(std::uint64_t session)
 {
     if (model_.reset(session))
     {
-        if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-            PostMessageW(hwnd, kModelChangedMessage, 0, 0);
+        PostCardMessage(post_hwnd_, kModelChangedMessage);
     }
 }
 
@@ -286,8 +259,7 @@ void VoiceResultCard::show(std::uint64_t session, const std::wstring &text)
 {
     if (model_.show(session, text))
     {
-        if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-            PostMessageW(hwnd, kModelChangedMessage, 0, 0);
+        PostCardMessage(post_hwnd_, kModelChangedMessage);
     }
 }
 
@@ -295,8 +267,7 @@ void VoiceResultCard::close()
 {
     if (model_.close())
     {
-        if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-            PostMessageW(hwnd, kModelChangedMessage, 0, 0);
+        PostCardMessage(post_hwnd_, kModelChangedMessage);
     }
 }
 
@@ -331,7 +302,7 @@ LRESULT VoiceResultCard::handle_message(HWND hwnd, UINT message, WPARAM wParam, 
             const UINT width = LOWORD(lParam);
             const UINT height = HIWORD(lParam);
             if (width > 0 && height > 0)
-                render_target_->Resize(D2D1::SizeU(width, height));
+                render_target_->Resize(Quartz::SizeU(width, height));
         }
         return 0;
     case WM_ERASEBKGND:
@@ -355,7 +326,7 @@ LRESULT VoiceResultCard::handle_message(HWND hwnd, UINT message, WPARAM wParam, 
         // Theme/setting updates must show up on the card that is already on screen. A work-area
         // change (taskbar move/autohide) is a layout change too: refresh the saved monitor data,
         // never the foreground monitor. Other setting changes only re-read the theme.
-        if (message == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA)
+        if (message == WM_SETTINGCHANGE && wParam == kSpiSetWorkArea)
         {
             stop_entrance_animation(true);
             refresh_anchor_for_display_change();
@@ -444,7 +415,7 @@ LRESULT VoiceResultCard::handle_message(HWND hwnd, UINT message, WPARAM wParam, 
     case WM_MOUSEWHEEL: {
         if (!card_visible_ || !text_layout_)
             break;
-        DWRITE_TEXT_METRICS metrics{};
+        CORETEXT_TEXT_METRICS metrics{};
         if (FAILED(text_layout_->GetMetrics(&metrics)) || metrics.height <= body_height_dip_)
             break;
         const float max_scroll = metrics.height - body_height_dip_;
@@ -480,10 +451,8 @@ LRESULT VoiceResultCard::handle_message(HWND hwnd, UINT message, WPARAM wParam, 
         }
         break;
     case WM_PAINT: {
-        PAINTSTRUCT ps{};
-        BeginPaint(hwnd, &ps);
+        // macOS：宿主窗口在 drawRect: 里发 WM_PAINT，没有 BeginPaint / EndPaint。
         draw();
-        EndPaint(hwnd, &ps);
         return 0;
     }
     case WM_DESTROY:
@@ -509,11 +478,11 @@ bool VoiceResultCard::ensure_render_target()
     RECT rc{};
     GetClientRect(hwnd_, &rc);
 
-    D2D1_SIZE_U size = D2D1::SizeU(static_cast<UINT>(rc.right - rc.left), static_cast<UINT>(rc.bottom - rc.top));
+    QUARTZ_SIZE_U size = Quartz::SizeU(static_cast<UINT>(rc.right - rc.left), static_cast<UINT>(rc.bottom - rc.top));
     const HRESULT hr = factory_->CreateHwndRenderTarget(
-        D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                                     D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_PREMULTIPLIED)),
-        D2D1::HwndRenderTargetProperties(hwnd_, size), &render_target_);
+        Quartz::RenderTargetProperties(QUARTZ_RENDER_TARGET_TYPE_DEFAULT,
+                                     Quartz::PixelFormat(QUARTZ_FORMAT_UNKNOWN, QUARTZ_ALPHA_MODE_PREMULTIPLIED)),
+        Quartz::HwndRenderTargetProperties(hwnd_, size), &render_target_);
 
     if (FAILED(hr))
     {
@@ -608,7 +577,12 @@ void VoiceResultCard::update_dpi_scale(const VoiceOverlayAnchor &anchor)
     dpi_ = dpi;
     scale_x_ = scale_y_ = static_cast<float>(dpi) / static_cast<float>(kVoiceOverlayDefaultDpi);
     if (render_target_)
-        render_target_->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+    {
+        // macOS：业务坐标是 point（dpi_ 恒为 96 × 缩放 1），渲染目标按物理像素出图，要乘上屏幕的
+        // backing scale（Retina 上 2），否则内容只画在左上四分之一。
+        const float render_dpi = static_cast<float>(dpi_) * static_cast<float>(msimeui::mac::HostBackingScale(hwnd_));
+        render_target_->SetDpi(render_dpi, render_dpi);
+    }
 }
 
 void VoiceResultCard::update_card_geometry(const VoiceOverlayAnchor &anchor, float measured_body_height)
@@ -645,7 +619,7 @@ void VoiceResultCard::update_window_bounds()
     float measured_body_height = kBodyMinHeight;
     if (!displayed_text_.empty() && ensure_text_layout(displayed_text_, body_width))
     {
-        DWRITE_TEXT_METRICS metrics{};
+        CORETEXT_TEXT_METRICS metrics{};
         if (SUCCEEDED(text_layout_->GetMetrics(&metrics)))
             measured_body_height = std::ceil(metrics.height);
     }
@@ -677,12 +651,12 @@ void VoiceResultCard::update_copy_button_rect()
     float text_width = 0.0f;
     if (write_factory_ && button_text_format_)
     {
-        IDWriteTextLayout *layout = nullptr;
+        CoreTextLayout *layout = nullptr;
         if (SUCCEEDED(write_factory_->CreateTextLayout(label, static_cast<UINT32>(wcslen(label)), button_text_format_,
                                                        600.0f, kButtonHeight, &layout)) &&
             layout)
         {
-            DWRITE_TEXT_METRICS metrics{};
+            CORETEXT_TEXT_METRICS metrics{};
             if (SUCCEEDED(layout->GetMetrics(&metrics)))
                 text_width = metrics.width;
             layout->Release();
@@ -739,7 +713,7 @@ void VoiceResultCard::apply_desired_model()
     {
         update_window_bounds();
         card_visible_ = true;
-        SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
+        msimeui::mac::SetHostAlpha(hwnd_, static_cast<float>(255) / 255.0f);
         ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
         start_entrance_animation();
     }
@@ -920,7 +894,7 @@ void VoiceResultCard::start_entrance_animation()
     animation_start_ms_ = GetTickCount64();
     animation_active_ = true;
 
-    SetLayeredWindowAttributes(hwnd_, 0, 0, LWA_ALPHA);
+    msimeui::mac::SetHostAlpha(hwnd_, static_cast<float>(0) / 255.0f);
     SetWindowPos(hwnd_, HWND_TOPMOST, animation_from_rect_.left, animation_from_rect_.top,
                  animation_from_rect_.right - animation_from_rect_.left,
                  animation_from_rect_.bottom - animation_from_rect_.top, SWP_NOACTIVATE);
@@ -929,7 +903,7 @@ void VoiceResultCard::start_entrance_animation()
         // A failed timer would otherwise leave the card stuck at alpha zero forever. Snap to the
         // final opaque position and let the normal paint path take over.
         animation_active_ = false;
-        SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
+        msimeui::mac::SetHostAlpha(hwnd_, static_cast<float>(255) / 255.0f);
         SetWindowPos(hwnd_, HWND_TOPMOST, target_window_rect_.left, target_window_rect_.top,
                      target_window_rect_.right - target_window_rect_.left,
                      target_window_rect_.bottom - target_window_rect_.top, SWP_NOACTIVATE);
@@ -949,7 +923,7 @@ void VoiceResultCard::stop_entrance_animation(bool snap_to_target)
 
     // Every early stop leaves a fully opaque card. Without this, cancelling a fade halfway would
     // strand the window at partial alpha with no timer left to finish it.
-    SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
+    msimeui::mac::SetHostAlpha(hwnd_, static_cast<float>(255) / 255.0f);
 
     if (snap_to_target && (was_active || target_window_rect_.right > target_window_rect_.left))
     {
@@ -996,7 +970,7 @@ void VoiceResultCard::tick_entrance_animation()
         static_cast<int>(std::lround(static_cast<float>(animation_from_rect_.top) +
                                      static_cast<float>(target_window_rect_.top - animation_from_rect_.top) * eased));
 
-    SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>(alpha), LWA_ALPHA);
+    msimeui::mac::SetHostAlpha(hwnd_, static_cast<float>(static_cast<BYTE>(alpha)) / 255.0f);
     SetWindowPos(hwnd_, HWND_TOPMOST, left, top, width, height, SWP_NOACTIVATE);
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -1016,7 +990,7 @@ void VoiceResultCard::hide_card()
     displayed_text_.clear();
     if (hwnd_)
     {
-        SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
+        msimeui::mac::SetHostAlpha(hwnd_, static_cast<float>(255) / 255.0f);
         ShowWindow(hwnd_, SW_HIDE);
     }
 }
@@ -1029,63 +1003,63 @@ void VoiceResultCard::draw_header_check(float center_x, float center_y)
     // The check occupies a 13 DIP icon box but keeps a hairline weight, staying quieter than
     // the primary Copy action.
     const float half = kHeaderIconSize * 0.5f;
-    render_target_->DrawLine(D2D1::Point2F(center_x + half * 0.66f, center_y - half * 0.50f),
-                             D2D1::Point2F(center_x - half * 0.25f, center_y + half * 0.42f), accent_brush_, 1.3f);
-    render_target_->DrawLine(D2D1::Point2F(center_x - half * 0.25f, center_y + half * 0.42f),
-                             D2D1::Point2F(center_x - half * 0.66f, center_y), accent_brush_, 1.3f);
+    render_target_->DrawLine(Quartz::Point2F(center_x + half * 0.66f, center_y - half * 0.50f),
+                             Quartz::Point2F(center_x - half * 0.25f, center_y + half * 0.42f), accent_brush_, 1.3f);
+    render_target_->DrawLine(Quartz::Point2F(center_x - half * 0.25f, center_y + half * 0.42f),
+                             Quartz::Point2F(center_x - half * 0.66f, center_y), accent_brush_, 1.3f);
 }
 
 void VoiceResultCard::draw_close_icon(float center_x, float center_y)
 {
     if (!render_target_)
         return;
-    ID2D1SolidColorBrush *brush = hover_region_ == Region::Close ? text_brush_ : header_text_brush_;
+    QuartzSolidColorBrush *brush = hover_region_ == Region::Close ? text_brush_ : header_text_brush_;
     if (!brush)
         return;
     constexpr float half = kCloseGlyphHalf;
-    render_target_->DrawLine(D2D1::Point2F(center_x - half, center_y - half),
-                             D2D1::Point2F(center_x + half, center_y + half), brush, 1.35f);
-    render_target_->DrawLine(D2D1::Point2F(center_x + half, center_y - half),
-                             D2D1::Point2F(center_x - half, center_y + half), brush, 1.35f);
+    render_target_->DrawLine(Quartz::Point2F(center_x - half, center_y - half),
+                             Quartz::Point2F(center_x + half, center_y + half), brush, 1.35f);
+    render_target_->DrawLine(Quartz::Point2F(center_x + half, center_y - half),
+                             Quartz::Point2F(center_x - half, center_y + half), brush, 1.35f);
 }
 
 void VoiceResultCard::draw_copy_icon(float center_x, float center_y, CopyFeedback feedback)
 {
     if (!render_target_ || !on_primary_brush_)
         return;
-    ID2D1SolidColorBrush *brush = on_primary_brush_;
+    QuartzSolidColorBrush *brush = on_primary_brush_;
 
     if (feedback == CopyFeedback::Copied)
     {
-        render_target_->DrawLine(D2D1::Point2F(center_x - 4.0f, center_y),
-                                 D2D1::Point2F(center_x - 1.2f, center_y + 2.8f), brush, 1.7f);
-        render_target_->DrawLine(D2D1::Point2F(center_x - 1.2f, center_y + 2.8f),
-                                 D2D1::Point2F(center_x + 4.2f, center_y - 3.2f), brush, 1.7f);
+        render_target_->DrawLine(Quartz::Point2F(center_x - 4.0f, center_y),
+                                 Quartz::Point2F(center_x - 1.2f, center_y + 2.8f), brush, 1.7f);
+        render_target_->DrawLine(Quartz::Point2F(center_x - 1.2f, center_y + 2.8f),
+                                 Quartz::Point2F(center_x + 4.2f, center_y - 3.2f), brush, 1.7f);
         return;
     }
     if (feedback == CopyFeedback::Failed)
     {
-        render_target_->DrawLine(D2D1::Point2F(center_x, center_y - 4.4f), D2D1::Point2F(center_x, center_y + 1.3f),
+        render_target_->DrawLine(Quartz::Point2F(center_x, center_y - 4.4f), Quartz::Point2F(center_x, center_y + 1.3f),
                                  brush, 1.6f);
-        render_target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(center_x, center_y + 3.8f), 0.9f, 0.9f), brush);
+        render_target_->FillEllipse(Quartz::Ellipse(Quartz::Point2F(center_x, center_y + 3.8f), 0.9f, 0.9f), brush);
         return;
     }
 
     // Keep the rear sheet open behind the front sheet, matching the design's copy outline.
     // Coordinates and stroke width are DIP, scaled by the existing render target.
     constexpr float stroke = 1.125f;
-    render_target_->DrawLine(D2D1::Point2F(center_x + 1.875f, center_y - 3.125f),
-                             D2D1::Point2F(center_x + 1.875f, center_y - 5.625f), brush, stroke);
-    render_target_->DrawLine(D2D1::Point2F(center_x + 1.875f, center_y - 5.625f),
-                             D2D1::Point2F(center_x - 4.375f, center_y - 5.625f), brush, stroke);
-    render_target_->DrawLine(D2D1::Point2F(center_x - 4.375f, center_y - 5.625f),
-                             D2D1::Point2F(center_x - 5.625f, center_y - 4.375f), brush, stroke);
-    render_target_->DrawLine(D2D1::Point2F(center_x - 5.625f, center_y - 4.375f),
-                             D2D1::Point2F(center_x - 5.625f, center_y + 1.875f), brush, stroke);
-    render_target_->DrawLine(D2D1::Point2F(center_x - 5.625f, center_y + 1.875f),
-                             D2D1::Point2F(center_x - 3.125f, center_y + 1.875f), brush, stroke);
-    const D2D1_ROUNDED_RECT front = D2D1::RoundedRect(
-        D2D1::RectF(center_x - 1.875f, center_y - 1.875f, center_x + 5.625f, center_y + 5.625f), 1.25f, 1.25f);
+    render_target_->DrawLine(Quartz::Point2F(center_x + 1.875f, center_y - 3.125f),
+                             Quartz::Point2F(center_x + 1.875f, center_y - 5.625f), brush, stroke);
+    render_target_->DrawLine(Quartz::Point2F(center_x + 1.875f, center_y - 5.625f),
+                             Quartz::Point2F(center_x - 4.375f, center_y - 5.625f), brush, stroke);
+    render_target_->DrawLine(Quartz::Point2F(center_x - 4.375f, center_y - 5.625f),
+                             Quartz::Point2F(center_x - 5.625f, center_y - 4.375f), brush, stroke);
+    render_target_->DrawLine(Quartz::Point2F(center_x - 5.625f, center_y - 4.375f),
+                             Quartz::Point2F(center_x - 5.625f, center_y + 1.875f), brush, stroke);
+    render_target_->DrawLine(Quartz::Point2F(center_x - 5.625f, center_y + 1.875f),
+                             Quartz::Point2F(center_x - 3.125f, center_y + 1.875f), brush, stroke);
+    const QUARTZ_ROUNDED_RECT front = Quartz::RoundedRect(
+        Quartz::RectF(center_x - 1.875f, center_y - 1.875f, center_x + 5.625f, center_y + 5.625f), 1.25f, 1.25f);
     render_target_->DrawRoundedRectangle(front, brush, stroke);
 }
 
@@ -1102,11 +1076,11 @@ void VoiceResultCard::draw()
         return;
 
     render_target_->BeginDraw();
-    render_target_->SetTransform(D2D1::Matrix3x2F::Identity());
-    render_target_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+    render_target_->SetTransform(Quartz::Matrix3x2F::Identity());
+    render_target_->Clear(Quartz::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
 
-    const D2D1_ROUNDED_RECT panel =
-        D2D1::RoundedRect(D2D1::RectF(0.75f, 0.75f, w - 0.75f, h - 0.75f), kCornerRadius, kCornerRadius);
+    const QUARTZ_ROUNDED_RECT panel =
+        Quartz::RoundedRect(Quartz::RectF(0.75f, 0.75f, w - 0.75f, h - 0.75f), kCornerRadius, kCornerRadius);
     render_target_->FillRoundedRectangle(panel, bg_brush_);
     render_target_->DrawRoundedRectangle(panel, border_brush_, 1.0f);
 
@@ -1122,7 +1096,7 @@ void VoiceResultCard::draw()
         const float title_left = header_group_left + kHeaderIconSize + kHeaderGroupGap;
         render_target_->DrawTextW(
             kTitleText, static_cast<UINT32>(wcslen(kTitleText)), title_text_format_,
-            D2D1::RectF(title_left, kTopPadding, title_left + title_width + 1.0f, kTopPadding + kHeaderHeight),
+            Quartz::RectF(title_left, kTopPadding, title_left + title_width + 1.0f, kTopPadding + kHeaderHeight),
             header_text_brush_);
     }
 
@@ -1130,7 +1104,7 @@ void VoiceResultCard::draw()
     const float close_center_y = (close_button_rect_.top + close_button_rect_.bottom) * 0.5f;
     if (hover_region_ == Region::Close)
     {
-        render_target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(close_center_x, close_center_y), 13.0f, 13.0f),
+        render_target_->FillEllipse(Quartz::Ellipse(Quartz::Point2F(close_center_x, close_center_y), 13.0f, 13.0f),
                                     hover_fill_brush_);
     }
     draw_close_icon(close_center_x, close_center_y);
@@ -1142,11 +1116,11 @@ void VoiceResultCard::draw()
     if (!displayed_text_.empty())
     {
         render_target_->PushAxisAlignedClip(
-            D2D1::RectF(kHorizontalPadding, kBodyTop, w - kHorizontalPadding, body_bottom),
-            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            Quartz::RectF(kHorizontalPadding, kBodyTop, w - kHorizontalPadding, body_bottom),
+            QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE);
         if (ensure_text_layout(displayed_text_, body_width))
         {
-            render_target_->DrawTextLayout(D2D1::Point2F(kHorizontalPadding, kBodyTop - scroll_offset_), text_layout_,
+            render_target_->DrawTextLayout(Quartz::Point2F(kHorizontalPadding, kBodyTop - scroll_offset_), text_layout_,
                                            secondary_text_brush_);
         }
         render_target_->PopAxisAlignedClip();
@@ -1156,9 +1130,9 @@ void VoiceResultCard::draw()
     // feedback label stays optically centered inside the same button.
     const bool copy_hover = hover_region_ == Region::Copy;
     const bool copy_pressed = region_pressed_ && pressed_region_ == Region::Copy;
-    ID2D1SolidColorBrush *fill = (copy_hover || copy_pressed) ? primary_hover_brush_ : primary_fill_brush_;
-    const D2D1_ROUNDED_RECT button = D2D1::RoundedRect(
-        D2D1::RectF(copy_button_rect_.left, copy_button_rect_.top, copy_button_rect_.right, copy_button_rect_.bottom),
+    QuartzSolidColorBrush *fill = (copy_hover || copy_pressed) ? primary_hover_brush_ : primary_fill_brush_;
+    const QUARTZ_ROUNDED_RECT button = Quartz::RoundedRect(
+        Quartz::RectF(copy_button_rect_.left, copy_button_rect_.top, copy_button_rect_.right, copy_button_rect_.bottom),
         kButtonHeight * 0.5f, kButtonHeight * 0.5f);
     if (fill)
         render_target_->FillRoundedRectangle(button, fill);
@@ -1173,14 +1147,14 @@ void VoiceResultCard::draw()
     if (button_text_format_ && on_primary_brush_)
     {
         const wchar_t *label = copy_label();
-        const D2D1_RECT_F label_rect =
-            D2D1::RectF(group_left + kButtonIconSpan + kButtonContentGap, copy_button_rect_.top,
+        const QUARTZ_RECT_F label_rect =
+            Quartz::RectF(group_left + kButtonIconSpan + kButtonContentGap, copy_button_rect_.top,
                         group_left + group_width + 1.0f, copy_button_rect_.bottom);
         render_target_->DrawTextW(label, static_cast<UINT32>(wcslen(label)), button_text_format_, label_rect,
-                                  on_primary_brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                                  on_primary_brush_, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
     }
 
     const HRESULT hr = render_target_->EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET)
+    if (hr == QUARTZERR_RECREATE_TARGET)
         release_render_target();
 }

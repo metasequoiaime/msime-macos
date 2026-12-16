@@ -1,8 +1,8 @@
 #include "msimeui/Animation.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
-#include <windows.h>
 
 namespace msimeui
 {
@@ -24,14 +24,9 @@ float BezierSlope(float a1, float a2, float t)
 
 double NowMs()
 {
-    static const double frequency = [] {
-        LARGE_INTEGER value = {};
-        QueryPerformanceFrequency(&value);
-        return static_cast<double>(value.QuadPart);
-    }();
-    LARGE_INTEGER counter = {};
-    QueryPerformanceCounter(&counter);
-    return static_cast<double>(counter.QuadPart) * 1000.0 / frequency;
+    // 参考实现用 QueryPerformanceCounter；这里是同样单调的 steady_clock。
+    using Clock = std::chrono::steady_clock;
+    return std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count();
 }
 
 float Easing::operator()(float t) const
@@ -144,8 +139,8 @@ float Lerp(float from, float to, float t)
     return from + (to - from) * t;
 }
 
-D2D1_COLOR_F LerpColor(const D2D1_COLOR_F &from, const D2D1_COLOR_F &to, float t)
+QUARTZ_COLOR_F LerpColor(const QUARTZ_COLOR_F &from, const QUARTZ_COLOR_F &to, float t)
 {
-    return D2D1::ColorF(Lerp(from.r, to.r, t), Lerp(from.g, to.g, t), Lerp(from.b, to.b, t), Lerp(from.a, to.a, t));
+    return Quartz::ColorF(Lerp(from.r, to.r, t), Lerp(from.g, to.g, t), Lerp(from.b, to.b, t), Lerp(from.a, to.a, t));
 }
 } // namespace msimeui

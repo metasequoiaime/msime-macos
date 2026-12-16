@@ -4,7 +4,7 @@
 #include "msimeui/Fonts.h"
 #include "msimeui/Window.h"
 
-#include <dwrite_1.h>
+#include "msimeui/apple/CoreTextLayout.h"
 
 #include <algorithm>
 #include <iterator>
@@ -14,7 +14,7 @@ namespace native_settings
 {
 namespace
 {
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 // A paragraph mixing the page font with <code> runs (monospace), for the custom
 // helpcode description. `breakAll` mirrors `word-break: break-all`.
@@ -41,10 +41,10 @@ class RichText : public msimeui::Visual
 
     SizeF Measure(const SizeF &availableSize) override
     {
-        IDWriteTextLayout *layout = Get(availableSize.width);
+        CoreTextLayout *layout = Get(availableSize.width);
         if (!layout)
             return {};
-        DWRITE_TEXT_METRICS metrics{};
+        CORETEXT_TEXT_METRICS metrics{};
         layout->GetMetrics(&metrics);
         return {std::min(std::ceil(metrics.widthIncludingTrailingWhitespace), availableSize.width), metrics.height};
     }
@@ -56,35 +56,35 @@ class RichText : public msimeui::Visual
 
     void Render(msimeui::DeviceResources &dr) override
     {
-        IDWriteTextLayout *layout = Get(bounds_.width);
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        ID2D1SolidColorBrush *brush = target ? dr.GetSolidColorBrush(CurrentPalette().textMuted) : nullptr;
+        CoreTextLayout *layout = Get(bounds_.width);
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        QuartzSolidColorBrush *brush = target ? dr.GetSolidColorBrush(CurrentPalette().textMuted) : nullptr;
         if (layout && brush)
-            target->DrawTextLayout(D2D1::Point2F(bounds_.x, bounds_.y), layout, brush,
-                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            target->DrawTextLayout(Quartz::Point2F(bounds_.x, bounds_.y), layout, brush,
+                                   QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
 
   private:
-    IDWriteTextLayout *Get(float width)
+    CoreTextLayout *Get(float width)
     {
         width = std::max(width, 1.0f);
         if (layout_ && width_ == width)
             return layout_.Get();
         layout_.Reset();
         width_ = width;
-        IDWriteFactory *factory = DWriteFactory();
+        CoreTextFactory *factory = DWriteFactory();
         if (!factory)
             return nullptr;
         if (!format_)
         {
-            if (FAILED(factory->CreateTextFormat(UiFontFamily().c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                                 DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, kFontCaption,
+            if (FAILED(factory->CreateTextFormat(UiFontFamily().c_str(), nullptr, CORETEXT_FONT_WEIGHT_NORMAL,
+                                                 CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, kFontCaption,
                                                  L"zh-cn", format_.GetAddressOf())))
                 return nullptr;
             msimeui::ApplyUiFontFallback(factory, format_.Get());
         }
         std::wstring text;
-        std::vector<DWRITE_TEXT_RANGE> codes;
+        std::vector<CORETEXT_TEXT_RANGE> codes;
         for (const Run &run : runs_)
         {
             if (run.code)
@@ -94,20 +94,20 @@ class RichText : public msimeui::Visual
         if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format_.Get(), width,
                                              100000.0f, layout_.GetAddressOf())))
             return nullptr;
-        layout_->SetWordWrapping(breakAll_ ? DWRITE_WORD_WRAPPING_CHARACTER : DWRITE_WORD_WRAPPING_WRAP);
+        layout_->SetWordWrapping(breakAll_ ? CORETEXT_WORD_WRAPPING_CHARACTER : CORETEXT_WORD_WRAPPING_WRAP);
         // line-height: 1.6, the extra space split above and below each line.
         UINT32 count = 0;
         layout_->GetLineMetrics(nullptr, 0, &count);
-        std::vector<DWRITE_LINE_METRICS> lines(std::max<UINT32>(count, 1));
+        std::vector<CORETEXT_LINE_METRICS> lines(std::max<UINT32>(count, 1));
         layout_->GetLineMetrics(lines.data(), static_cast<UINT32>(lines.size()), &count);
-        const DWRITE_LINE_METRICS &line = lines[0];
+        const CORETEXT_LINE_METRICS &line = lines[0];
         if (count > 0 && line.height > 0.0f)
         {
             const float spacing = kFontCaption * kLineHeightCaption;
-            layout_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, spacing,
+            layout_->SetLineSpacing(CORETEXT_LINE_SPACING_METHOD_UNIFORM, spacing,
                                     line.baseline + (spacing - line.height) * 0.5f);
         }
-        for (const DWRITE_TEXT_RANGE &range : codes)
+        for (const CORETEXT_TEXT_RANGE &range : codes)
             layout_->SetFontFamilyName(L"Consolas", range);
         return layout_.Get();
     }
@@ -115,8 +115,8 @@ class RichText : public msimeui::Visual
     std::vector<Run> runs_;
     bool breakAll_ = false;
     float width_ = -1.0f;
-    ComPtr<IDWriteTextFormat> format_;
-    ComPtr<IDWriteTextLayout> layout_;
+    AppleRef<CoreTextFormat> format_;
+    AppleRef<CoreTextLayout> layout_;
 };
 
 // .helpcode-custom-button: 30px, transparent, muted 12px text, 6px radius.
@@ -322,7 +322,7 @@ class SegmentedChoice : public msimeui::Visual
                 FillSegment(dr, i, segment, p.buttonSecondaryHover);
             if (i > 0)
                 FillRect(dr, {segment.x, bounds_.y, CssBorder(), bounds_.height}, p.border);
-            const D2D1_COLOR_F color = i == selected_ ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f)
+            const QUARTZ_COLOR_F color = i == selected_ ? Quartz::ColorF(1.0f, 1.0f, 1.0f, 1.0f)
                                        : struck_[i]   ? p.textMuted
                                                       : p.text;
             DrawTextInRect(dr, labels_[i], Style(), segment, color, true);
@@ -406,7 +406,7 @@ class SegmentedChoice : public msimeui::Visual
     }
 
     // Rounded only on the outer corners of the box.
-    void FillSegment(msimeui::DeviceResources &dr, size_t index, const RectF &segment, const D2D1_COLOR_F &color)
+    void FillSegment(msimeui::DeviceResources &dr, size_t index, const RectF &segment, const QUARTZ_COLOR_F &color)
     {
         FillRounded(dr, segment, kRadius, color);
         const float half = segment.width * 0.5f;

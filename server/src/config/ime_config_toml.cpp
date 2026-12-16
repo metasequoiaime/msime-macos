@@ -1,6 +1,7 @@
 // config.toml 的文本级原语：保留格式的键值替换与插入、跨行值定位、赋值遍历，以及读文件、原子写文件与解析校验。
 #include "config/ime_config_internal.h"
 #include <Windows.h>
+#include <sys/stat.h>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -64,14 +65,15 @@ size_t FindTomlValueEnd(const std::string &line, size_t value_begin)
 
 size_t FindTomlValueEndInText(const std::string &text, size_t value_begin);
 
+// macOS：FILE_ATTRIBUTE_READONLY 的对应物是属主没有写权限，补上 S_IWUSR。
 void ClearReadOnlyAttribute(const std::filesystem::path &path)
 {
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_READONLY) == 0)
+    struct stat info{};
+    if (::stat(path.c_str(), &info) != 0 || (info.st_mode & S_IWUSR) != 0)
     {
         return;
     }
-    SetFileAttributesW(path.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY);
+    ::chmod(path.c_str(), (info.st_mode & 07777) | S_IWUSR);
 }
 
 // 与 FindTomlValueEnd 相同，但值可以跨行（ai_assistant.prompt 用的是 """ 多行字符串）。

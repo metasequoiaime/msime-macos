@@ -1,5 +1,11 @@
 #pragma once
 
+// macOS：参考实现 server/src/ipc/ipc.h 的对应物。命名管道没有了（见 ipc/inproc_transport.h），
+// 这里保留 server 侧的连接状态（客户端登记、协商结果、激活纪元、焦点令牌）和对外 API：
+// SendToTsf*/Broadcast*/Negotiated*/ActivatePipeClient… 这些函数名与参数与参考实现一致，
+// 其他模块（voice-input、settings/update_check、window/…）照旧调用。改了签名的只有原来带
+// HANDLE 的注册函数（Register*PipeClient / UnregisterPipeClientHandle），见 docs/porting-log.md。
+
 #include "ipc_protocol_limits.h"
 #include "voice_composition_pipe.h"
 
@@ -11,22 +17,59 @@
 
 #include "engine/contracts/windows_ipc.h"
 
+// 参考实现的管道访问掩码与 DACL 生成函数。macOS 上没有命名管道，这两项不再用于创建端点，
+// 但保留为纯函数（协议常量测试仍核对它们的取值）。
+#ifndef FILE_READ_DATA
+#define FILE_READ_DATA 0x0001u
+#endif
+#ifndef FILE_WRITE_DATA
+#define FILE_WRITE_DATA 0x0002u
+#endif
+#ifndef FILE_APPEND_DATA
+#define FILE_APPEND_DATA 0x0004u
+#endif
+#ifndef FILE_CREATE_PIPE_INSTANCE
+#define FILE_CREATE_PIPE_INSTANCE 0x0004u
+#endif
+#ifndef FILE_READ_EA
+#define FILE_READ_EA 0x0008u
+#endif
+#ifndef FILE_WRITE_EA
+#define FILE_WRITE_EA 0x0010u
+#endif
+#ifndef FILE_READ_ATTRIBUTES
+#define FILE_READ_ATTRIBUTES 0x0080u
+#endif
+#ifndef FILE_WRITE_ATTRIBUTES
+#define FILE_WRITE_ATTRIBUTES 0x0100u
+#endif
+#ifndef READ_CONTROL
+#define READ_CONTROL 0x00020000u
+#endif
+#ifndef SYNCHRONIZE
+#define SYNCHRONIZE 0x00100000u
+#endif
+#ifndef STANDARD_RIGHTS_READ
+#define STANDARD_RIGHTS_READ READ_CONTROL
+#endif
+#ifndef STANDARD_RIGHTS_WRITE
+#define STANDARD_RIGHTS_WRITE READ_CONTROL
+#endif
+#ifndef FILE_GENERIC_READ
+#define FILE_GENERIC_READ (STANDARD_RIGHTS_READ | FILE_READ_DATA | FILE_READ_ATTRIBUTES | FILE_READ_EA | SYNCHRONIZE)
+#endif
+#ifndef FILE_GENERIC_WRITE
+#define FILE_GENERIC_WRITE                                                                                             \
+    (STANDARD_RIGHTS_WRITE | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | FILE_APPEND_DATA | SYNCHRONIZE)
+#endif
+
 namespace FanyImeIpc
 {
-// A pipe client only connects and exchanges frames. FILE_CREATE_PIPE_INSTANCE shares its bit with FILE_APPEND_DATA,
-// so plain FILE_GENERIC_WRITE would also let the holder add an instance to a pipe name this server already owns and
-// answer connections in the server's place.
 inline constexpr DWORD kPipeClientAccessMask =
     (FILE_GENERIC_READ | FILE_GENERIC_WRITE) & ~static_cast<DWORD>(FILE_CREATE_PIPE_INSTANCE);
 static_assert(kPipeClientAccessMask == 0x0012019Bu,
               "The connect-only pipe mask must stay equal to the hexadecimal form spelled in the SDDL below");
 
-// The pipe namespace is machine-global and shared across sessions, so a DACL that grants Everyone lets any local
-// account both connect to the server and add instances to its pipe names. The DACL is therefore limited to
-// LocalSystem, the account this server runs as, and app containers, the last of which get connect-only rights so UWP
-// text input still reaches the server. The low mandatory label keeps low integrity and app container hosts able to
-// write to the pipe. Returns an empty string when the owner SID is unknown; the caller must fail pipe creation instead
-// of falling back to a permissive descriptor.
 inline std::wstring BuildPipeSecurityDescriptorSddl(const std::wstring &owner_sid)
 {
     if (owner_sid.empty())
@@ -38,47 +81,12 @@ inline std::wstring BuildPipeSecurityDescriptorSddl(const std::wstring &owner_si
 }
 } // namespace FanyImeIpc
 
+// 参考实现的反向管道缓冲容量。进程内端点不限长度（帧直接排进主线程队列），常量保留以便协议
+// 测试照旧核对「至少能排下这么多帧」的约定。
 inline constexpr DWORD FANY_IME_TO_TSF_PIPE_FRAME_CAPACITY = 64;
 inline constexpr DWORD FANY_IME_TO_TSF_WORKER_PIPE_FRAME_CAPACITY = 32;
-inline HANDLE hPipe = INVALID_HANDLE_VALUE;
-inline HANDLE hToTsfPipe = INVALID_HANDLE_VALUE;
-inline HANDLE hToTsfWorkerThreadPipe = INVALID_HANDLE_VALUE;
-inline HANDLE hAuxPipe = INVALID_HANDLE_VALUE;
-inline HANDLE hTsfDiagnosticPipe = INVALID_HANDLE_VALUE;
-inline HANDLE hVoiceControlPipe = INVALID_HANDLE_VALUE;
-inline bool mainConnected = false;
-inline HANDLE mainPipeThread = NULL;
-inline bool toTsfConnected = false;
-inline bool toTsfWorkerThreadConnected = false;
-inline HANDLE toTsfPipeThread = NULL;
-inline HANDLE toTsfWorkerThreadPipeThread = NULL;
 
-//
-// Events from server to tsf
-//
-inline const std::vector<std::wstring> FANY_IME_EVENT_PIPE_ARRAY = {
-    L"FanyImeTimeToWritePipeEvent",   // Event sent to thread that used to send pipe data to tsf
-    L"FanyImeCancelToWritePipeEvent", // Event sent to thread that used to cancel sending pipe data to tsf
-};
-
-//
-// Event for toTsfWorkerThreadNamedPipe
-//
-inline const std::vector<std::wstring> FANY_IME_EVENT_PIPE_TO_TSF_WORKER_THREAD_ARRAY = {
-    L"SwitchToEn",                   // 0: Switch to EN
-    L"SwitchToCn",                   // 1: Switch to CN
-    L"ToTsfWorkerThreadCancelEvent", // 2: To Tsf Worker Thread Cancel event
-    L"SwitchToPuncEn",               // 3: Switch to Punc EN
-    L"SwitchToPuncCn",               // 4: Switch to Punc CN
-    L"SwitchToFullwidth",            // 5: Switch to Fullwidth
-    L"SwitchToHalfwidth",            // 6: Switch to Halfwidth
-    L"CommitCandidate",              // 7: Commit Candidate
-};
-
-inline std::vector<HANDLE> hEvents(FANY_IME_EVENT_ARRAY.size());
-inline std::vector<HANDLE> hPipeEvents(FANY_IME_EVENT_PIPE_ARRAY.size());
-inline std::vector<HANDLE> hWorkerPipeEvents(FANY_IME_EVENT_PIPE_TO_TSF_WORKER_THREAD_ARRAY.size());
-
+// 当前任务的 Main 帧（参考实现里由管道读线程写、worker 线程在任务开始时覆盖）。只在 worker 线程读写。
 inline FanyImeNamedpipeData namedpipeData;
 
 static_assert(sizeof(FanyImeNamedpipeDataToTsf) * FANY_IME_TO_TSF_PIPE_FRAME_CAPACITY >=
@@ -91,21 +99,6 @@ static_assert(sizeof(FanyImeNamedpipeDataToTsfWorkerThread) * FANY_IME_TO_TSF_WO
 int InitIpc();
 bool NegotiateMainPipeClient(const FanyImeNamedpipeData &hello, uint64_t registration_id);
 int CloseIpc();
-int InitNamedPipe();
-int CloseNamedPipe();
-HANDLE CreateMainNamedPipeInstance();
-HANDLE CreateAuxNamedPipeInstance();
-HANDLE CreateTsfDiagnosticNamedPipeInstance();
-// Session-suffixed statistics channel; the TSF DLL is the only client.
-HANDLE CreateStatsNamedPipeInstance();
-HANDLE CreateVoiceControlNamedPipeInstance();
-HANDLE CreateToTsfNamedPipeInstance();
-HANDLE CreateToTsfWorkerThreadNamedPipeInstance();
-int OpenToTsfNamedPipe();
-int CloseToTsfNamedPipe();
-int OpenToTsfWorkerThreadNamedPipe();
-int CloseToTsfWorkerThreadNamedPipe();
-int CloseAuxNamedPipe();
 int WriteDataToSharedMemory(              //
     const std::wstring &candidate_string, //
     bool write_flag                       //
@@ -120,8 +113,13 @@ int WriteDataToSharedMemory(              //
 */
 int ReadDataFromSharedMemory(UINT read_flag);
 int ReadDataFromNamedPipe(UINT read_flag);
-uint64_t RegisterMainPipeClient(uint64_t client_id, HANDLE pipe);
-uint64_t RegisterToTsfPipeClient(uint64_t client_id, HANDLE pipe);
+
+// 进程内端点注册（对应参考实现 RegisterMainPipeClient / RegisterToTsfPipeClient /
+// RegisterToTsfWorkerThreadPipeClient，原来的 HANDLE 参数换成「这个 client 的 sink」——由
+// FanyImeInproc 按 client_id 找到）。返回注册号，0 表示失败。
+uint64_t RegisterMainPipeClient(uint64_t client_id);
+uint64_t RegisterToTsfPipeClient(uint64_t client_id);
+uint64_t RegisterToTsfWorkerThreadPipeClient(uint64_t client_id);
 // True only when this main-pipe client's versioned hello advertised the
 // optional CompositionRestore capability. Server-to-client replies that older
 // DLLs would reject must be gated on it.
@@ -133,9 +131,6 @@ bool ClientNegotiatedCaretStateIndicator(uint64_t client_id);
 bool ClientNegotiatedTrilingualCycle(uint64_t client_id);
 bool ClientNegotiatedInputStateShortcuts(uint64_t client_id);
 bool ClientNegotiatedTemporaryJapanese(uint64_t client_id);
-uint64_t RegisterToTsfWorkerThreadPipeClient(uint64_t client_id, HANDLE pipe);
-uint64_t BeginPipeClientHandler(HANDLE pipe);
-void EndPipeClientHandler(uint64_t handler_id);
 struct PipeClientActivation
 {
     uint64_t client_id = 0;
@@ -150,8 +145,7 @@ struct PipeClientUnregisterResult
     uint64_t deactivation_epoch = 0;
 };
 
-PipeClientUnregisterResult UnregisterPipeClientHandle(uint64_t client_id, UINT pipe_role, HANDLE pipe,
-                                                      uint64_t registration_id);
+PipeClientUnregisterResult UnregisterPipeClientHandle(uint64_t client_id, UINT pipe_role, uint64_t registration_id);
 bool IsPipeClientRegistrationCurrent(uint64_t client_id, UINT pipe_role, uint64_t registration_id);
 PipeClientActivation ActivatePipeClient(uint64_t client_id, uint64_t main_registration_id,
                                         bool wait_for_reverse_pipe = false, uint64_t focus_token = 0,
@@ -166,14 +160,11 @@ PipeClientActivation GetActivePipeClient();
 bool IsActivePipeClient(uint64_t client_id, uint64_t activation_epoch = 0);
 bool IsPipeActivationCurrent(uint64_t client_id, uint64_t activation_epoch);
 // Whether the focused window's input thread belongs to a TSF client that is still
-// connected. This is the usable "the window being looked at runs this IME"
-// question: ownership (the active client) cannot answer it, because a route-only
-// suspension clears the active client on every focus change inside a host while
-// the TIP stays loaded and keeps its pipes.
+// connected. macOS: whether the IMK controller that owns keyboard focus
+// (FanyImeInproc::SetForegroundClient) is a connected client.
 bool IsForegroundInputThreadConnectedPipeClient();
-// Whether this one client owns the focused window's input thread: its thread, or
-// the thread owning that window's keyboard focus (a child window on an attached
-// input queue). Shared with the pipe routing checks.
+// Whether this one client owns the focused window's input thread. macOS: the
+// controller reported by FanyImeInproc::SetForegroundClient.
 bool PipeClientOwnsForegroundInput(uint64_t client_id);
 void ShutdownPipeClients();
 bool SendToTsfClientViaNamedpipe(uint64_t client_id, uint64_t activation_epoch, UINT msg_type, uint64_t request_id,

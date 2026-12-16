@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <dwrite_1.h>
+#include "msimeui/apple/CoreTextLayout.h"
 #include <vector>
 
 using std::max;
@@ -39,32 +39,32 @@ FLOAT CeilToPixelAlignedDips(FLOAT valueDips, FLOAT dpi)
 }
 } // namespace
 
-BOOL CTextLayout::Initialize(IDWriteFactory *pDWriteFactory)
+BOOL CTextLayout::Initialize(CoreTextFactory *pCoreTextFactory)
 {
-    if (_pDWriteFactory == pDWriteFactory)
+    if (_pCoreTextFactory == pCoreTextFactory)
     {
         return TRUE;
     }
 
-    if (_pDWriteFactory)
+    if (_pCoreTextFactory)
     {
-        _pDWriteFactory->Release();
-        _pDWriteFactory = NULL;
+        _pCoreTextFactory->Release();
+        _pCoreTextFactory = NULL;
     }
 
-    if (!pDWriteFactory)
+    if (!pCoreTextFactory)
     {
         return FALSE;
     }
 
-    _pDWriteFactory = pDWriteFactory;
-    _pDWriteFactory->AddRef();
+    _pCoreTextFactory = pCoreTextFactory;
+    _pCoreTextFactory->AddRef();
     return TRUE;
 }
 
 BOOL CTextLayout::EnsureTextFormat(const LOGFONT *plf, FLOAT dpiY)
 {
-    if (!_pDWriteFactory || !plf)
+    if (!_pCoreTextFactory || !plf)
     {
         return FALSE;
     }
@@ -75,23 +75,23 @@ BOOL CTextLayout::EnsureTextFormat(const LOGFONT *plf, FLOAT dpiY)
         _pTextFormat = NULL;
     }
 
-    // LOGFONT weights use the same 100..900 scale as DirectWrite; FW_DONTCARE means regular.
-    const DWRITE_FONT_WEIGHT fontWeight = plf->lfWeight > FW_DONTCARE
-                                              ? static_cast<DWRITE_FONT_WEIGHT>(std::clamp<LONG>(plf->lfWeight, 1, 999))
-                                              : DWRITE_FONT_WEIGHT_NORMAL;
-    const DWRITE_FONT_STYLE fontStyle = plf->lfItalic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
-    const DWRITE_FONT_STRETCH fontStretch = DWRITE_FONT_STRETCH_NORMAL;
+    // LOGFONT weights use the same 100..900 scale as CoreText; FW_DONTCARE means regular.
+    const CORETEXT_FONT_WEIGHT fontWeight = plf->lfWeight > FW_DONTCARE
+                                              ? static_cast<CORETEXT_FONT_WEIGHT>(std::clamp<LONG>(plf->lfWeight, 1, 999))
+                                              : CORETEXT_FONT_WEIGHT_NORMAL;
+    const CORETEXT_FONT_STYLE fontStyle = plf->lfItalic ? CORETEXT_FONT_STYLE_ITALIC : CORETEXT_FONT_STYLE_NORMAL;
+    const CORETEXT_FONT_STRETCH fontStretch = CORETEXT_FONT_STRETCH_NORMAL;
     const FLOAT fontSize = DipsFromLogFontHeight(plf, dpiY);
 
-    if (FAILED(_pDWriteFactory->CreateTextFormat(plf->lfFaceName, NULL, fontWeight, fontStyle, fontStretch, fontSize,
+    if (FAILED(_pCoreTextFactory->CreateTextFormat(plf->lfFaceName, NULL, fontWeight, fontStyle, fontStretch, fontSize,
                                                  L"", &_pTextFormat)))
     {
         return FALSE;
     }
 
-    _pTextFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-    _pTextFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    _pTextFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    _pTextFormat->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_LEADING);
+    _pTextFormat->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_NEAR);
+    _pTextFormat->SetWordWrapping(CORETEXT_WORD_WRAPPING_NO_WRAP);
     return TRUE;
 }
 
@@ -125,18 +125,18 @@ BOOL CTextLayout::Layout(const WCHAR *psz, UINT nCnt, const LOGFONT *plf, FLOAT 
         usesPlaceholder = TRUE;
     }
 
-    if (FAILED(_pDWriteFactory->CreateTextLayout(layoutText, layoutLength, _pTextFormat, _layoutWidth, 100000.0f,
+    if (FAILED(_pCoreTextFactory->CreateTextLayout(layoutText, layoutLength, _pTextFormat, _layoutWidth, 100000.0f,
                                                  &_pTextLayout)))
     {
         return FALSE;
     }
 
-    _pTextLayout->SetWordWrapping(_singleLine ? DWRITE_WORD_WRAPPING_NO_WRAP : DWRITE_WORD_WRAPPING_WRAP);
+    _pTextLayout->SetWordWrapping(_singleLine ? CORETEXT_WORD_WRAPPING_NO_WRAP : CORETEXT_WORD_WRAPPING_WRAP);
     if (_letterSpacingDips != 0.0f)
     {
-        IDWriteTextLayout1 *pTextLayout1 = NULL;
+        CoreTextLayout1 *pTextLayout1 = NULL;
         if (SUCCEEDED(
-                _pTextLayout->QueryInterface(__uuidof(IDWriteTextLayout1), reinterpret_cast<void **>(&pTextLayout1))))
+                _pTextLayout->QueryInterface(__uuidof(CoreTextLayout1), reinterpret_cast<void **>(&pTextLayout1))))
         {
             pTextLayout1->SetCharacterSpacing(0.0f, _letterSpacingDips, 0.0f, {0, layoutLength});
             pTextLayout1->Release();
@@ -148,15 +148,15 @@ BOOL CTextLayout::Layout(const WCHAR *psz, UINT nCnt, const LOGFONT *plf, FLOAT 
         // GetLineMetrics fills nothing when the buffer is short, so fetch every line.
         UINT32 count = 0;
         _pTextLayout->GetLineMetrics(NULL, 0, &count);
-        std::vector<DWRITE_LINE_METRICS> natural(max(count, 1u));
+        std::vector<CORETEXT_LINE_METRICS> natural(max(count, 1u));
         if (count > 0 && SUCCEEDED(_pTextLayout->GetLineMetrics(natural.data(), count, &count)))
         {
-            _pTextLayout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, _cssLineHeightDips,
+            _pTextLayout->SetLineSpacing(CORETEXT_LINE_SPACING_METHOD_UNIFORM, _cssLineHeightDips,
                                          natural[0].baseline + (_cssLineHeightDips - natural[0].height) * 0.5f);
         }
     }
 
-    DWRITE_TEXT_METRICS textMetrics = {};
+    CORETEXT_TEXT_METRICS textMetrics = {};
     if (FAILED(_pTextLayout->GetMetrics(&textMetrics)))
     {
         Clear();
@@ -174,8 +174,8 @@ BOOL CTextLayout::Layout(const WCHAR *psz, UINT nCnt, const LOGFONT *plf, FLOAT 
         actualLineCount = 1;
     }
 
-    DWRITE_LINE_METRICS *lineMetrics =
-        static_cast<DWRITE_LINE_METRICS *>(LocalAlloc(LPTR, sizeof(DWRITE_LINE_METRICS) * actualLineCount));
+    CORETEXT_LINE_METRICS *lineMetrics =
+        static_cast<CORETEXT_LINE_METRICS *>(LocalAlloc(LPTR, sizeof(CORETEXT_LINE_METRICS) * actualLineCount));
     if (!lineMetrics)
     {
         Clear();
@@ -238,7 +238,7 @@ BOOL CTextLayout::Layout(const WCHAR *psz, UINT nCnt, const LOGFONT *plf, FLOAT 
             {
                 FLOAT hitX = 0.0f;
                 FLOAT hitY = 0.0f;
-                DWRITE_HIT_TEST_METRICS hitMetrics = {};
+                CORETEXT_HIT_TEST_METRICS hitMetrics = {};
                 if (FAILED(_pTextLayout->HitTestTextPosition(textPos + j, FALSE, &hitX, &hitY, &hitMetrics)))
                 {
                     LocalFree(lineMetrics);
@@ -246,7 +246,7 @@ BOOL CTextLayout::Layout(const WCHAR *psz, UINT nCnt, const LOGFONT *plf, FLOAT 
                     return FALSE;
                 }
 
-                D2D1_RECT_F &rc = line.prgCharInfo[j].rc;
+                QUARTZ_RECT_F &rc = line.prgCharInfo[j].rc;
                 rc.left = _paddingLeftDips + hitX;
                 rc.top = (_singleLine ? lineTopDips : _paddingTopDips) + hitY;
                 rc.right = _paddingLeftDips + hitX + hitMetrics.width;
@@ -270,7 +270,7 @@ BOOL CTextLayout::Layout(const WCHAR *psz, UINT nCnt, const LOGFONT *plf, FLOAT 
 
     if (_nLineHeight == 0)
     {
-        _nLineHeight = max(1L, DipsToPixelsY(max(textMetrics.height, 1.0f)));
+        _nLineHeight = max(LONG{1}, DipsToPixelsY(max(textMetrics.height, 1.0f)));
     }
     if (_lineHeightDips == 0.0f)
     {
@@ -294,7 +294,7 @@ BOOL CTextLayout::SetVerticalScroll(FLOAT dips)
     return TRUE;
 }
 
-BOOL CTextLayout::Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UINT nCnt, UINT nSelStart, UINT nSelEnd,
+BOOL CTextLayout::Render(QuartzRenderTarget *pRenderTarget, const WCHAR *psz, UINT nCnt, UINT nSelStart, UINT nSelEnd,
                          const COMPOSITIONRENDERINFO *pCompositionRenderInfo, UINT nCompositionRenderInfo)
 {
     if (!pRenderTarget || !_pTextFormat)
@@ -302,13 +302,13 @@ BOOL CTextLayout::Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UIN
         return FALSE;
     }
 
-    ID2D1SolidColorBrush *pTextBrush = NULL;
-    ID2D1SolidColorBrush *pSelectionBrush = NULL;
-    ID2D1SolidColorBrush *pCaretBrush = NULL;
-    ID2D1SolidColorBrush *pCompositionBrush = NULL;
+    QuartzSolidColorBrush *pTextBrush = NULL;
+    QuartzSolidColorBrush *pSelectionBrush = NULL;
+    QuartzSolidColorBrush *pCaretBrush = NULL;
+    QuartzSolidColorBrush *pCompositionBrush = NULL;
 
-    const D2D1_COLOR_F textColor = _useCustomColors ? _textColor : ToColorF(GetSysColor(COLOR_WINDOWTEXT));
-    const D2D1_COLOR_F selectionColor = _useCustomColors ? _selectionColor : ToColorF(GetSysColor(COLOR_HIGHLIGHT));
+    const QUARTZ_COLOR_F textColor = _useCustomColors ? _textColor : ToColorF(GetSysColor(COLOR_WINDOWTEXT));
+    const QUARTZ_COLOR_F selectionColor = _useCustomColors ? _selectionColor : ToColorF(GetSysColor(COLOR_HIGHLIGHT));
 
     if (FAILED(pRenderTarget->CreateSolidColorBrush(textColor, &pTextBrush)) ||
         FAILED(pRenderTarget->CreateSolidColorBrush(selectionColor, &pSelectionBrush)) ||
@@ -342,12 +342,12 @@ BOOL CTextLayout::Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UIN
 
             if (nSelStartInLine != nSelEndInLine)
             {
-                D2D1_RECT_F selectionRect = {};
+                QUARTZ_RECT_F selectionRect = {};
                 BOOL hasSelectionRect = FALSE;
                 const FLOAT scrollX = _singleLine ? _horizontalScrollDips : 0.0f;
                 for (UINT j = nSelStartInLine; j < nSelEndInLine; j++)
                 {
-                    const D2D1_RECT_F &rc = line.prgCharInfo[j].rc;
+                    const QUARTZ_RECT_F &rc = line.prgCharInfo[j].rc;
                     if (!hasSelectionRect)
                     {
                         selectionRect = rc;
@@ -369,7 +369,7 @@ BOOL CTextLayout::Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UIN
                         selectionRect.top = FloorToPixelAlignedDips(line.top - _verticalScrollDips, _dpiY);
                         selectionRect.bottom = CeilToPixelAlignedDips(line.bottom - _verticalScrollDips, _dpiY);
                     }
-                    pRenderTarget->FillRectangle(D2D1::RectF(selectionRect.left - scrollX, selectionRect.top,
+                    pRenderTarget->FillRectangle(Quartz::RectF(selectionRect.left - scrollX, selectionRect.top,
                                                              selectionRect.right - scrollX, selectionRect.bottom),
                                                  pSelectionBrush);
                 }
@@ -381,8 +381,8 @@ BOOL CTextLayout::Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UIN
     {
         const FLOAT textTop = (_singleLine && _nLineCnt > 0) ? _prgLines[0].top : _paddingTopDips - GetVerticalScroll();
         pRenderTarget->DrawTextLayout(
-            D2D1::Point2F(_paddingLeftDips - (_singleLine ? _horizontalScrollDips : 0.0f), textTop), _pTextLayout,
-            pTextBrush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            Quartz::Point2F(_paddingLeftDips - (_singleLine ? _horizontalScrollDips : 0.0f), textTop), _pTextLayout,
+            pTextBrush, QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
 
     for (UINT i = 0; i < _nLineCnt; i++)
@@ -402,11 +402,11 @@ BOOL CTextLayout::Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UIN
                 if (composition.nEnd < line.nPos + line.nCnt)
                     nCompEndInLine = composition.nEnd - line.nPos;
 
-                D2D1_RECT_F underlineRect = {};
+                QUARTZ_RECT_F underlineRect = {};
                 BOOL hasUnderlineRect = FALSE;
                 for (UINT k = nCompStartInLine; k < nCompEndInLine; k++)
                 {
-                    D2D1_RECT_F rc = line.prgCharInfo[k].rc;
+                    QUARTZ_RECT_F rc = line.prgCharInfo[k].rc;
                     rc.top -= GetVerticalScroll();
                     rc.bottom -= GetVerticalScroll();
 
@@ -415,11 +415,11 @@ BOOL CTextLayout::Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UIN
                         pCompositionBrush->SetColor(GetAttributeColor(&composition.da.crBk, GetSysColor(COLOR_WINDOW)));
                         const FLOAT scrollX = _singleLine ? _horizontalScrollDips : 0.0f;
                         pRenderTarget->FillRectangle(
-                            D2D1::RectF(rc.left - scrollX, rc.top, rc.right - scrollX, rc.bottom), pCompositionBrush);
+                            Quartz::RectF(rc.left - scrollX, rc.top, rc.right - scrollX, rc.bottom), pCompositionBrush);
                     }
 
                     WCHAR ch = psz[line.nPos + k];
-                    D2D1_COLOR_F compositionTextColor =
+                    QUARTZ_COLOR_F compositionTextColor =
                         GetAttributeColor(&composition.da.crText, GetSysColor(COLOR_WINDOWTEXT));
                     if (composition.da.crText.type == TF_CT_NONE)
                     {
@@ -430,8 +430,8 @@ BOOL CTextLayout::Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UIN
                     const FLOAT scrollX = _singleLine ? _horizontalScrollDips : 0.0f;
                     pRenderTarget->DrawTextW(
                         &ch, 1, _pTextFormat,
-                        D2D1::RectF(rc.left - scrollX, rc.top, rc.right - scrollX + PixelsToDipsX(2.0f), rc.bottom),
-                        pCompositionBrush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+                        Quartz::RectF(rc.left - scrollX, rc.top, rc.right - scrollX + PixelsToDipsX(2.0f), rc.bottom),
+                        pCompositionBrush, QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, CORETEXT_MEASURING_MODE_NATURAL);
 
                     if (!hasUnderlineRect)
                     {
@@ -479,7 +479,7 @@ BOOL CTextLayout::Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UIN
         const FLOAT caretLeft = _rcCaret.left - (caretWidth * 0.5f) - PixelsToDipsX(kCaretVisualLeftBiasPixels);
         const FLOAT caretRight = caretLeft + caretWidth;
         pRenderTarget->FillRectangle(
-            D2D1::RectF(caretLeft, _rcCaret.top, max(caretRight, caretLeft + caretWidth), _rcCaret.bottom),
+            Quartz::RectF(caretLeft, _rcCaret.top, max(caretRight, caretLeft + caretWidth), _rcCaret.bottom),
             pCaretBrush);
     }
 
@@ -509,13 +509,13 @@ void CTextLayout::SetInterimCaret(BOOL fSet, UINT nPos)
     }
     else
     {
-        _rcCaret = D2D1::RectF();
+        _rcCaret = Quartz::RectF();
     }
 }
 
 BOOL CTextLayout::RectFromCharPos(UINT nPos, RECT *prc)
 {
-    D2D1_RECT_F rc = {};
+    QUARTZ_RECT_F rc = {};
     if (!RectFromCharPosDips(nPos, &rc))
     {
         memset(prc, 0, sizeof(*prc));
@@ -537,7 +537,7 @@ BOOL CTextLayout::RectFromCharPos(UINT nPos, RECT *prc)
     return TRUE;
 }
 
-BOOL CTextLayout::RectFromCharPosDips(UINT nPos, D2D1_RECT_F *prc)
+BOOL CTextLayout::RectFromCharPosDips(UINT nPos, QUARTZ_RECT_F *prc)
 {
     if (!RectFromCharPosDipsRaw(nPos, prc))
     {
@@ -557,9 +557,9 @@ BOOL CTextLayout::RectFromCharPosDips(UINT nPos, D2D1_RECT_F *prc)
     return TRUE;
 }
 
-BOOL CTextLayout::RectFromCharPosDipsRaw(UINT nPos, D2D1_RECT_F *prc)
+BOOL CTextLayout::RectFromCharPosDipsRaw(UINT nPos, QUARTZ_RECT_F *prc)
 {
-    *prc = D2D1::RectF();
+    *prc = Quartz::RectF();
 
     for (UINT i = 0; i < _nLineCnt; i++)
     {
@@ -614,7 +614,7 @@ UINT CTextLayout::CharPosFromPoint(POINT pt)
     {
         for (UINT j = 0; j < _prgLines[i].nCnt; j++)
         {
-            const D2D1_RECT_F &rc = _prgLines[i].prgCharInfo[j].rc;
+            const QUARTZ_RECT_F &rc = _prgLines[i].prgCharInfo[j].rc;
             if ((dipX >= rc.left) && (dipX < rc.right) && (dipY >= rc.top) && (dipY < rc.bottom))
             {
                 const FLOAT nWidth = _prgLines[i].prgCharInfo[j].GetWidth();
@@ -661,8 +661,8 @@ UINT CTextLayout::InsertionIndexFromPoint(POINT pt)
             return line.nPos;
         }
 
-        const D2D1_RECT_F &first = line.prgCharInfo[0].rc;
-        const D2D1_RECT_F &last = line.prgCharInfo[line.nCnt - 1].rc;
+        const QUARTZ_RECT_F &first = line.prgCharInfo[0].rc;
+        const QUARTZ_RECT_F &last = line.prgCharInfo[line.nCnt - 1].rc;
 
         if (dipX <= first.left)
         {
@@ -676,7 +676,7 @@ UINT CTextLayout::InsertionIndexFromPoint(POINT pt)
 
         for (UINT j = 0; j < line.nCnt; j++)
         {
-            const D2D1_RECT_F &rc = line.prgCharInfo[j].rc;
+            const QUARTZ_RECT_F &rc = line.prgCharInfo[j].rc;
             if (dipX < rc.left)
             {
                 return line.nPos + j;
@@ -709,7 +709,7 @@ UINT CTextLayout::ExactCharPosFromPoint(POINT pt)
     {
         for (UINT j = 0; j < _prgLines[i].nCnt; j++)
         {
-            const D2D1_RECT_F &rc = _prgLines[i].prgCharInfo[j].rc;
+            const QUARTZ_RECT_F &rc = _prgLines[i].prgCharInfo[j].rc;
             if ((dipX >= rc.left) && (dipX < rc.right) && (dipY >= rc.top) && (dipY < rc.bottom))
             {
                 return _prgLines[i].nPos + j;
@@ -741,7 +741,7 @@ void CTextLayout::EnsureCaretVisible(UINT nPos, BOOL vertical)
     if (!_singleLine)
     {
         _horizontalScrollDips = 0.0f;
-        D2D1_RECT_F caret = {};
+        QUARTZ_RECT_F caret = {};
         if (vertical && RectFromCharPosDipsRaw(nPos, &caret))
         {
             // Keep the caret's line inside the content box, as a <textarea> does.
@@ -760,7 +760,7 @@ void CTextLayout::EnsureCaretVisible(UINT nPos, BOOL vertical)
         return;
     }
 
-    D2D1_RECT_F rawCaret = {};
+    QUARTZ_RECT_F rawCaret = {};
     if (!RectFromCharPosDipsRaw(nPos, &rawCaret))
     {
         return;
@@ -844,13 +844,13 @@ LONG CTextLayout::DipsToPixelsY(FLOAT value) const
     return static_cast<LONG>(std::lround(value * _dpiY / 96.0f));
 }
 
-void CTextLayout::DrawUnderline(ID2D1RenderTarget *pRenderTarget, const TF_DISPLAYATTRIBUTE *pda, const D2D1_RECT_F &rc,
+void CTextLayout::DrawUnderline(QuartzRenderTarget *pRenderTarget, const TF_DISPLAYATTRIBUTE *pda, const QUARTZ_RECT_F &rc,
                                 BOOL bClause)
 {
-    ID2D1SolidColorBrush *pBrush = NULL;
+    QuartzSolidColorBrush *pBrush = NULL;
     // A themed TextBox supplies its foreground explicitly. Use that same foreground for the
     // preedit underline so automatic/system TSF colors remain readable on dark surfaces.
-    const D2D1_COLOR_F lineColor =
+    const QUARTZ_COLOR_F lineColor =
         _useCustomColors ? _textColor : GetAttributeColor(&pda->crLine, GetSysColor(COLOR_WINDOWTEXT));
     if (FAILED(pRenderTarget->CreateSolidColorBrush(lineColor, &pBrush)))
     {
@@ -863,7 +863,7 @@ void CTextLayout::DrawUnderline(ID2D1RenderTarget *pRenderTarget, const TF_DISPL
         strokeWidth *= 1.5f;
     }
 
-    // Direct2D centers the stroke on each endpoint. Keep the visible stroke inside the
+    // Quartz centers the stroke on each endpoint. Keep the visible stroke inside the
     // composition bounds by insetting both endpoints by half of the computed stroke width.
     const FLOAT endpointInset = strokeWidth * 0.5f;
     const FLOAT left = static_cast<FLOAT>(rc.left) + endpointInset;
@@ -886,7 +886,7 @@ void CTextLayout::DrawUnderline(ID2D1RenderTarget *pRenderTarget, const TF_DISPL
                 const FLOAT endX = min(x + halfWave, right);
                 const FLOAT y0 = rise ? baseline + amplitude : baseline - amplitude;
                 const FLOAT y1 = rise ? baseline - amplitude : baseline + amplitude;
-                pRenderTarget->DrawLine(D2D1::Point2F(x, y0), D2D1::Point2F(endX, y1), pBrush, strokeWidth);
+                pRenderTarget->DrawLine(Quartz::Point2F(x, y0), Quartz::Point2F(endX, y1), pBrush, strokeWidth);
                 rise = !rise;
                 x = endX;
             }
@@ -900,13 +900,13 @@ void CTextLayout::DrawUnderline(ID2D1RenderTarget *pRenderTarget, const TF_DISPL
             for (FLOAT x = left; x < right; x += segment + gap)
             {
                 const FLOAT endX = min(x + segment, right);
-                pRenderTarget->DrawLine(D2D1::Point2F(x, baseline), D2D1::Point2F(endX, baseline), pBrush, strokeWidth);
+                pRenderTarget->DrawLine(Quartz::Point2F(x, baseline), Quartz::Point2F(endX, baseline), pBrush, strokeWidth);
             }
         }
         break;
     }
     case TF_LS_SOLID:
-        pRenderTarget->DrawLine(D2D1::Point2F(left, baseline), D2D1::Point2F(right, baseline), pBrush, strokeWidth);
+        pRenderTarget->DrawLine(Quartz::Point2F(left, baseline), Quartz::Point2F(right, baseline), pBrush, strokeWidth);
         break;
     case TF_LS_NONE:
     default:
@@ -916,7 +916,7 @@ void CTextLayout::DrawUnderline(ID2D1RenderTarget *pRenderTarget, const TF_DISPL
     pBrush->Release();
 }
 
-D2D1_COLOR_F CTextLayout::GetAttributeColor(const TF_DA_COLOR *pdac, COLORREF fallbackColor)
+QUARTZ_COLOR_F CTextLayout::GetAttributeColor(const TF_DA_COLOR *pdac, COLORREF fallbackColor)
 {
     if (!pdac)
     {
@@ -935,7 +935,7 @@ D2D1_COLOR_F CTextLayout::GetAttributeColor(const TF_DA_COLOR *pdac, COLORREF fa
     }
 }
 
-D2D1_COLOR_F CTextLayout::ToColorF(COLORREF color)
+QUARTZ_COLOR_F CTextLayout::ToColorF(COLORREF color)
 {
-    return D2D1::ColorF(GetRValue(color) / 255.0f, GetGValue(color) / 255.0f, GetBValue(color) / 255.0f, 1.0f);
+    return Quartz::ColorF(GetRValue(color) / 255.0f, GetGValue(color) / 255.0f, GetBValue(color) / 255.0f, 1.0f);
 }

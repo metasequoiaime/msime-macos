@@ -13,18 +13,27 @@
 #include <string>
 #include <fmt/xchar.h>
 #include "utils/window_utils.h"
-#include <dwmapi.h>
 #include "ipc/event_listener.h"
 #include "window_hook.h"
 #include "window/caret_state_indicator.h"
 #include "window/caret_state_indicator_policy.h"
 #include "log/candidate_diag_log.h"
-#include "resource/resource.h"
+#include "window/mac/window_platform_mac.h"
+#include "window/window_bridge_mac.h"
+#include "msimeui/mac/HostWindow.h"
+#include "ime_service.h"
+#include "platform/mac/main_thread.h"
+#include <atomic>
+#include <map>
+#include <mutex>
 #include "window/ime_windows_internal.h"
 
-#pragma comment(lib, "dwmapi.lib")
-
 using namespace ime_windows_detail;
+
+namespace
+{
+constexpr wchar_t kImmersiveColorSet[] = L"ImmersiveColorSet";
+} // namespace
 
 namespace ime_windows_detail
 {
@@ -39,30 +48,33 @@ POINT g_candidate_session_anchor{};
 // seen when switching apps.
 int g_candidate_dpi_change_suppress_count = 0;
 
+// macOS：系统深浅色切换（AppleInterfaceThemeChangedNotification）由 CreateImeWindows 装的观察者转成
+// 同样的 WM_SETTINGCHANGE("ImmersiveColorSet") 发给各个宿主，窗口过程照参考实现处理。
 // WM_SETTINGCHANGE lParam points to "ImmersiveColorSet" when the user flips
 // the Windows app light/dark theme. The presenters own their colors, so they
 // have to be told.
 bool IsSystemLightDarkToggle(UINT message, LPARAM lParam)
 {
     return message == WM_SETTINGCHANGE && lParam != 0 &&
-           lstrcmpiW(reinterpret_cast<LPCWSTR>(lParam), L"ImmersiveColorSet") == 0;
+           std::wcscmp(reinterpret_cast<const wchar_t *>(lParam), kImmersiveColorSet) == 0;
 }
 
 // The small-window hosts start shown but DWM-cloaked, and every hide of the
 // candidate window is a cloak as well: each presenter uncloaks its host when it
 // actually has something to show.
+// macOS：没有 DWM cloak。对应物是「窗口仍 orderFront 着、alpha 为 0、鼠标穿透」（window/mac/window_platform_mac.h），
+// 与 cloak 一样不改变 IsWindowVisible，也不需要窗口重新进入屏幕。
 void SetHostWindowCloaked(HWND hwnd, bool cloaked)
 {
     if (!hwnd)
     {
         return;
     }
-    BOOL value = cloaked ? TRUE : FALSE;
-    const HRESULT hr = DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &value, sizeof(value));
+    WindowPlatform::SetHostCloaked(hwnd, cloaked);
     if (hwnd == ::global_hwnd)
     {
-        CAND_DIAG_LOGF(L"candidate-frame cloak requested={} hr={:#x} actual={} tick={}", cloaked,
-                       static_cast<unsigned>(hr), IsHostWindowCloaked(hwnd), GetTickCount64());
+        CAND_DIAG_LOGF(L"candidate-frame cloak requested={} actual={} tick={}", cloaked, IsHostWindowCloaked(hwnd),
+                       GetTickCount64());
     }
 }
 
@@ -70,55 +82,16 @@ void SetHostWindowCloaked(HWND hwnd, bool cloaked)
 // rect to window enumeration, so the trace has to distinguish the two.
 bool IsHostWindowCloaked(HWND hwnd)
 {
-    DWORD cloaked = 0;
-    if (!hwnd || FAILED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))))
-    {
-        return false;
-    }
-    return cloaked != 0;
+    return hwnd && WindowPlatform::IsHostCloaked(hwnd);
 }
 } // namespace ime_windows_detail
 
 namespace
 {
-// Who cloaked it matters: the app value is ours, while shell/inherited means
-// something outside this process (virtual desktop switch, shell policy) took
-// the toolbar off screen and no amount of ShowWindow will bring it back.
-std::wstring DescribeCloak(DWORD cloaked)
-{
-    if (cloaked == 0)
-    {
-        return L"no";
-    }
-    std::wstring description;
-    if (cloaked & DWM_CLOAKED_APP)
-    {
-        description += L"app,";
-    }
-    if (cloaked & DWM_CLOAKED_SHELL)
-    {
-        description += L"shell,";
-    }
-    if (cloaked & DWM_CLOAKED_INHERITED)
-    {
-        description += L"inherited,";
-    }
-    if (description.empty())
-    {
-        return L"yes(" + std::to_wstring(cloaked) + L")";
-    }
-    description.back() = L')';
-    return L"yes(" + description;
-}
-
 // A host can be fully transparent while every ordinary check says it is fine.
-// Only a handful of things produce that, and none of them are visible from
-// IsWindowVisible: a host still DWM-cloaked is excluded from composition while
-// input routing continues normally, a host parked off every monitor has nowhere
-// to paint, and a host that became layered without its alpha paints nothing at
-// all. The small-window hosts are not layered, so layered attributes only show
-// up here when something set the style behind our back. Record all of them
-// together so a blank window can be attributed instead of guessed at.
+// Record cloak, screen membership and alpha together so a blank window can be
+// attributed instead of guessed at.
+// macOS：没有 DWM 的 cloak 来源与分层窗口属性；记录本模块的 cloak、是否在某块屏幕上与层级。
 std::wstring DescribeHostWindowState(HWND hwnd)
 {
     if (!hwnd)
@@ -130,24 +103,13 @@ std::wstring DescribeHostWindowState(HWND hwnd)
     GetWindowRect(hwnd, &window_rect);
     RECT client_rect{};
     GetClientRect(hwnd, &client_rect);
-
-    DWORD cloaked = 0;
-    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-
-    COLORREF color_key = 0;
-    BYTE alpha = 0;
-    DWORD layered_flags = 0;
     const LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    const bool layered = (ex_style & WS_EX_LAYERED) != 0;
-    const bool layered_ok = layered && GetLayeredWindowAttributes(hwnd, &color_key, &alpha, &layered_flags) != FALSE;
 
-    return fmt::format(L"rect=({},{},{}x{}) client={}x{} on_monitor={} visible={} cloaked={} "
-                       L"layered_attrs={} alpha={} lwa_flags={:#x} ex_layered={} ex_topmost={}",
+    return fmt::format(L"rect=({},{},{}x{}) client={}x{} on_monitor={} visible={} cloaked={} ex_topmost={}",
                        window_rect.left, window_rect.top, window_rect.right - window_rect.left,
                        window_rect.bottom - window_rect.top, client_rect.right, client_rect.bottom,
-                       MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) != nullptr, IsWindowVisible(hwnd) != FALSE,
-                       DescribeCloak(cloaked), !layered ? L"n/a" : (layered_ok ? L"ok" : L"MISSING"),
-                       static_cast<unsigned>(alpha), layered_flags, layered, (ex_style & WS_EX_TOPMOST) != 0);
+                       WindowPlatform::IsRectOnAnyScreen(window_rect), IsWindowVisible(hwnd) != FALSE,
+                       IsHostWindowCloaked(hwnd) ? L"yes" : L"no", (ex_style & WS_EX_TOPMOST) != 0);
 }
 
 } // namespace
@@ -208,130 +170,158 @@ void ApplyConfiguredShuangpinSchema()
 
 LRESULT RegisterCandidateWindowMessage()
 {
-
-    WM_SHOW_MAIN_WINDOW = RegisterWindowMessage(L"WM_SHOW_MAIN_WINDOW");
-    WM_HIDE_MAIN_WINDOW = RegisterWindowMessage(L"WM_HIDE_MAIN_WINDOW");
-    WM_MOVE_CANDIDATE_WINDOW = RegisterWindowMessage(L"WM_MOVE_CANDIDATE_WINDOW");
+    // macOS：没有 RegisterWindowMessage（参考实现靠它在进程间约定消息号）；输入法进程内用固定的私有编号，
+    // 与 defines/defines.h 里 WM_USER + 1xx 的那一段错开。
+    WM_SHOW_MAIN_WINDOW = WM_USER + 0x300;
+    WM_HIDE_MAIN_WINDOW = WM_USER + 0x301;
+    WM_MOVE_CANDIDATE_WINDOW = WM_USER + 0x302;
     return 0;
 }
 
-LRESULT RegisterIMEWindowsClass(WNDCLASSEX &wcex, HINSTANCE hInstance)
+namespace
 {
-    //
-    // 注册窗口类
-    //
-    wcex.cbSize = sizeof(WNDCLASSEX);
-    wcex.style = CS_HREDRAW | CS_VREDRAW;
-    wcex.lpfnWndProc = WndProc;
-    wcex.cbClsExtra = 0;
-    wcex.cbWndExtra = 0;
-    wcex.hInstance = hInstance;
-    wcex.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_IME_ICON));
-    wcex.hIconSm = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_IME_ICON));
-    wcex.hCursor = LoadCursor(NULL, IDC_ARROW);
-    /* We do not need background color, otherwise it will flash when rendering */
-    wcex.hbrBackground = NULL;
-    wcex.lpszMenuName = NULL;
-    wcex.lpszClassName = szWindowClass;
-    wcex.hIconSm = LoadIcon(wcex.hInstance, IDI_APPLICATION);
+// 本模块建的四个宿主是否还活着：ImeWindowPostMessage 可能在任何线程上调用，不能碰 msimeui 的窗口表。
+std::atomic<bool> g_ime_windows_alive{false};
+std::atomic<HWND> g_cand_handle{nullptr};
+std::atomic<HWND> g_menu_handle{nullptr};
+std::atomic<HWND> g_ftb_handle{nullptr};
+std::atomic<HWND> g_caret_state_handle{nullptr};
 
-    if (!RegisterClassEx(&wcex))
+// PeekMessage 的对应物：经 ImeWindowPostMessage 投递、还没执行的消息个数（按窗口 + 消息号）。
+std::mutex g_pending_mutex;
+std::map<std::pair<HWND, UINT>, int> g_pending_posts;
+
+void AdjustPending(HWND hwnd, UINT message, int delta)
+{
+    std::lock_guard lock(g_pending_mutex);
+    int &count = g_pending_posts[{hwnd, message}];
+    count += delta;
+    if (count <= 0)
     {
-#ifdef FANY_DEBUG
-        (void)0;
-#endif
-        return 1;
+        g_pending_posts.erase({hwnd, message});
     }
-    return 0;
 }
 
-int CreateCandidateWindow(HINSTANCE hInstance)
+bool IsImeHostHandle(HWND hwnd)
 {
+    return hwnd != nullptr && (hwnd == g_cand_handle.load() || hwnd == g_menu_handle.load() ||
+                               hwnd == g_ftb_handle.load() || hwnd == g_caret_state_handle.load());
+}
+
+// 随消息转交的堆对象：消息没送到窗口过程（窗口已销毁）时由这里释放。
+void ReleasePostedPayload(UINT message, LPARAM lParam)
+{
+    if (message == WM_SHOW_CARET_STATE)
+        delete reinterpret_cast<CaretStateIndicator::ShowRequest *>(lParam);
+    else if (message == WM_MOVE_CARET_STATE)
+        delete reinterpret_cast<POINT *>(lParam);
+    else if (message == WM_LANGBAR_RIGHTCLICK)
+        delete reinterpret_cast<RECT *>(lParam);
+    else if (message == WM_COMMIT_CANDIDATE_AT)
+        delete reinterpret_cast<std::wstring *>(lParam);
+}
+
+HWND CreateImeHostWindow(DWORD exStyle, const wchar_t *title, int x, int y, int width, int height)
+{
+    // macOS：WS_EX_NOACTIVATE / WS_EX_TOOLWINDOW → 非激活 NSPanel（不抢焦点）；WS_EX_TOPMOST 让它从一开始就在
+    // 弹出菜单层级（参考实现先不置顶、第一次显示时分阶段提到 HWND_TOPMOST，见 small_windows.cpp；那一套仍在，
+    // 只是 macOS 上普通层级的非激活面板会被前台 app 的窗口盖住，所以创建时就给层级）。
+    HWND hwnd = msimeui::mac::CreateHostWindow(exStyle | WS_EX_TOPMOST, title, WS_POPUP, x, y, width, height, nullptr,
+                                               WndProc, nullptr);
+    if (hwnd)
+    {
+        WindowPlatform::ConfigureImeHostPanel(hwnd, false);
+        WindowPlatform::SetHostBaseIgnoresMouse(hwnd, (exStyle & WS_EX_TRANSPARENT) != 0);
+    }
+    return hwnd;
+}
+
+void BroadcastToImeHosts(UINT message, WPARAM wParam, LPARAM lParam)
+{
+    for (HWND hwnd : {::global_hwnd, ::global_hwnd_menu, ::global_hwnd_ftb, ::global_hwnd_caret_state})
+    {
+        if (hwnd && IsWindow(hwnd))
+        {
+            SendMessageW(hwnd, message, wParam, lParam);
+        }
+    }
+}
+
+// 参考实现 CreateCandidateWindow 里建窗之后的部分（定时器、钩子），拆出来给 CreateImeWindows 用。
+void StartImeWindowServices(HWND hwnd_cand, HWND hwnd_ftb)
+{
+    /* 监听文本配置文件变化，并同步到运行中的候选框。Settings 已是独立进程。 */
+    SetTimer(hwnd_cand, TIMER_ID_CONFIG_SYNC, 300, nullptr);
+
+    /* floating toolbar：再确认一次落在主屏右下角 */
+    SetTimer(hwnd_ftb, TIMER_ID_PLACE_FTB, 200, nullptr);
+
+    //
+    // 注册一下全局钩子
+    //
+    // macOS：低级键盘钩子 → 已获辅助功能授权时的 CGEventTap（window_hook.cpp）；Caps Lock 直接读系统状态。
+    InitServerCapsLockState();
+    InstallServerKeyboardHook();
+
+    // macOS：SetWinEventHook(EVENT_SYSTEM_FOREGROUND) → NSWorkspace 的「app 被激活」通知。
+    WindowPlatform::StartForegroundObserver([] { OnForegroundApplicationChanged(); });
+    // WM_SETTINGCHANGE("ImmersiveColorSet") / WM_DISPLAYCHANGE 的来源。
+    WindowPlatform::StartSystemObservers(
+        [] { BroadcastToImeHosts(WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(kImmersiveColorSet)); },
+        [] { BroadcastToImeHosts(WM_DISPLAYCHANGE, 0, 0); });
+
+    // UIPI filters this hook for windows of higher integrity, so a focused Task
+    // Manager or an elevated console never reports a foreground change. Poll as
+    // the fallback; the event above stays the fast path for everything else.
+    // macOS：通知不会漏，但轮询顺带覆盖「同一 app 换了前台窗口」与 Caps Lock 的变化（window_hook.cpp）。
+    if (::global_hwnd_ftb && IsWindow(::global_hwnd_ftb))
+    {
+        SetTimer(::global_hwnd_ftb, TIMER_ID_FTB_FOREGROUND_POLL, kFloatingToolbarForegroundPollMs, nullptr);
+    }
+}
+} // namespace
+
+bool CreateImeWindows()
+{
+    if (g_ime_windows_alive.load())
+    {
+        return true;
+    }
+    RegisterCandidateWindowMessage();
+
     //
     // 候选框窗口
     // Create on a real monitor and show while DWM-cloaked; the presenter sizes
     // and uncloaks it on the first show.
     //
-#ifndef WS_EX_NOREDIRECTIONBITMAP
-#define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
-#endif
-    DWORD dwExStyle = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    DWORD dwExStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     FLOAT scale = GetForegroundWindowScale();
     const int candWidth = (std::max)(8, static_cast<int>(32 * scale));
     const int candHeight = (std::max)(8, static_cast<int>(32 * scale));
 
-    HWND hwnd_cand = CreateWindowEx( //
-        dwExStyle,                   //
-        szWindowClass,               //
-        lpWindowNameCand,            //
-        WS_POPUP,                    //
-        100,                         //
-        100,                         //
-        candWidth,                   //
-        candHeight,                  //
-        nullptr,                     //
-        nullptr,                     //
-        hInstance,                   //
-        nullptr                      //
-    );                               //
-
+    HWND hwnd_cand = CreateImeHostWindow(dwExStyle, lpWindowNameCand, 100, 100, candWidth, candHeight);
     if (!hwnd_cand)
     {
-#ifdef FANY_DEBUG
-        (void)0;
-#endif
-        return 1;
-    }
-    else
-    {
-        BOOL disableTransitions = TRUE;
-        DwmSetWindowAttribute(hwnd_cand, DWMWA_TRANSITIONS_FORCEDISABLED, &disableTransitions,
-                              sizeof(disableTransitions));
+        return false;
     }
 
     ::global_hwnd = hwnd_cand;
+    g_cand_handle.store(hwnd_cand);
     CandidatePresenter::Instance().Bind(hwnd_cand);
     CAND_DIAG_LOGF(L"candidate host created {}", DescribeCandidateHostState());
-
-    // A client can activate while the pipe server is already listening but this
-    // window does not exist yet, which is the race that leaves the toolbar
-    // hidden after a server restart. The queued message waits for the loop that
-    // starts once the remaining windows are up.
-    FanyNamedPipe::ReplayDeferredClientActivation();
 
     //
     // 任务栏托盘区的菜单窗口
     //
-    // Like the candidate window, the presenter's DirectComposition visual is
-    // the only content. A layered host also kept a GDI redirection surface that
-    // nothing paints: after a resize it could hold stale video memory, which
-    // showed through the transparent shadow margin.
-    dwExStyle = WS_EX_NOREDIRECTIONBITMAP |                   //
-                WS_EX_TOOLWINDOW |                            //
-                WS_EX_NOACTIVATE;                             //
-                                                              // WS_EX_TOPMOST;              //
-    HWND hwnd_menu = CreateWindowEx(                          //
-        dwExStyle,                                            //
-        szWindowClass,                                        //
-        lpWindowNameMenu,                                     //
-        WS_POPUP,                                             //
-        200,                                                  //
-        200,                                                  //
-        static_cast<int>((::MENU_WINDOW_WIDTH)*scale),        //
-        static_cast<int>((::MENU_WINDOW_HEIGHT * 2) * scale), //
-        nullptr,                                              //
-        nullptr,                                              //
-        hInstance,                                            //
-        nullptr                                               //
-    );                                                        //
+    HWND hwnd_menu = CreateImeHostWindow(dwExStyle, lpWindowNameMenu, 200, 200,
+                                         static_cast<int>((::MENU_WINDOW_WIDTH)*scale),
+                                         static_cast<int>((::MENU_WINDOW_HEIGHT * 2) * scale));
     if (!hwnd_menu)
     {
-#ifdef FANY_DEBUG
-        (void)0;
-#endif
-        return 1;
+        return false;
     }
     ::global_hwnd_menu = hwnd_menu;
+    g_menu_handle.store(hwnd_menu);
     TrayMenuPresenter::Instance().Bind(hwnd_menu);
 
     //
@@ -339,12 +329,6 @@ int CreateCandidateWindow(HINSTANCE hInstance)
     //
     ::FTB_WND_WIDTH = ConfiguredFloatingToolbarWidth();
     ::FTB_WND_HEIGHT = ConfiguredFloatingToolbarHeight();
-    // Same as the tray menu: no redirection surface under the composition
-    // visual. The auto-hide fade goes through the presenter's opacity.
-    dwExStyle = WS_EX_NOREDIRECTIONBITMAP | //
-                WS_EX_TOOLWINDOW |          //
-                WS_EX_NOACTIVATE;           //
-                                            // WS_EX_TOPMOST;                               //
     MonitorCoordinates ftbMonitor = GetMainMonitorCoordinates();
     const int ftbShadowWidth = GetConfiguredFloatingToolbarShadow() ? ::FTB_WND_SHADOW_WIDTH : 0;
     const int ftbWidth = static_cast<int>((::FTB_WND_WIDTH + ftbShadowWidth) * scale);
@@ -356,39 +340,41 @@ int CreateCandidateWindow(HINSTANCE hInstance)
     // The caret badge is optional: without its window every post is a no-op,
     // so a creation failure must not take the input windows down with it.
     HWND hwnd_caret_state =
-        CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, szWindowClass,
-                        lpWindowNameCaretState, WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, hInstance, nullptr);
+        CreateImeHostWindow(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                            lpWindowNameCaretState, 0, 0, 1, 1);
     if (hwnd_caret_state)
     {
         ::global_hwnd_caret_state = hwnd_caret_state;
-        SetLayeredWindowAttributes(hwnd_caret_state, 0, 245, LWA_ALPHA);
+        g_caret_state_handle.store(hwnd_caret_state);
+        // SetLayeredWindowAttributes(hwnd, 0, 245, LWA_ALPHA)
+        WindowPlatform::SetHostBaseAlpha(hwnd_caret_state, 245);
         ShowWindow(hwnd_caret_state, SW_HIDE);
     }
 
-    HWND hwnd_ftb = CreateWindowEx( //
-        dwExStyle,                  //
-        szWindowClass,              //
-        lpWindowNameFtb,            //
-        WS_POPUP,                   //
-        ftbX,                       //
-        ftbY,                       //
-        ftbWidth,                   //
-        ftbHeight,                  //
-        nullptr,                    //
-        nullptr,                    //
-        hInstance,                  //
-        nullptr                     //
-    );                              //
+    HWND hwnd_ftb = CreateImeHostWindow(dwExStyle, lpWindowNameFtb, ftbX, ftbY, ftbWidth, ftbHeight);
     if (!hwnd_ftb)
     {
-#ifdef FANY_DEBUG
-        (void)0;
-#endif
-        return 1;
+        return false;
     }
     ::global_hwnd_ftb = hwnd_ftb;
+    g_ftb_handle.store(hwnd_ftb);
+    g_ime_windows_alive.store(true);
     FanyNamedPipe::RegisterStatusSnapshotWindow(hwnd_ftb);
     FloatingToolbarPresenter::Instance().Bind(hwnd_ftb);
+
+    // server-core 的进程内配置通知（参考实现是 PostMessage 给候选窗的 WM_APPLY_IME_CONFIG /
+    // WM_APPLY_IME_INPUT_SCHEME / WM_REFRESH_CHARACTER_SET / WM_CLS_DICT_CACHE）。回调已在主线程上。
+    SetImeServerWindowMessageSink([](UINT message, WPARAM wParam) {
+        if (::global_hwnd && IsWindow(::global_hwnd))
+        {
+            SendMessageW(::global_hwnd, message, wParam, 0);
+        }
+    });
+
+    // A client can activate while the pipe server is already listening but this
+    // window does not exist yet, which is the race that leaves the toolbar
+    // hidden after a server restart. (macOS：main.cpp 在 CreateImeWindows 之后调
+    // ReplayDeferredClientActivation。)
 
     // Cloaked show: the hosts are on a real monitor but invisible to the user
     // until their presenters uncloak them.
@@ -398,57 +384,72 @@ int CreateCandidateWindow(HINSTANCE hInstance)
     ApplyConfiguredFloatingToolbarVisibility(L"startup");
     UpdateWindow(hwnd_ftb);
 
-    /* 监听文本配置文件变化，并同步到运行中的候选框。Settings 已是独立进程。 */
-    SetTimer(hwnd_cand, TIMER_ID_CONFIG_SYNC, 300, nullptr);
+    StartImeWindowServices(hwnd_cand, hwnd_ftb);
+    return true;
+}
 
-    /* floating toolbar：再确认一次落在主屏右下角 */
-    SetTimer(hwnd_ftb, TIMER_ID_PLACE_FTB, 200, nullptr);
-
-    //
-    // 注册一下全局钩子
-    //
-    InitServerCapsLockState();
-    g_hHook = SetWindowsHookEx(WH_KEYBOARD_LL, LowLevelKeyboardProc, GetModuleHandle(NULL), 0);
-    if (!g_hHook)
+void DestroyImeWindows()
+{
+    if (!g_ime_windows_alive.exchange(false))
     {
-#ifdef FANY_DEBUG
-        (void)0;
-#endif
-        return 1;
+        return;
     }
-#ifdef FANY_DEBUG
-    (void)0;
-#endif
-
-    // The hook lives for the whole process; nothing ever unhooks it, so the handle is not kept.
-    SetWinEventHook(                 //
-        EVENT_SYSTEM_FOREGROUND,     //
-        EVENT_OBJECT_LOCATIONCHANGE, //
-        nullptr,                     //
-        WinEventProc,                //
-        0,                           //
-        0,                           //
-        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-
-    // UIPI filters this hook for windows of higher integrity, so a focused Task
-    // Manager or an elevated console never reports a foreground change. Poll as
-    // the fallback; the event above stays the fast path for everything else.
-    if (::global_hwnd_ftb && IsWindow(::global_hwnd_ftb))
+    SetImeServerWindowMessageSink({});
+    UninstallServerKeyboardHook();
+    WindowPlatform::StopGlobalMouseDownMonitor();
+    WindowPlatform::StopForegroundObserver();
+    WindowPlatform::StopSystemObservers();
+    const HWND hosts[] = {::global_hwnd_caret_state, ::global_hwnd_menu, ::global_hwnd_ftb, ::global_hwnd};
+    g_cand_handle.store(nullptr);
+    g_menu_handle.store(nullptr);
+    g_ftb_handle.store(nullptr);
+    g_caret_state_handle.store(nullptr);
+    for (HWND hwnd : hosts)
     {
-        SetTimer(::global_hwnd_ftb, TIMER_ID_FTB_FOREGROUND_POLL, kFloatingToolbarForegroundPollMs, nullptr);
+        if (hwnd && IsWindow(hwnd))
+        {
+            ShowWindow(hwnd, SW_HIDE);
+        }
     }
+    ::is_global_wnd_cand_shown = false;
+    Global::SetCandidateWindowRenderedVisible(false);
+    // presenter 是进程级单例，持有这些宿主；不销毁宿主窗口，只把它们藏起来并断开全局句柄（StopImeService 之后
+    // 进程马上退出，或下一次 StartImeService 不会再建一套）。
+    ::global_hwnd = nullptr;
+    ::global_hwnd_menu = nullptr;
+    ::global_hwnd_ftb = nullptr;
+    ::global_hwnd_caret_state = nullptr;
+}
 
-    MSG msg;
-    while (GetMessage(&msg, NULL, 0, 0))
+BOOL ImeWindowPostMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == 0 || !g_ime_windows_alive.load() || !IsImeHostHandle(hwnd))
     {
-        TranslateMessage(&msg);
-        DispatchMessage(&msg);
+        return FALSE;
     }
+    AdjustPending(hwnd, message, +1);
+    msime::mac::PostToMainThread([hwnd, message, wParam, lParam] {
+        AdjustPending(hwnd, message, -1);
+        if (!g_ime_windows_alive.load() || !IsImeHostHandle(hwnd) || !IsWindow(hwnd))
+        {
+            ReleasePostedPayload(message, lParam);
+            return;
+        }
+        SendMessageW(hwnd, message, wParam, lParam);
+    });
+    return TRUE;
+}
 
-    /* 卸载钩子 */
-    UnhookWindowsHookEx(g_hHook);
+BOOL ImeWindowIsWindow(HWND hwnd)
+{
+    return g_ime_windows_alive.load() && IsImeHostHandle(hwnd) ? TRUE : FALSE;
+}
 
-    return (int)msg.wParam;
+bool HasPendingImeWindowMessage(HWND hwnd, UINT message)
+{
+    std::lock_guard lock(g_pending_mutex);
+    const auto it = g_pending_posts.find({hwnd, message});
+    return it != g_pending_posts.end() && it->second > 0;
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
@@ -493,18 +494,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     return DefWindowProc(hwnd, message, wParam, lParam);
 }
 
-namespace
-{
-void DiscardPendingCaretStateRequests(HWND hwnd)
-{
-    MSG pending{};
-    while (PeekMessageW(&pending, hwnd, WM_SHOW_CARET_STATE, WM_SHOW_CARET_STATE, PM_REMOVE))
-        delete reinterpret_cast<CaretStateIndicator::ShowRequest *>(pending.lParam);
-    while (PeekMessageW(&pending, hwnd, WM_MOVE_CARET_STATE, WM_MOVE_CARET_STATE, PM_REMOVE))
-        delete reinterpret_cast<POINT *>(pending.lParam);
-}
-} // namespace
-
 LRESULT CALLBACK WndProcCaretStateWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (IsSystemLightDarkToggle(message, lParam))
@@ -521,13 +510,9 @@ LRESULT CALLBACK WndProcCaretStateWindow(HWND hwnd, UINT message, WPARAM wParam,
         return MA_NOACTIVATE;
     case WM_NCHITTEST:
         return HTTRANSPARENT;
-    case WM_PAINT: {
-        PAINTSTRUCT ps{};
-        HDC dc = BeginPaint(hwnd, &ps);
-        CaretStateIndicator::Paint(hwnd, dc);
-        EndPaint(hwnd, &ps);
+    case WM_PAINT:
+        CaretStateIndicator::Paint(hwnd);
         return 0;
-    }
     case WM_TIMER:
         if (CaretStateIndicator::HandleTimer(hwnd, wParam))
         {
@@ -569,8 +554,9 @@ LRESULT CALLBACK WndProcCaretStateWindow(HWND hwnd, UINT message, WPARAM wParam,
         ::is_global_wnd_caret_state_shown = false;
         return 0;
     case WM_NCDESTROY:
+        // macOS：还在路上的 WM_SHOW_CARET_STATE / WM_MOVE_CARET_STATE 由 ImeWindowPostMessage 在发现窗口已不在时
+        // 释放（参考实现在这里用 PeekMessage 取出来删）。
         ::global_hwnd_caret_state = nullptr;
-        DiscardPendingCaretStateRequests(hwnd);
         return DefWindowProc(hwnd, message, wParam, lParam);
     }
     return DefWindowProc(hwnd, message, wParam, lParam);

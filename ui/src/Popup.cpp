@@ -32,7 +32,7 @@ RectF DeflateRectLocal(const RectF &rect, const Thickness &thickness)
 
 void DrawPopupShadow(DeviceResources &deviceResources, const RectF &bounds, float radius)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -55,15 +55,15 @@ void DrawPopupShadow(DeviceResources &deviceResources, const RectF &bounds, floa
     {
         const RectF shadowRect = {bounds.x - layer.spread, bounds.y - layer.spread + layer.offsetY,
                                   bounds.width + layer.spread * 2.0f, bounds.height + layer.spread * 2.0f};
-        const D2D1_COLOR_F shadowColor = D2D1::ColorF(0x000000, layer.alpha);
-        ID2D1SolidColorBrush *shadowBrush = deviceResources.GetSolidColorBrush(shadowColor);
+        const QUARTZ_COLOR_F shadowColor = Quartz::ColorF(0x000000, layer.alpha);
+        QuartzSolidColorBrush *shadowBrush = deviceResources.GetSolidColorBrush(shadowColor);
         if (!shadowBrush)
         {
             continue;
         }
 
-        const auto rounded = D2D1::RoundedRect(
-            D2D1::RectF(shadowRect.x, shadowRect.y, shadowRect.x + shadowRect.width, shadowRect.y + shadowRect.height),
+        const auto rounded = Quartz::RoundedRect(
+            Quartz::RectF(shadowRect.x, shadowRect.y, shadowRect.x + shadowRect.width, shadowRect.y + shadowRect.height),
             radius + layer.spread, radius + layer.spread);
         target->FillRoundedRectangle(rounded, shadowBrush);
     }
@@ -102,13 +102,13 @@ void Popup::SetConstrainToViewport(bool constrainToViewport)
     constrainToViewport_ = constrainToViewport;
 }
 
-void Popup::SetBackgroundFill(const D2D1_COLOR_F &fill)
+void Popup::SetBackgroundFill(const QUARTZ_COLOR_F &fill)
 {
     backgroundFill_ = fill;
     InvalidateVisual();
 }
 
-void Popup::SetBorderColor(const D2D1_COLOR_F &border)
+void Popup::SetBorderColor(const QUARTZ_COLOR_F &border)
 {
     borderColor_ = border;
     InvalidateVisual();
@@ -132,7 +132,7 @@ void Popup::SetShadowPasses(std::vector<ShadowPass> passes)
     InvalidateVisual();
 }
 
-void Popup::SetTopHighlight(const D2D1_COLOR_F &color)
+void Popup::SetTopHighlight(const QUARTZ_COLOR_F &color)
 {
     topHighlight_ = color;
     InvalidateVisual();
@@ -152,7 +152,7 @@ void Popup::BeginAppearAnimation(double durationMs, float fromOffsetY, float fro
 
 void Popup::RenderChrome(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (shadowEnabled_)
     {
         if (shadowPasses_.empty() ||
@@ -165,11 +165,11 @@ void Popup::RenderChrome(DeviceResources &deviceResources)
     FillRoundedRect(deviceResources, bounds_, cornerRadius_, backgroundFill_, borderColor_, 1.0f);
     if (topHighlight_.a > 0.0f)
     {
-        if (ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(topHighlight_))
+        if (QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(topHighlight_))
         {
             const float inset = std::max(cornerRadius_ - 1.0f, 1.0f);
             target->FillRectangle(
-                D2D1::RectF(bounds_.x + inset, bounds_.y + 1.0f, bounds_.x + bounds_.width - inset, bounds_.y + 2.0f),
+                Quartz::RectF(bounds_.x + inset, bounds_.y + 1.0f, bounds_.x + bounds_.width - inset, bounds_.y + 2.0f),
                 brush);
         }
     }
@@ -198,7 +198,7 @@ void Popup::Arrange(const RectF &finalRect)
 
 void Popup::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -220,7 +220,7 @@ void Popup::Render(DeviceResources &deviceResources)
     }
 
     const bool animating = progress < 1.0f;
-    D2D1_MATRIX_3X2_F previous = D2D1::Matrix3x2F::Identity();
+    QUARTZ_MATRIX_3X2_F previous = Quartz::Matrix3x2F::Identity();
     if (animating)
     {
         if (!layer_ || layerTarget_.Get() != target)
@@ -233,12 +233,12 @@ void Popup::Render(DeviceResources &deviceResources)
         const float scale = Lerp(appearScale_, 1.0f, progress);
         const float centerX = bounds_.x + bounds_.width * 0.5f;
         const float centerY = bounds_.y + bounds_.height * 0.5f;
-        target->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, D2D1::Point2F(centerX, centerY)) *
-                             D2D1::Matrix3x2F::Translation(0.0f, appearOffsetY_ * (1.0f - progress)) * previous);
+        target->SetTransform(Quartz::Matrix3x2F::Scale(scale, scale, Quartz::Point2F(centerX, centerY)) *
+                             Quartz::Matrix3x2F::Translation(0.0f, appearOffsetY_ * (1.0f - progress)) * previous);
         if (layer_)
         {
-            target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                                    D2D1::IdentityMatrix(), progress),
+            target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), nullptr, QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                    Quartz::IdentityMatrix(), progress),
                               layer_.Get());
         }
     }

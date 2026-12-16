@@ -30,9 +30,9 @@ class CandidateExpandToggle : public msimeui::Visual
         float glyphWidth = 8.0f;
         float strokeWidth = 1.3f;
         float cornerRadius = 3.0f;
-        D2D1_COLOR_F glyphColor = D2D1::ColorF(0xE9E8E8, 0.8f);
-        D2D1_COLOR_F hoverFill = D2D1::ColorF(0x414141);
-        D2D1_COLOR_F pressedFill = D2D1::ColorF(0x353535);
+        QUARTZ_COLOR_F glyphColor = Quartz::ColorF(0xE9E8E8, 0.8f);
+        QUARTZ_COLOR_F hoverFill = Quartz::ColorF(0x414141);
+        QUARTZ_COLOR_F pressedFill = Quartz::ColorF(0x353535);
     };
 
     void SetAppearance(const Appearance &appearance);

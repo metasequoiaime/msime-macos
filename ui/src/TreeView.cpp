@@ -90,14 +90,14 @@ void TreeView::Arrange(const RectF &finalRect)
 
 void TreeView::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
-    IDWriteFactory *factory = deviceResources.GetDWriteFactory();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
+    CoreTextFactory *factory = deviceResources.GetCoreTextFactory();
     if (!target || !factory)
     {
         return;
     }
 
-    ID2D1SolidColorBrush *lineBrush = deviceResources.GetSolidColorBrush(D2D1::ColorF(0xCBD5E1));
+    QuartzSolidColorBrush *lineBrush = deviceResources.GetSolidColorBrush(Quartz::ColorF(0xCBD5E1));
     if (!lineBrush)
     {
         return;
@@ -109,15 +109,15 @@ void TreeView::Render(DeviceResources &deviceResources)
         const bool selected = entry.node == selectedNode_;
         const bool pressed = pressed_ && entry.node == pressedNode_;
         FillRoundedRect(deviceResources, entry.rowRect, kListItemCornerRadius,
-                        pressed ? D2D1::ColorF(0xDBEAFE) : (selected ? D2D1::ColorF(0xEFF6FF) : D2D1::ColorF(0xFFFFFF)),
-                        selected ? D2D1::ColorF(0x60A5FA) : D2D1::ColorF(0xD6DCE5), selected || focused_ ? 2.0f : 1.0f);
+                        pressed ? Quartz::ColorF(0xDBEAFE) : (selected ? Quartz::ColorF(0xEFF6FF) : Quartz::ColorF(0xFFFFFF)),
+                        selected ? Quartz::ColorF(0x60A5FA) : Quartz::ColorF(0xD6DCE5), selected || focused_ ? 2.0f : 1.0f);
 
         const float rowTop = entry.rowRect.y - 3.0f;
         const float rowBottom = entry.rowRect.y + entry.rowRect.height + 3.0f;
         for (size_t ancestorDepth = 0; ancestorDepth < entry.depth; ++ancestorDepth)
         {
             const float guideX = bounds_.x + kTreeGuideLineOffset + static_cast<float>(ancestorDepth) * kTreeIndent;
-            target->DrawLine(D2D1::Point2F(guideX, rowTop), D2D1::Point2F(guideX, rowBottom), lineBrush, 1.2f);
+            target->DrawLine(Quartz::Point2F(guideX, rowTop), Quartz::Point2F(guideX, rowBottom), lineBrush, 1.2f);
         }
 
         if (entry.node->expanded && !entry.node->children.empty())
@@ -138,7 +138,7 @@ void TreeView::Render(DeviceResources &deviceResources)
                 const float guideTop = entry.expanderRect.y + entry.expanderRect.height * 0.5f + 6.0f;
                 const float guideBottom = visibleNodes_[lastDescendantIndex].rowRect.y +
                                           visibleNodes_[lastDescendantIndex].rowRect.height + 3.0f;
-                target->DrawLine(D2D1::Point2F(guideX, guideTop), D2D1::Point2F(guideX, guideBottom), lineBrush, 1.2f);
+                target->DrawLine(Quartz::Point2F(guideX, guideTop), Quartz::Point2F(guideX, guideBottom), lineBrush, 1.2f);
             }
         }
 
@@ -149,16 +149,16 @@ void TreeView::Render(DeviceResources &deviceResources)
             const float centerY = entry.expanderRect.y + entry.expanderRect.height * 0.5f;
             if (entry.node->expanded)
             {
-                target->DrawLine(D2D1::Point2F(centerX - 4.0f, centerY - 1.0f), D2D1::Point2F(centerX, centerY + 3.0f),
+                target->DrawLine(Quartz::Point2F(centerX - 4.0f, centerY - 1.0f), Quartz::Point2F(centerX, centerY + 3.0f),
                                  lineBrush, 1.8f);
-                target->DrawLine(D2D1::Point2F(centerX, centerY + 3.0f), D2D1::Point2F(centerX + 4.0f, centerY - 1.0f),
+                target->DrawLine(Quartz::Point2F(centerX, centerY + 3.0f), Quartz::Point2F(centerX + 4.0f, centerY - 1.0f),
                                  lineBrush, 1.8f);
             }
             else
             {
-                target->DrawLine(D2D1::Point2F(centerX - 2.0f, centerY - 4.0f), D2D1::Point2F(centerX + 2.0f, centerY),
+                target->DrawLine(Quartz::Point2F(centerX - 2.0f, centerY - 4.0f), Quartz::Point2F(centerX + 2.0f, centerY),
                                  lineBrush, 1.8f);
-                target->DrawLine(D2D1::Point2F(centerX + 2.0f, centerY), D2D1::Point2F(centerX - 2.0f, centerY + 4.0f),
+                target->DrawLine(Quartz::Point2F(centerX + 2.0f, centerY), Quartz::Point2F(centerX - 2.0f, centerY + 4.0f),
                                  lineBrush, 1.8f);
             }
         }
@@ -171,33 +171,33 @@ void TreeView::Render(DeviceResources &deviceResources)
         if (entry.fontFamily != theme.uiFontFamily || entry.titleWidth != titleRect.width)
         {
             entry.titleLayout = CreateCachedTextLayout(factory, theme.uiFontFamily, entry.node->title, 15.0f,
-                                                       DWRITE_FONT_WEIGHT_SEMI_BOLD, std::max(titleRect.width, 1.0f),
-                                                       std::max(titleRect.height, 1.0f), DWRITE_TEXT_ALIGNMENT_LEADING,
-                                                       DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_WORD_WRAPPING_NO_WRAP);
+                                                       CORETEXT_FONT_WEIGHT_SEMI_BOLD, std::max(titleRect.width, 1.0f),
+                                                       std::max(titleRect.height, 1.0f), CORETEXT_TEXT_ALIGNMENT_LEADING,
+                                                       CORETEXT_PARAGRAPH_ALIGNMENT_NEAR, CORETEXT_WORD_WRAPPING_NO_WRAP);
             entry.titleWidth = titleRect.width;
             entry.fontFamily = theme.uiFontFamily;
         }
         if (entry.fontFamily != theme.uiFontFamily || entry.subtitleWidth != subtitleRect.width)
         {
             entry.subtitleLayout = CreateCachedTextLayout(
-                factory, theme.uiFontFamily, entry.node->subtitle, 13.0f, DWRITE_FONT_WEIGHT_NORMAL,
-                std::max(subtitleRect.width, 1.0f), std::max(subtitleRect.height, 1.0f), DWRITE_TEXT_ALIGNMENT_LEADING,
-                DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_WORD_WRAPPING_NO_WRAP);
+                factory, theme.uiFontFamily, entry.node->subtitle, 13.0f, CORETEXT_FONT_WEIGHT_NORMAL,
+                std::max(subtitleRect.width, 1.0f), std::max(subtitleRect.height, 1.0f), CORETEXT_TEXT_ALIGNMENT_LEADING,
+                CORETEXT_PARAGRAPH_ALIGNMENT_NEAR, CORETEXT_WORD_WRAPPING_NO_WRAP);
             entry.subtitleWidth = subtitleRect.width;
             entry.fontFamily = theme.uiFontFamily;
         }
 
-        ID2D1SolidColorBrush *titleBrush = deviceResources.GetSolidColorBrush(D2D1::ColorF(0x0F172A));
-        ID2D1SolidColorBrush *subtitleBrush = deviceResources.GetSolidColorBrush(D2D1::ColorF(0x64748B));
+        QuartzSolidColorBrush *titleBrush = deviceResources.GetSolidColorBrush(Quartz::ColorF(0x0F172A));
+        QuartzSolidColorBrush *subtitleBrush = deviceResources.GetSolidColorBrush(Quartz::ColorF(0x64748B));
         if (entry.titleLayout && titleBrush)
         {
-            target->DrawTextLayout(D2D1::Point2F(titleRect.x, titleRect.y), entry.titleLayout.Get(), titleBrush,
-                                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            target->DrawTextLayout(Quartz::Point2F(titleRect.x, titleRect.y), entry.titleLayout.Get(), titleBrush,
+                                   QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
         }
         if (entry.subtitleLayout && subtitleBrush)
         {
-            target->DrawTextLayout(D2D1::Point2F(subtitleRect.x, subtitleRect.y), entry.subtitleLayout.Get(),
-                                   subtitleBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            target->DrawTextLayout(Quartz::Point2F(subtitleRect.x, subtitleRect.y), entry.subtitleLayout.Get(),
+                                   subtitleBrush, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
 }

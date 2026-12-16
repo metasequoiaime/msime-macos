@@ -1,7 +1,6 @@
 #include "cue_player.h"
 #include "miniaudio.h"
-
-#include <windows.h>
+#include "string_convert.h"
 
 #include <cstdio>
 
@@ -147,27 +146,6 @@ bool CuePlayer::play_sound(ma_sound *sound, bool loaded_flag, const char *label)
 
 std::string CuePlayer::wstring_to_utf8(const std::wstring &wstr) const
 {
-    if (wstr.empty())
-    {
-        return std::string();
-    }
-
-    const int needed = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, nullptr, 0, nullptr, nullptr);
-    if (needed <= 0)
-    {
-        return std::string();
-    }
-
-    std::string out(static_cast<size_t>(needed), '\0');
-    const int converted = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, out.data(), needed, nullptr, nullptr);
-    if (converted <= 0)
-    {
-        return std::string();
-    }
-
-    if (!out.empty() && out.back() == '\0')
-    {
-        out.pop_back();
-    }
-    return out;
+    // macOS: std::wstring is UTF-32; the shared converter replaces invalid code points.
+    return msime::text::WideToUtf8(wstr);
 }

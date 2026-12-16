@@ -5,9 +5,9 @@
 #include "msimeui/Types.h"
 
 #include <cwchar>
-#include <d2d1.h>
-#include <dwrite.h>
-#include <wrl/client.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/apple/AppleRef.h"
 
 namespace msimeui
 {
@@ -39,9 +39,9 @@ constexpr TabIcon kTabIcons[] = {
 static_assert(sizeof(kTabIcons) / sizeof(kTabIcons[0]) == static_cast<size_t>(EmojiPanelIcons::Tab::Count),
               "tab icon table must cover every tab");
 
-D2D1_COLOR_F IconFillColor(bool lightTheme)
+QUARTZ_COLOR_F IconFillColor(bool lightTheme)
 {
-    return lightTheme ? D2D1::ColorF(0x686873) : D2D1::ColorF(1.0f, 1.0f, 1.0f);
+    return lightTheme ? Quartz::ColorF(0x686873) : Quartz::ColorF(1.0f, 1.0f, 1.0f);
 }
 } // namespace
 
@@ -57,13 +57,13 @@ bool EmojiPanelIcons::DrawTabIcon(DeviceResources &resources, Tab tab, const Rec
     const IconGlyph resolved = ResolveIconGlyph(icon.codepoint);
     const bool useGlyph = resolved.family != nullptr;
 
-    ID2D1RenderTarget *target = resources.GetRenderTarget();
-    IDWriteFactory *factory = resources.GetDWriteFactory();
-    IDWriteTextFormat *format = resources.GetTextFormat(
+    QuartzRenderTarget *target = resources.GetRenderTarget();
+    CoreTextFactory *factory = resources.GetCoreTextFactory();
+    CoreTextFormat *format = resources.GetTextFormat(
         useGlyph ? resolved.family : UiFontFamily(), useGlyph ? kIconFontSize : kFallbackFontSize,
-        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-        DWRITE_WORD_WRAPPING_NO_WRAP);
-    ID2D1SolidColorBrush *brush = resources.GetSolidColorBrush(IconFillColor(lightTheme));
+        CORETEXT_FONT_WEIGHT_NORMAL, CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+        CORETEXT_WORD_WRAPPING_NO_WRAP);
+    QuartzSolidColorBrush *brush = resources.GetSolidColorBrush(IconFillColor(lightTheme));
     if (!target || !factory || !format || !brush)
     {
         return false;
@@ -72,13 +72,13 @@ bool EmojiPanelIcons::DrawTabIcon(DeviceResources &resources, Tab tab, const Rec
     const wchar_t glyph[] = {resolved.codepoint, L'\0'};
     const wchar_t *text = useGlyph ? glyph : icon.fallbackText;
     const UINT32 length = static_cast<UINT32>(std::wcslen(text));
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(text, length, format, designRect.width, designRect.height, &layout)))
     {
         return false;
     }
 
-    target->DrawTextLayout(D2D1::Point2F(designRect.x, designRect.y), layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    target->DrawTextLayout(Quartz::Point2F(designRect.x, designRect.y), layout.Get(), brush, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
     return true;
 }
 } // namespace msimeui

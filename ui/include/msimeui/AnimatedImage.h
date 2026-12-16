@@ -1,6 +1,6 @@
 #pragma once
 
-#include <wincodec.h>
+#include "msimeui/apple/ImageIODecoding.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -53,9 +53,9 @@ struct AnimatedImageLimits
 // BGRA canvas, ready to upload as it is.
 //
 // Animated PNG is decoded per the APNG specification (acTL / fcTL / fdAT): each frame is rebuilt
-// as a standalone PNG and decoded with WIC, then composited honoring dispose_op and blend_op.
-// Animated GIF goes through WIC's multi-frame GIF decoder with the same compositing rules. Any
-// other container that WIC reports as multi-frame (animated WebP when the installed codec exposes
+// as a standalone PNG and decoded with ImageIO, then composited honoring dispose_op and blend_op.
+// Animated GIF goes through ImageIO's multi-frame GIF decoder with the same compositing rules. Any
+// other container that ImageIO reports as multi-frame (animated WebP when the installed codec exposes
 // its frames) is played frame by frame at 100 ms. Malformed or oversized animations fall back to
 // the still first frame; they never fail harder than the still image would.
 class AnimatedImage
@@ -72,13 +72,13 @@ class AnimatedImage
     using Limits = AnimatedImageLimits;
 
     // Returns nothing when not even the still first frame can be decoded.
-    static std::optional<AnimatedImage> DecodeFile(IWICImagingFactory *factory, const std::wstring &filePath,
+    static std::optional<AnimatedImage> DecodeFile(ImageIOImagingFactory *factory, const std::wstring &filePath,
                                                    const Limits &limits = Limits());
-    static std::optional<AnimatedImage> DecodeMemory(IWICImagingFactory *factory, const uint8_t *data, size_t size,
+    static std::optional<AnimatedImage> DecodeMemory(ImageIOImagingFactory *factory, const uint8_t *data, size_t size,
                                                      const Limits &limits = Limits());
     // Cheap check without decoding pixels: true when the file looks like an animation (an APNG
-    // acTL chunk, or a WIC container with more than one frame). Still images can skip DecodeFile.
-    static bool MayBeAnimated(IWICImagingFactory *factory, const std::wstring &filePath);
+    // acTL chunk, or a ImageIO container with more than one frame). Still images can skip DecodeFile.
+    static bool MayBeAnimated(ImageIOImagingFactory *factory, const std::wstring &filePath);
 
     uint32_t Width() const
     {

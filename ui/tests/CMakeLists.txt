@@ -21,9 +21,8 @@ add_executable(${TEST_EXECUTABLE_NAME}
     includes/test_framework.h
 )
 
-# The test sources include their headers as "tests/includes/...", mirroring how
-# server/ lays its tests out.
-target_include_directories(${TEST_EXECUTABLE_NAME} PRIVATE ${CMAKE_SOURCE_DIR})
+# The test sources include their headers as "tests/includes/...": the include root is ui/.
+target_include_directories(${TEST_EXECUTABLE_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_SOURCE_DIR}/../src/tsf)
 target_link_libraries(${TEST_EXECUTABLE_NAME} PRIVATE msimeui)
 
 if(MSVC)

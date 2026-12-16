@@ -292,3 +292,12 @@ void EnqueueStoreUserPhraseTask(const std::string &pinyin, const std::string &wo
 bool ResolveCandidateItem(int one_based_index, WordItem &item);
 bool SendCurrentDataToClient(uint64_t client_id, uint64_t activation_epoch, uint64_t request_id);
 } // namespace FanyNamedPipe
+
+// macOS：ipc 里所有 PostMessage(::global_hwnd…)/IsWindow 调用都经 window/window_bridge_mac.h 的接缝发到
+// server 自己的窗口（见那里的说明）。宏只作用于包含了本头的 ipc/event_listener*.cpp。
+#include "window/window_bridge_mac.h"
+#ifdef PostMessage
+#undef PostMessage
+#endif
+#define PostMessage ImeWindowPostMessage
+#define IsWindow ImeWindowIsWindow

@@ -38,11 +38,16 @@ enum class CandidateUiAction
 };
 
 void WorkerThread();
-void EventListenerLoopThread();
-void AuxPipeEventListenerLoopThread();
-void TsfDiagnosticPipeEventListenerLoopThread();
-void ToTsfPipeEventListenerLoopThread();
-void ToTsfWorkerThreadPipeEventListenerLoopThread();
+// macOS：参考实现的 EventListenerLoopThread / ToTsf*PipeEventListenerLoopThread / Aux / Diagnostic 监听线程
+// 换成进程内传输（ipc/inproc_transport.h）。StartInprocTransport 启动 server 线程并登记帧处理函数；
+// StopInprocTransport 排空并停止它。HandleAuxMessage 处理一条 Aux 文本通知（由 platform/mac/aux_channel
+// 的监听回调在主线程调用），内容与参考实现 Aux 管道完全一致。
+bool StartInprocTransport();
+void StopInprocTransport();
+void HandleAuxMessage(const std::wstring &message);
+// 把 worker 端注册时的那一整套配置帧重新发给每个已连接的客户端（配置改动后，临时窗口实现用它代替
+// 参考实现 ime_windows_candidate.cpp 里逐项比较后再广播的那段）。
+void BroadcastWorkerConfiguration();
 
 // Delivers an activation that arrived before the candidate window existed. Call
 // once the window is available; a no-op when nothing was deferred.

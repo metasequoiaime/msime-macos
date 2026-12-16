@@ -7,11 +7,13 @@
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Theme.h"
 #include "msimeui/Window.h"
+#include "msimeui/mac/HostWindow.h"
+#include "panels/panel_host_mac.h"
 
 #include <sqlite3.h>
 
 #include <Windows.h>
-#include <wrl/client.h>
+#include "msimeui/apple/AppleRef.h"
 #include <algorithm>
 #include <cwctype>
 #include <filesystem>
@@ -57,13 +59,13 @@ constexpr float kClipboardEmptyFontSize = 24.0f;
 
 bool FontFamilyExists(const wchar_t *name)
 {
-    Microsoft::WRL::ComPtr<IDWriteFactory> factory;
-    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+    msimeui::apple::AppleRef<CoreTextFactory> factory;
+    if (FAILED(CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                                    reinterpret_cast<IUnknown **>(factory.GetAddressOf()))))
     {
         return false;
     }
-    Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
+    msimeui::apple::AppleRef<CoreTextFontCollection> fonts;
     if (FAILED(factory->GetSystemFontCollection(&fonts)) || !fonts)
     {
         return false;
@@ -105,7 +107,7 @@ bool VerticallyIntersects(float top, float bottom, float viewTop, float viewBott
     return bottom > viewTop && top < viewBottom;
 }
 
-void FillRect(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color, float radius = 0.0f)
+void FillRect(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color, float radius = 0.0f)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
@@ -113,10 +115,10 @@ void FillRect(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F 
     {
         return;
     }
-    const auto d2dRect = D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    const auto d2dRect = Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
     if (radius > 0.0f)
     {
-        target->FillRoundedRectangle(D2D1::RoundedRect(d2dRect, radius, radius), brush);
+        target->FillRoundedRectangle(Quartz::RoundedRect(d2dRect, radius, radius), brush);
     }
     else
     {
@@ -124,69 +126,69 @@ void FillRect(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F 
     }
 }
 
-void StrokeRect(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color, float radius, float width)
+void StrokeRect(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color, float radius, float width)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
     if (target && brush)
     {
         target->DrawRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), radius, radius),
+            Quartz::RoundedRect(Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), radius, radius),
             brush, width);
     }
 }
 
 void DrawText(DeviceResources &resources, const std::wstring &text, const RectF &rect, float size,
-              const D2D1_COLOR_F &color, const wchar_t *font = L"Segoe UI",
-              DWRITE_TEXT_ALIGNMENT alignment = DWRITE_TEXT_ALIGNMENT_LEADING,
-              DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL, bool colorFont = false)
+              const QUARTZ_COLOR_F &color, const wchar_t *font = L"Segoe UI",
+              CORETEXT_TEXT_ALIGNMENT alignment = CORETEXT_TEXT_ALIGNMENT_LEADING,
+              CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL, bool colorFont = false)
 {
     auto *target = resources.GetRenderTarget();
-    auto *factory = resources.GetDWriteFactory();
-    auto *format = resources.GetTextFormat(font, size, weight, alignment, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                                           DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *factory = resources.GetCoreTextFactory();
+    auto *format = resources.GetTextFormat(font, size, weight, alignment, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+                                           CORETEXT_WORD_WRAPPING_NO_WRAP);
     auto *brush = resources.GetSolidColorBrush(color);
     if (!target || !factory || !format || !brush || text.empty())
     {
         return;
     }
 
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, rect.width,
                                          rect.height, &layout)))
     {
         return;
     }
-    const D2D1_DRAW_TEXT_OPTIONS options =
-        colorFont ? static_cast<D2D1_DRAW_TEXT_OPTIONS>(D2D1_DRAW_TEXT_OPTIONS_CLIP |
-                                                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT)
-                  : D2D1_DRAW_TEXT_OPTIONS_CLIP;
-    target->DrawTextLayout(D2D1::Point2F(rect.x, rect.y), layout.Get(), brush, options);
+    const QUARTZ_DRAW_TEXT_OPTIONS options =
+        colorFont ? static_cast<QUARTZ_DRAW_TEXT_OPTIONS>(QUARTZ_DRAW_TEXT_OPTIONS_CLIP |
+                                                        QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT)
+                  : QUARTZ_DRAW_TEXT_OPTIONS_CLIP;
+    target->DrawTextLayout(Quartz::Point2F(rect.x, rect.y), layout.Get(), brush, options);
 }
 
 void DrawFormattedText(DeviceResources &resources, const std::wstring &text, const RectF &rect,
-                       IDWriteTextFormat *format, ID2D1SolidColorBrush *brush, bool colorFont)
+                       CoreTextFormat *format, QuartzSolidColorBrush *brush, bool colorFont)
 {
     auto *target = resources.GetRenderTarget();
-    auto *factory = resources.GetDWriteFactory();
+    auto *factory = resources.GetCoreTextFactory();
     if (!target || !factory || !format || !brush || text.empty())
     {
         return;
     }
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, rect.width,
                                          rect.height, &layout)))
     {
         return;
     }
-    const D2D1_DRAW_TEXT_OPTIONS options =
-        colorFont ? static_cast<D2D1_DRAW_TEXT_OPTIONS>(D2D1_DRAW_TEXT_OPTIONS_CLIP |
-                                                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT)
-                  : D2D1_DRAW_TEXT_OPTIONS_CLIP;
-    target->DrawTextLayout(D2D1::Point2F(rect.x, rect.y), layout.Get(), brush, options);
+    const QUARTZ_DRAW_TEXT_OPTIONS options =
+        colorFont ? static_cast<QUARTZ_DRAW_TEXT_OPTIONS>(QUARTZ_DRAW_TEXT_OPTIONS_CLIP |
+                                                        QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT)
+                  : QUARTZ_DRAW_TEXT_OPTIONS_CLIP;
+    target->DrawTextLayout(Quartz::Point2F(rect.x, rect.y), layout.Get(), brush, options);
 }
 
-void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color)
+void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
@@ -198,13 +200,13 @@ void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const D2D1_COL
     const float centerY = rect.y + rect.height * 0.5f;
     const float halfLength = std::min(rect.width, rect.height) * 0.19f;
     const float strokeWidth = std::max(std::min(rect.width, rect.height) * 0.055f, 1.0f);
-    target->DrawLine(D2D1::Point2F(centerX - halfLength, centerY - halfLength),
-                     D2D1::Point2F(centerX + halfLength, centerY + halfLength), brush, strokeWidth);
-    target->DrawLine(D2D1::Point2F(centerX + halfLength, centerY - halfLength),
-                     D2D1::Point2F(centerX - halfLength, centerY + halfLength), brush, strokeWidth);
+    target->DrawLine(Quartz::Point2F(centerX - halfLength, centerY - halfLength),
+                     Quartz::Point2F(centerX + halfLength, centerY + halfLength), brush, strokeWidth);
+    target->DrawLine(Quartz::Point2F(centerX + halfLength, centerY - halfLength),
+                     Quartz::Point2F(centerX - halfLength, centerY + halfLength), brush, strokeWidth);
 }
 
-void DrawChevron(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color, bool back)
+void DrawChevron(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color, bool back)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
@@ -218,13 +220,13 @@ void DrawChevron(DeviceResources &resources, const RectF &rect, const D2D1_COLOR
     const float stroke = std::max(std::min(rect.width, rect.height) * 0.06f, 1.4f);
     if (back)
     {
-        target->DrawLine(D2D1::Point2F(cx + arm * 0.35f, cy - arm), D2D1::Point2F(cx - arm * 0.55f, cy), brush, stroke);
-        target->DrawLine(D2D1::Point2F(cx - arm * 0.55f, cy), D2D1::Point2F(cx + arm * 0.35f, cy + arm), brush, stroke);
+        target->DrawLine(Quartz::Point2F(cx + arm * 0.35f, cy - arm), Quartz::Point2F(cx - arm * 0.55f, cy), brush, stroke);
+        target->DrawLine(Quartz::Point2F(cx - arm * 0.55f, cy), Quartz::Point2F(cx + arm * 0.35f, cy + arm), brush, stroke);
     }
     else
     {
-        target->DrawLine(D2D1::Point2F(cx - arm * 0.35f, cy - arm), D2D1::Point2F(cx + arm * 0.55f, cy), brush, stroke);
-        target->DrawLine(D2D1::Point2F(cx + arm * 0.55f, cy), D2D1::Point2F(cx - arm * 0.35f, cy + arm), brush, stroke);
+        target->DrawLine(Quartz::Point2F(cx - arm * 0.35f, cy - arm), Quartz::Point2F(cx + arm * 0.55f, cy), brush, stroke);
+        target->DrawLine(Quartz::Point2F(cx + arm * 0.55f, cy), Quartz::Point2F(cx - arm * 0.35f, cy + arm), brush, stroke);
     }
 }
 
@@ -254,37 +256,10 @@ bool HasKeyword(const std::wstring &keywordsLower, const std::wstring &query)
     }
 }
 
-bool CopyToClipboard(HWND hwnd, const std::wstring &text)
+bool CopyToClipboard(HWND, const std::wstring &text)
 {
-    if (!OpenClipboard(hwnd))
-    {
-        return false;
-    }
-    EmptyClipboard();
-    const SIZE_T bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!memory)
-    {
-        CloseClipboard();
-        return false;
-    }
-    void *destination = GlobalLock(memory);
-    if (!destination)
-    {
-        GlobalFree(memory);
-        CloseClipboard();
-        return false;
-    }
-    memcpy(destination, text.c_str(), bytes);
-    GlobalUnlock(memory);
-    if (!SetClipboardData(CF_UNICODETEXT, memory))
-    {
-        GlobalFree(memory);
-        CloseClipboard();
-        return false;
-    }
-    CloseClipboard();
-    return true;
+    // macOS：OpenClipboard / SetClipboardData(CF_UNICODETEXT) → NSPasteboard 纯文本。
+    return msimeui::mac::CopyTextToPasteboard(text);
 }
 
 std::wstring Utf8ToWide(const char *text)
@@ -423,23 +398,23 @@ std::wstring DisplayNameForItem(const std::wstring &keywords, const std::wstring
     return fallback;
 }
 
-float MeasureTextWidth(DeviceResources &resources, const std::wstring &text, float fontSize, DWRITE_FONT_WEIGHT weight,
+float MeasureTextWidth(DeviceResources &resources, const std::wstring &text, float fontSize, CORETEXT_FONT_WEIGHT weight,
                        const wchar_t *fontFamily = L"Segoe UI")
 {
-    auto *factory = resources.GetDWriteFactory();
-    auto *format = resources.GetTextFormat(fontFamily, fontSize, weight, DWRITE_TEXT_ALIGNMENT_LEADING,
-                                           DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *factory = resources.GetCoreTextFactory();
+    auto *format = resources.GetTextFormat(fontFamily, fontSize, weight, CORETEXT_TEXT_ALIGNMENT_LEADING,
+                                           CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
     if (!factory || !format || text.empty())
     {
         return 0.0f;
     }
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(
             factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, 1000.0f, 64.0f, &layout)))
     {
         return 0.0f;
     }
-    DWRITE_TEXT_METRICS metrics{};
+    CORETEXT_TEXT_METRICS metrics{};
     if (FAILED(layout->GetMetrics(&metrics)))
     {
         return 0.0f;
@@ -454,22 +429,22 @@ struct TextSize
 };
 
 TextSize MeasureTextSize(DeviceResources &resources, const std::wstring &text, float fontSize,
-                         DWRITE_FONT_WEIGHT weight, const wchar_t *fontFamily = L"Segoe UI")
+                         CORETEXT_FONT_WEIGHT weight, const wchar_t *fontFamily = L"Segoe UI")
 {
-    auto *factory = resources.GetDWriteFactory();
-    auto *format = resources.GetTextFormat(fontFamily, fontSize, weight, DWRITE_TEXT_ALIGNMENT_LEADING,
-                                           DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *factory = resources.GetCoreTextFactory();
+    auto *format = resources.GetTextFormat(fontFamily, fontSize, weight, CORETEXT_TEXT_ALIGNMENT_LEADING,
+                                           CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
     if (!factory || !format || text.empty())
     {
         return {};
     }
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(
             factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, 1000.0f, 64.0f, &layout)))
     {
         return {};
     }
-    DWRITE_TEXT_METRICS metrics{};
+    CORETEXT_TEXT_METRICS metrics{};
     if (FAILED(layout->GetMetrics(&metrics)))
     {
         return {};
@@ -478,7 +453,7 @@ TextSize MeasureTextSize(DeviceResources &resources, const std::wstring &text, f
 }
 
 float MeasureTextLayoutWidth(DeviceResources &resources, const std::wstring &text, float fontSize,
-                             DWRITE_FONT_WEIGHT weight, const wchar_t *fontFamily = L"Segoe UI")
+                             CORETEXT_FONT_WEIGHT weight, const wchar_t *fontFamily = L"Segoe UI")
 {
     const TextSize size = MeasureTextSize(resources, text, fontSize, weight, fontFamily);
     if (size.width <= 0.0f)
@@ -486,20 +461,20 @@ float MeasureTextLayoutWidth(DeviceResources &resources, const std::wstring &tex
         return 0.0f;
     }
 
-    auto *factory = resources.GetDWriteFactory();
-    auto *format = resources.GetTextFormat(fontFamily, fontSize, weight, DWRITE_TEXT_ALIGNMENT_LEADING,
-                                           DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *factory = resources.GetCoreTextFactory();
+    auto *format = resources.GetTextFormat(fontFamily, fontSize, weight, CORETEXT_TEXT_ALIGNMENT_LEADING,
+                                           CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
     if (!factory || !format)
     {
         return size.width;
     }
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, size.width, 64.0f,
                                          &layout)))
     {
         return size.width;
     }
-    DWRITE_OVERHANG_METRICS overhang{};
+    CORETEXT_OVERHANG_METRICS overhang{};
     if (FAILED(layout->GetOverhangMetrics(&overhang)))
     {
         return size.width;
@@ -511,7 +486,7 @@ float FitFontSizeForCell(DeviceResources &resources, const std::wstring &text, f
                          float maxFontSize, float minFontSize, const wchar_t *fontFamily = L"Segoe UI")
 {
     auto fits = [&](float size) {
-        const TextSize measured = MeasureTextSize(resources, text, size, DWRITE_FONT_WEIGHT_NORMAL, fontFamily);
+        const TextSize measured = MeasureTextSize(resources, text, size, CORETEXT_FONT_WEIGHT_NORMAL, fontFamily);
         return measured.width <= maxWidth && measured.height <= maxHeight;
     };
     if (!fits(minFontSize))
@@ -536,7 +511,7 @@ float FitFontSizeForCell(DeviceResources &resources, const std::wstring &text, f
 }
 
 void DrawLongTextInCell(DeviceResources &resources, const std::wstring &text, const RectF &cell,
-                        const D2D1_COLOR_F &color, float *cachedFontSize = nullptr, float *cachedCellWidth = nullptr)
+                        const QUARTZ_COLOR_F &color, float *cachedFontSize = nullptr, float *cachedCellWidth = nullptr)
 {
     constexpr float kMinFontSize = 9.0f;
     float fontSize = kLongTextFontSize;
@@ -548,7 +523,7 @@ void DrawLongTextInCell(DeviceResources &resources, const std::wstring &text, co
     }
     else
     {
-        const TextSize natural = MeasureTextSize(resources, text, fontSize, DWRITE_FONT_WEIGHT_NORMAL);
+        const TextSize natural = MeasureTextSize(resources, text, fontSize, CORETEXT_FONT_WEIGHT_NORMAL);
         if (natural.width > cell.width || natural.height > cell.height)
         {
             fontSize = FitFontSizeForCell(resources, text, cell.width, cell.height, kLongTextFontSize, kMinFontSize);
@@ -561,55 +536,55 @@ void DrawLongTextInCell(DeviceResources &resources, const std::wstring &text, co
     }
 
     auto *target = resources.GetRenderTarget();
-    auto *factory = resources.GetDWriteFactory();
+    auto *factory = resources.GetCoreTextFactory();
     auto *format =
-        resources.GetTextFormat(L"Segoe UI", fontSize, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER,
-                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+        resources.GetTextFormat(L"Segoe UI", fontSize, CORETEXT_FONT_WEIGHT_NORMAL, CORETEXT_TEXT_ALIGNMENT_CENTER,
+                                CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
     auto *brush = resources.GetSolidColorBrush(color);
     if (!target || !factory || !format || !brush || text.empty())
     {
         return;
     }
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, cell.width,
                                          cell.height, &layout)))
     {
         return;
     }
-    const D2D1_RECT_F clip = D2D1::RectF(cell.x, cell.y, cell.x + cell.width, cell.y + cell.height);
-    target->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
-    target->DrawTextLayout(D2D1::Point2F(cell.x, cell.y), layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    const QUARTZ_RECT_F clip = Quartz::RectF(cell.x, cell.y, cell.x + cell.width, cell.y + cell.height);
+    target->PushAxisAlignedClip(clip, QUARTZ_ANTIALIAS_MODE_ALIASED);
+    target->DrawTextLayout(Quartz::Point2F(cell.x, cell.y), layout.Get(), brush, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
     target->PopAxisAlignedClip();
 }
 
 void DrawWrappedText(DeviceResources &resources, const std::wstring &text, const RectF &rect, float size,
-                     const D2D1_COLOR_F &color, DWRITE_TEXT_ALIGNMENT alignment = DWRITE_TEXT_ALIGNMENT_CENTER,
-                     DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL, const wchar_t *font = nullptr)
+                     const QUARTZ_COLOR_F &color, CORETEXT_TEXT_ALIGNMENT alignment = CORETEXT_TEXT_ALIGNMENT_CENTER,
+                     CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL, const wchar_t *font = nullptr)
 {
     auto *target = resources.GetRenderTarget();
-    auto *factory = resources.GetDWriteFactory();
+    auto *factory = resources.GetCoreTextFactory();
     auto *format = resources.GetTextFormat(font ? font : CjkUiFont(), size, weight, alignment,
-                                           DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_WRAP);
+                                           CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_WRAP);
     auto *brush = resources.GetSolidColorBrush(color);
     if (!target || !factory || !format || !brush || text.empty())
         return;
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, rect.width,
                                          rect.height, &layout)))
         return;
-    DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    CORETEXT_TRIMMING trimming{CORETEXT_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     layout->SetTrimming(&trimming, nullptr);
-    target->DrawTextLayout(D2D1::Point2F(rect.x, rect.y), layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    target->DrawTextLayout(Quartz::Point2F(rect.x, rect.y), layout.Get(), brush, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 void DrawClipboardItemText(DeviceResources &resources, const std::wstring &text, const RectF &cell,
-                           const D2D1_COLOR_F &color)
+                           const QUARTZ_COLOR_F &color)
 {
     auto *target = resources.GetRenderTarget();
-    auto *factory = resources.GetDWriteFactory();
-    auto *format = resources.GetTextFormat(CjkUiFont(), kClipboardItemFontSize, DWRITE_FONT_WEIGHT_NORMAL,
-                                           DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                                           DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *factory = resources.GetCoreTextFactory();
+    auto *format = resources.GetTextFormat(CjkUiFont(), kClipboardItemFontSize, CORETEXT_FONT_WEIGHT_NORMAL,
+                                           CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+                                           CORETEXT_WORD_WRAPPING_NO_WRAP);
     auto *brush = resources.GetSolidColorBrush(color);
     if (!target || !factory || !format || !brush || text.empty())
         return;
@@ -622,19 +597,19 @@ void DrawClipboardItemText(DeviceResources &resources, const std::wstring &text,
     }
 
     const RectF textRect = {cell.x + 16.0f, cell.y + 10.0f, std::max(cell.width - 58.0f, 20.0f), cell.height - 20.0f};
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(line.c_str(), static_cast<UINT32>(line.size()), format, textRect.width,
                                          textRect.height, &layout)))
         return;
 
-    Microsoft::WRL::ComPtr<IDWriteInlineObject> ellipsis;
+    msimeui::apple::AppleRef<CoreTextInlineObject> ellipsis;
     if (SUCCEEDED(factory->CreateEllipsisTrimmingSign(format, &ellipsis)))
     {
-        const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        const CORETEXT_TRIMMING trimming{CORETEXT_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
         layout->SetTrimming(&trimming, ellipsis.Get());
     }
 
-    target->DrawTextLayout(D2D1::Point2F(textRect.x, textRect.y), layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    target->DrawTextLayout(Quartz::Point2F(textRect.x, textRect.y), layout.Get(), brush, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 constexpr size_t kClipboardTooltipMaxChars = 200;
@@ -663,15 +638,15 @@ void DrawClipboardHoverTooltip(DeviceResources &resources, const std::wstring &r
         return;
 
     auto *target = resources.GetRenderTarget();
-    auto *factory = resources.GetDWriteFactory();
+    auto *factory = resources.GetCoreTextFactory();
     const wchar_t *font = CjkUiFont();
     constexpr float kFontSize = 13.0f;
     constexpr float kPadX = 14.0f;
     constexpr float kPadY = 10.0f;
     constexpr float kMaxWidthMargin = 24.0f;
-    auto *format = resources.GetTextFormat(font, kFontSize, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING,
-                                           DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_WORD_WRAPPING_WRAP);
-    auto *brush = resources.GetSolidColorBrush(D2D1::ColorF(0xF5F5F7));
+    auto *format = resources.GetTextFormat(font, kFontSize, CORETEXT_FONT_WEIGHT_NORMAL, CORETEXT_TEXT_ALIGNMENT_LEADING,
+                                           CORETEXT_PARAGRAPH_ALIGNMENT_NEAR, CORETEXT_WORD_WRAPPING_WRAP);
+    auto *brush = resources.GetSolidColorBrush(Quartz::ColorF(0xF5F5F7));
     if (!target || !factory || !format || !brush)
         return;
 
@@ -679,19 +654,19 @@ void DrawClipboardHoverTooltip(DeviceResources &resources, const std::wstring &r
     const float maxTextWidth = std::max(maxBoxWidth - kPadX * 2.0f, 40.0f);
     const float maxTextHeight = kFontSize * 1.35f * static_cast<float>(kClipboardTooltipMaxLines);
 
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    msimeui::apple::AppleRef<CoreTextLayout> layout;
     if (FAILED(factory->CreateTextLayout(tip.c_str(), static_cast<UINT32>(tip.size()), format, maxTextWidth,
                                          maxTextHeight, &layout)))
         return;
 
-    Microsoft::WRL::ComPtr<IDWriteInlineObject> ellipsis;
+    msimeui::apple::AppleRef<CoreTextInlineObject> ellipsis;
     if (SUCCEEDED(factory->CreateEllipsisTrimmingSign(format, &ellipsis)))
     {
-        const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        const CORETEXT_TRIMMING trimming{CORETEXT_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
         layout->SetTrimming(&trimming, ellipsis.Get());
     }
 
-    DWRITE_TEXT_METRICS metrics{};
+    CORETEXT_TEXT_METRICS metrics{};
     if (FAILED(layout->GetMetrics(&metrics)))
         return;
 
@@ -712,14 +687,14 @@ void DrawClipboardHoverTooltip(DeviceResources &resources, const std::wstring &r
     }
 
     const RectF tipRect = {tipX, tipY, tipWidth, tipHeight};
-    const D2D1_COLOR_F tipBg = lightTheme ? D2D1::ColorF(0x2B2B33, 0.96f) : D2D1::ColorF(0x1C1C22, 0.96f);
+    const QUARTZ_COLOR_F tipBg = lightTheme ? Quartz::ColorF(0x2B2B33, 0.96f) : Quartz::ColorF(0x1C1C22, 0.96f);
     FillRect(resources, tipRect, tipBg, 10.0f);
 
-    const D2D1_RECT_F textRect = D2D1::RectF(tipRect.x + kPadX, tipRect.y + kPadY, tipRect.x + tipRect.width - kPadX,
+    const QUARTZ_RECT_F textRect = Quartz::RectF(tipRect.x + kPadX, tipRect.y + kPadY, tipRect.x + tipRect.width - kPadX,
                                              tipRect.y + tipRect.height - kPadY);
-    target->PushAxisAlignedClip(textRect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    target->DrawTextLayout(D2D1::Point2F(textRect.left, textRect.top), layout.Get(), brush,
-                           D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    target->PushAxisAlignedClip(textRect, QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE);
+    target->DrawTextLayout(Quartz::Point2F(textRect.left, textRect.top), layout.Get(), brush,
+                           QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
     target->PopAxisAlignedClip();
 }
 
@@ -734,7 +709,7 @@ EmojiPanel::EmojiPanel(bool lightTheme) : lightTheme_(lightTheme)
     LoadEmojiCatalog();
     LoadKaomojiCatalog();
     LoadSymbolCatalog();
-    searchBox_ = std::make_shared<TextBox>(kSearchHeight * kPanelScale, L"Search");
+    searchBox_ = std::make_shared<TextBox>(kSearchHeight * kPanelScale, L"搜索");
     searchBox_->SetFontSize(14.0f);
     searchBox_->SetPlaceholderFontSize(12.0f);
     searchBox_->SetChromeVisible(false);
@@ -743,7 +718,12 @@ EmojiPanel::EmojiPanel(bool lightTheme) : lightTheme_(lightTheme)
         DismissToast();
         ResetView();
     });
-    searchBox_->SetOnFocusChanged([this](bool) { InvalidateVisual(); });
+    searchBox_->SetOnFocusChanged([this](bool focused) {
+        // macOS：面板是非激活窗口，平时不接键盘；用户点了搜索框才临时成为 key window。
+        if (window_)
+            msime::panels::SetPanelKeyboardFocus(window_->GetHandle(), focused);
+        InvalidateVisual();
+    });
     UpdateSearchPlaceholder();
     SyncClipboardState(true);
 }
@@ -775,23 +755,23 @@ void EmojiPanel::UpdateSearchPlaceholder()
     searchBox_->SetPlaceholderFontSize(12.0f);
     if (page_ == Page::Home)
     {
-        searchBox_->SetPlaceholderText(L"Search emoji, kaomoji, and symbols");
+        searchBox_->SetPlaceholderText(L"搜索表情、颜文字和符号");
     }
     else if (page_ == Page::Emoji)
     {
-        searchBox_->SetPlaceholderText(L"Search emojis");
+        searchBox_->SetPlaceholderText(L"搜索表情");
     }
     else if (page_ == Page::Kaomoji)
     {
-        searchBox_->SetPlaceholderText(L"Search kaomoji");
+        searchBox_->SetPlaceholderText(L"搜索颜文字");
     }
     else if (page_ == Page::Symbols)
     {
-        searchBox_->SetPlaceholderText(L"Search symbols");
+        searchBox_->SetPlaceholderText(L"搜索符号");
     }
     else
     {
-        searchBox_->SetPlaceholderText(L"Search");
+        searchBox_->SetPlaceholderText(L"搜索");
     }
 }
 
@@ -805,8 +785,9 @@ void EmojiPanel::LoadEmojiCatalog()
     }
 
     sqlite3 *db = nullptr;
-    const auto widePath = path.wstring();
-    if (sqlite3_open16(widePath.c_str(), &db) != SQLITE_OK)
+    // macOS：wchar_t 是 UTF-32，sqlite3_open16 要的是 UTF-16；改用 UTF-8 路径的 sqlite3_open。
+    const std::string utf8Path = path.string();
+    if (sqlite3_open(utf8Path.c_str(), &db) != SQLITE_OK)
     {
         if (db)
         {
@@ -868,8 +849,9 @@ void EmojiPanel::LoadKaomojiCatalog()
     }
 
     sqlite3 *db = nullptr;
-    const auto widePath = path.wstring();
-    if (sqlite3_open16(widePath.c_str(), &db) != SQLITE_OK)
+    // macOS：wchar_t 是 UTF-32，sqlite3_open16 要的是 UTF-16；改用 UTF-8 路径的 sqlite3_open。
+    const std::string utf8Path = path.string();
+    if (sqlite3_open(utf8Path.c_str(), &db) != SQLITE_OK)
     {
         if (db)
         {
@@ -887,7 +869,7 @@ void EmojiPanel::LoadKaomojiCatalog()
         return;
     }
 
-    kaomojiGroups_.push_back({L"All", L";-)", {}});
+    kaomojiGroups_.push_back({L"全部", L";-)", {}});
     Group *current = &kaomojiGroups_.back();
     size_t loaded = 0;
     while (sqlite3_step(stmt) == SQLITE_ROW)
@@ -932,8 +914,9 @@ void EmojiPanel::LoadSymbolCatalog()
     }
 
     sqlite3 *db = nullptr;
-    const auto widePath = path.wstring();
-    if (sqlite3_open16(widePath.c_str(), &db) != SQLITE_OK)
+    // macOS：wchar_t 是 UTF-32，sqlite3_open16 要的是 UTF-16；改用 UTF-8 路径的 sqlite3_open。
+    const std::string utf8Path = path.string();
+    if (sqlite3_open(utf8Path.c_str(), &db) != SQLITE_OK)
     {
         if (db)
         {
@@ -1467,7 +1450,7 @@ void EmojiPanel::EnsureDisplayLayout() const
             auto recent = filterItems(recentItems_);
             if (!recent.empty())
             {
-                appendGroup(L"Recently used", std::move(recent), Page::Home, false);
+                appendGroup(L"最近使用", std::move(recent), Page::Home, false);
             }
         }
 
@@ -1495,7 +1478,7 @@ void EmojiPanel::EnsureDisplayLayout() const
                 }
             }
         }
-        appendGroup(L"Emoji", std::move(emojiPreview), Page::Emoji, true);
+        appendGroup(L"表情", std::move(emojiPreview), Page::Emoji, true);
 
         auto kaomojiPreview = CollectPreviewItems(kaomojiGroups_, kKaomojiPreviewLimit);
         if (searching)
@@ -1521,7 +1504,7 @@ void EmojiPanel::EnsureDisplayLayout() const
                 }
             }
         }
-        appendGroup(L"Kaomoji", std::move(kaomojiPreview), Page::Kaomoji, true);
+        appendGroup(L"颜文字", std::move(kaomojiPreview), Page::Kaomoji, true);
 
         auto symbolPreview = CollectDiversePreviewItems(symbolGroups_, kPreviewLimit);
         if (searching)
@@ -1554,9 +1537,9 @@ void EmojiPanel::EnsureDisplayLayout() const
                 }
             }
         }
-        appendGroup(L"Symbols", std::move(symbolPreview), Page::Symbols, true);
+        appendGroup(L"符号", std::move(symbolPreview), Page::Symbols, true);
 
-        appendGroup(L"Sticker", {}, Page::Sticker, true);
+        appendGroup(L"贴纸", {}, Page::Sticker, true);
         appendGroup(L"GIF", {}, Page::Gif, true);
     }
     else if (page_ == Page::Emoji)
@@ -1564,7 +1547,7 @@ void EmojiPanel::EnsureDisplayLayout() const
         if (emojiSubTab_ == 0)
         {
             auto recent = filterItems(recentItems_);
-            appendGroup(L"Recent", std::move(recent), Page::Home, false);
+            appendGroup(L"最近使用", std::move(recent), Page::Home, false);
         }
         else if (const Group *group = ActiveEmojiGroup())
         {
@@ -1744,9 +1727,9 @@ void EmojiPanel::EnsureFlowLayout(DeviceResources &resources) const
                 if (!item->hasCachedFlowTextWidth)
                 {
                     const TextSize measured =
-                        MeasureTextSize(resources, item->text, kLongTextFontSize, DWRITE_FONT_WEIGHT_NORMAL);
+                        MeasureTextSize(resources, item->text, kLongTextFontSize, CORETEXT_FONT_WEIGHT_NORMAL);
                     layoutWidth =
-                        MeasureTextLayoutWidth(resources, item->text, kLongTextFontSize, DWRITE_FONT_WEIGHT_NORMAL);
+                        MeasureTextLayoutWidth(resources, item->text, kLongTextFontSize, CORETEXT_FONT_WEIGHT_NORMAL);
                     layoutWidth = std::max(layoutWidth, measured.width);
                     item->cachedFlowTextWidth = layoutWidth;
                     item->hasCachedFlowTextWidth = true;
@@ -1765,8 +1748,8 @@ void EmojiPanel::EnsureFlowLayout(DeviceResources &resources) const
                         const float fitSize = FitFontSizeForCell(resources, item->text, maxInnerWidth,
                                                                  kCellSize - 16.0f, kLongTextFontSize, 9.0f);
                         const TextSize measured =
-                            MeasureTextSize(resources, item->text, fitSize, DWRITE_FONT_WEIGHT_NORMAL);
-                        layoutWidth = MeasureTextLayoutWidth(resources, item->text, fitSize, DWRITE_FONT_WEIGHT_NORMAL);
+                            MeasureTextSize(resources, item->text, fitSize, CORETEXT_FONT_WEIGHT_NORMAL);
+                        layoutWidth = MeasureTextLayoutWidth(resources, item->text, fitSize, CORETEXT_FONT_WEIGHT_NORMAL);
                         layoutWidth = std::max(layoutWidth, measured.width);
                         item->cachedFittedMaxInner = maxInnerWidth;
                         item->cachedFittedWidth = layoutWidth;
@@ -2190,13 +2173,18 @@ void EmojiPanel::ActivateItem(size_t index)
         return;
     }
     const Item selected = *item;
-    const bool copied = CopyToClipboard(window_->GetHandle(), selected.text);
+    // macOS：面板在输入法进程里，选中的内容直接经活动客户端上屏；没有文本框在用本输入法时退回参考
+    // 实现的行为（复制到剪贴板）。上屏前先交还键盘（搜索框可能让面板成了 key window）。
+    msime::panels::SetPanelKeyboardFocus(window_->GetHandle(), false);
+    const bool inserted = msime::panels::CommitTextToActiveClient(selected.text);
+    const bool copied = !inserted && CopyToClipboard(window_->GetHandle(), selected.text);
     std::wstring preview = selected.text;
     preview.erase(std::remove(preview.begin(), preview.end(), L'\r'), preview.end());
     preview.erase(std::remove(preview.begin(), preview.end(), L'\n'), preview.end());
     if (preview.size() > 24)
         preview = preview.substr(0, 24) + L"...";
-    ShowToast(copied ? (L"Copied  " + preview) : L"Could not access the clipboard");
+    ShowToast(inserted ? (L"已输入  " + preview)
+                       : (copied ? (L"已复制  " + preview) : L"无法访问剪贴板"));
     if (page_ != Page::Clipboard)
     {
         recentItems_.erase(std::remove_if(recentItems_.begin(), recentItems_.end(),
@@ -2214,27 +2202,27 @@ void EmojiPanel::ActivateItem(size_t index)
 
 void EmojiPanel::Render(DeviceResources &resources)
 {
-    const D2D1_COLOR_F background = D2D1::ColorF(lightTheme_ ? 0xF7F7FA : 0x202027);
-    const D2D1_COLOR_F text = D2D1::ColorF(lightTheme_ ? 0x202027 : 0xF5F5F7);
-    const D2D1_COLOR_F mutedText = D2D1::ColorF(lightTheme_ ? 0x686873 : 0xAFAFB7);
-    const D2D1_COLOR_F hover = D2D1::ColorF(lightTheme_ ? 0xE9E7ED : 0x303038);
-    const D2D1_COLOR_F selected = D2D1::ColorF(lightTheme_ ? 0xE0D7E5 : 0x3B3B44);
-    const D2D1_COLOR_F pressed = D2D1::ColorF(lightTheme_ ? 0xD3C7D9 : 0x555560);
-    const D2D1_COLOR_F accent = D2D1::ColorF(lightTheme_ ? 0x9A62AD : 0xD88BDE);
+    const QUARTZ_COLOR_F background = Quartz::ColorF(lightTheme_ ? 0xF7F7FA : 0x202027);
+    const QUARTZ_COLOR_F text = Quartz::ColorF(lightTheme_ ? 0x202027 : 0xF5F5F7);
+    const QUARTZ_COLOR_F mutedText = Quartz::ColorF(lightTheme_ ? 0x686873 : 0xAFAFB7);
+    const QUARTZ_COLOR_F hover = Quartz::ColorF(lightTheme_ ? 0xE9E7ED : 0x303038);
+    const QUARTZ_COLOR_F selected = Quartz::ColorF(lightTheme_ ? 0xE0D7E5 : 0x3B3B44);
+    const QUARTZ_COLOR_F pressed = Quartz::ColorF(lightTheme_ ? 0xD3C7D9 : 0x555560);
+    const QUARTZ_COLOR_F accent = Quartz::ColorF(lightTheme_ ? 0x9A62AD : 0xD88BDE);
     auto *target = resources.GetRenderTarget();
     if (!target)
     {
         return;
     }
-    D2D1_MATRIX_3X2_F oldTransform = {};
+    QUARTZ_MATRIX_3X2_F oldTransform = {};
     target->GetTransform(&oldTransform);
-    const D2D1_TEXT_ANTIALIAS_MODE oldTextAntialiasMode = target->GetTextAntialiasMode();
-    target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    target->SetTransform(D2D1::Matrix3x2F::Scale(kPanelScale, kPanelScale) * oldTransform);
+    const QUARTZ_TEXT_ANTIALIAS_MODE oldTextAntialiasMode = target->GetTextAntialiasMode();
+    target->SetTextAntialiasMode(QUARTZ_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    target->SetTransform(Quartz::Matrix3x2F::Scale(kPanelScale, kPanelScale) * oldTransform);
 
     FillRect(resources, bounds_, background);
-    DrawText(resources, L"Emoji and more", {bounds_.x + 24.0f, bounds_.y, 240.0f, kHeaderHeight}, 18.0f, text,
-             L"Segoe UI", DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    DrawText(resources, L"表情与符号", {bounds_.x + 24.0f, bounds_.y, 240.0f, kHeaderHeight}, 18.0f, text,
+             L"Segoe UI", CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
 
     const RectF close = CloseRect();
     if (closeHovered_ || closePressed_)
@@ -2244,14 +2232,14 @@ void EmojiPanel::Render(DeviceResources &resources)
     DrawCloseIcon(resources, close, text);
 
     const RectF searchChrome = SearchRect();
-    FillRect(resources, searchChrome, D2D1::ColorF(lightTheme_ ? 0xFFFFFF : 0x2B2B33), 10.0f);
+    FillRect(resources, searchChrome, Quartz::ColorF(lightTheme_ ? 0xFFFFFF : 0x2B2B33), 10.0f);
     const bool searchFocused = searchBox_ && searchBox_->IsFocused();
-    const D2D1_COLOR_F searchBorder =
-        searchFocused ? (lightTheme_ ? D2D1::ColorF(0x9A62AD, 0.75f) : D2D1::ColorF(0xD88BDE, 0.70f))
-                      : D2D1::ColorF(lightTheme_ ? 0xD0D0D8 : 0x3A3A44);
+    const QUARTZ_COLOR_F searchBorder =
+        searchFocused ? (lightTheme_ ? Quartz::ColorF(0x9A62AD, 0.75f) : Quartz::ColorF(0xD88BDE, 0.70f))
+                      : Quartz::ColorF(lightTheme_ ? 0xD0D0D8 : 0x3A3A44);
     StrokeRect(resources, searchChrome, searchBorder, 10.0f, searchFocused ? 2.0f : 1.0f);
     DrawText(resources, L"\uE721", {searchChrome.x + 6.0f, searchChrome.y, 40.0f, searchChrome.height}, 24.0f,
-             mutedText, L"Segoe MDL2 Assets", DWRITE_TEXT_ALIGNMENT_CENTER);
+             mutedText, L"Segoe MDL2 Assets", CORETEXT_TEXT_ALIGNMENT_CENTER);
 
     if (InDetailPage())
     {
@@ -2284,8 +2272,8 @@ void EmojiPanel::Render(DeviceResources &resources)
                 {
                     icon = emojiGroups_[index - 1].icon;
                 }
-                DrawText(resources, icon, rect, 22.0f, text, L"Segoe UI Emoji", DWRITE_TEXT_ALIGNMENT_CENTER,
-                         DWRITE_FONT_WEIGHT_NORMAL, true);
+                DrawText(resources, icon, rect, 22.0f, text, L"Segoe UI Emoji", CORETEXT_TEXT_ALIGNMENT_CENTER,
+                         CORETEXT_FONT_WEIGHT_NORMAL, true);
                 if (emojiSubTab_ == index)
                 {
                     FillRect(resources, {rect.x + (rect.width - 22.0f) * 0.5f, bounds_.y + 121.0f, 22.0f, 3.0f}, accent,
@@ -2309,7 +2297,7 @@ void EmojiPanel::Render(DeviceResources &resources)
             else if (page_ == Page::Clipboard)
                 title = L"剪贴板";
             DrawText(resources, title, {bounds_.x + 70.0f, bounds_.y + kNavTop, 280.0f, kNavHeight}, kNavTitleFontSize,
-                     text, CjkUiFont(), DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                     text, CjkUiFont(), CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
         }
     }
     else
@@ -2342,15 +2330,15 @@ void EmojiPanel::Render(DeviceResources &resources)
     EnsureFlowLayout(resources);
     const RectF viewport = ContentViewportRect();
     target->PushAxisAlignedClip(
-        D2D1::RectF(viewport.x, viewport.y, viewport.x + viewport.width, viewport.y + viewport.height),
-        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        Quartz::RectF(viewport.x, viewport.y, viewport.x + viewport.width, viewport.y + viewport.height),
+        QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE);
 
-    auto *emojiFormat = resources.GetTextFormat(L"Segoe UI Emoji", kEmojiFontSize, DWRITE_FONT_WEIGHT_NORMAL,
-                                                DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                                                DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *emojiFormat = resources.GetTextFormat(L"Segoe UI Emoji", kEmojiFontSize, CORETEXT_FONT_WEIGHT_NORMAL,
+                                                CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+                                                CORETEXT_WORD_WRAPPING_NO_WRAP);
     auto *titleFormat =
-        resources.GetTextFormat(L"Segoe UI", 18.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING,
-                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+        resources.GetTextFormat(L"Segoe UI", 18.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD, CORETEXT_TEXT_ALIGNMENT_LEADING,
+                                CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
     auto *textBrush = resources.GetSolidColorBrush(text);
 
     const float contentOriginY = viewport.y - scrollOffset_;
@@ -2402,10 +2390,10 @@ void EmojiPanel::Render(DeviceResources &resources)
                     flatIndex == selectedItem_ || flatIndex == hoveredItem_ || flatIndex == pressedItem_;
                 FillRect(resources, cell,
                          active ? (flatIndex == pressedItem_ ? pressed : selected)
-                                : D2D1::ColorF(lightTheme_ ? 0xFFFFFF : 0x2B2B33),
+                                : Quartz::ColorF(lightTheme_ ? 0xFFFFFF : 0x2B2B33),
                          12.0f);
                 if (flatIndex == selectedItem_)
-                    StrokeRect(resources, cell, lightTheme_ ? accent : D2D1::ColorF(0xF0F0F4), 12.0f, 2.0f);
+                    StrokeRect(resources, cell, lightTheme_ ? accent : Quartz::ColorF(0xF0F0F4), 12.0f, 2.0f);
                 const Item *item = group.items[indexInGroup];
                 if (item)
                     DrawClipboardItemText(resources, item->text, cell, text);
@@ -2439,7 +2427,7 @@ void EmojiPanel::Render(DeviceResources &resources)
                     FillRect(resources, cell, flatIndex == pressedItem_ ? pressed : selected, 10.0f);
                     if (flatIndex == selectedItem_)
                     {
-                        StrokeRect(resources, cell, lightTheme_ ? accent : D2D1::ColorF(0xF0F0F4), 10.0f, 2.0f);
+                        StrokeRect(resources, cell, lightTheme_ ? accent : Quartz::ColorF(0xF0F0F4), 10.0f, 2.0f);
                     }
                 }
                 const Item *item = group.items[indexInGroup];
@@ -2489,7 +2477,7 @@ void EmojiPanel::Render(DeviceResources &resources)
                     FillRect(resources, cell, flatIndex == pressedItem_ ? pressed : selected, 10.0f);
                     if (flatIndex == selectedItem_)
                     {
-                        StrokeRect(resources, cell, lightTheme_ ? accent : D2D1::ColorF(0xF0F0F4), 10.0f, 2.0f);
+                        StrokeRect(resources, cell, lightTheme_ ? accent : Quartz::ColorF(0xF0F0F4), 10.0f, 2.0f);
                     }
                 }
                 const Item *item = group.items[indexInGroup];
@@ -2514,30 +2502,30 @@ void EmojiPanel::Render(DeviceResources &resources)
     {
         DrawWrappedText(resources, L"开启剪贴板后",
                         {bounds_.x + 40.0f, bounds_.y + kContentTop + 48.0f, bounds_.width - 80.0f, 44.0f},
-                        kClipboardHintFontSize, mutedText, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_FONT_WEIGHT_NORMAL);
+                        kClipboardHintFontSize, mutedText, CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_FONT_WEIGHT_NORMAL);
         DrawWrappedText(resources, L"复制过的内容将在这里展示",
                         {bounds_.x + 40.0f, bounds_.y + kContentTop + 96.0f, bounds_.width - 80.0f, 44.0f},
-                        kClipboardHintFontSize, mutedText, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_FONT_WEIGHT_NORMAL);
+                        kClipboardHintFontSize, mutedText, CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_FONT_WEIGHT_NORMAL);
         const RectF enable = EnableClipboardButtonRect();
-        const D2D1_COLOR_F purple =
-            enableClipboardPressed_   ? (lightTheme_ ? D2D1::ColorF(0x7A3E91) : D2D1::ColorF(0xB06CBC))
-            : enableClipboardHovered_ ? (lightTheme_ ? D2D1::ColorF(0xB07CC4) : D2D1::ColorF(0xE2A8E8))
+        const QUARTZ_COLOR_F purple =
+            enableClipboardPressed_   ? (lightTheme_ ? Quartz::ColorF(0x7A3E91) : Quartz::ColorF(0xB06CBC))
+            : enableClipboardHovered_ ? (lightTheme_ ? Quartz::ColorF(0xB07CC4) : Quartz::ColorF(0xE2A8E8))
                                       : accent;
         FillRect(resources, enable, purple, 12.0f);
-        DrawText(resources, L"开启剪贴板", enable, kClipboardButtonFontSize, D2D1::ColorF(0xFFFFFF), CjkUiFont(),
-                 DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        DrawText(resources, L"开启剪贴板", enable, kClipboardButtonFontSize, Quartz::ColorF(0xFFFFFF), CjkUiFont(),
+                 CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
     }
     else if (layoutGroups_.empty() || cachedItemCount_ == 0)
     {
-        std::wstring emptyText = L"No results";
+        std::wstring emptyText = L"没有匹配的结果";
         const wchar_t *emptyFont = L"Segoe UI";
         float emptySize = 20.0f;
         if (page_ == Page::Home && searchText_.empty() && recentItems_.empty() && emojiGroups_.empty())
-            emptyText = L"Emoji database not found";
+            emptyText = L"未找到表情词库";
         else if (page_ == Page::Sticker)
-            emptyText = L"Stickers can be connected here";
+            emptyText = L"暂无贴纸";
         else if (page_ == Page::Gif)
-            emptyText = L"GIF sources can be connected here";
+            emptyText = L"暂无 GIF";
         else if (page_ == Page::Clipboard)
         {
             emptyText = searchText_.empty() ? L"暂无剪贴板记录" : L"没有匹配的剪贴板记录";
@@ -2545,19 +2533,19 @@ void EmojiPanel::Render(DeviceResources &resources)
             emptySize = kClipboardEmptyFontSize;
         }
         else if (page_ == Page::Emoji && emojiSubTab_ == 0 && recentItems_.empty())
-            emptyText = L"Your recently used items will appear here";
+            emptyText = L"最近使用的内容会显示在这里";
         else if (page_ == Page::Symbols && symbolGroups_.empty())
-            emptyText = L"Symbol catalog not found";
+            emptyText = L"未找到符号表";
         DrawText(resources, emptyText,
                  {bounds_.x + 30.0f, bounds_.y + kContentTop + 50.0f, bounds_.width - 60.0f, 64.0f}, emptySize,
-                 mutedText, emptyFont, DWRITE_TEXT_ALIGNMENT_CENTER);
+                 mutedText, emptyFont, CORETEXT_TEXT_ALIGNMENT_CENTER);
     }
     target->PopAxisAlignedClip();
 
     const RectF scrollbarThumb = ScrollbarThumbRect();
     if (scrollbarThumb.height > 0.0f)
     {
-        FillRect(resources, scrollbarThumb, D2D1::ColorF(lightTheme_ ? 0x8B8790 : 0xB8B8C0), 4.0f);
+        FillRect(resources, scrollbarThumb, Quartz::ColorF(lightTheme_ ? 0x8B8790 : 0xB8B8C0), 4.0f);
     }
 
     target->SetTransform(oldTransform);
@@ -2568,17 +2556,17 @@ void EmojiPanel::Render(DeviceResources &resources)
         constexpr float kToastPadX = 28.0f * kPanelScale;
         constexpr float kToastFontSize = 20.0f * kPanelScale;
         const RectF panel = ToViewportRect(bounds_);
-        const float textWidth = MeasureTextWidth(resources, toastText_, kToastFontSize, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        const float textWidth = MeasureTextWidth(resources, toastText_, kToastFontSize, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
         const float width =
             std::min(std::max(textWidth + kToastPadX * 2.0f, 96.0f * kPanelScale), panel.width - 40.0f * kPanelScale);
         const RectF toast = {panel.x + (panel.width - width) * 0.5f,
                              panel.y + panel.height - (kToastBottomPad + kToastHeight) * kPanelScale, width,
                              kToastHeight * kPanelScale};
-        const D2D1_COLOR_F toastBg = lightTheme_ ? D2D1::ColorF(0x2B2B33, 0.94f) : D2D1::ColorF(0x3A3A44, 0.96f);
-        const D2D1_COLOR_F toastFg = D2D1::ColorF(0xF5F5F7);
+        const QUARTZ_COLOR_F toastBg = lightTheme_ ? Quartz::ColorF(0x2B2B33, 0.94f) : Quartz::ColorF(0x3A3A44, 0.96f);
+        const QUARTZ_COLOR_F toastFg = Quartz::ColorF(0xF5F5F7);
         FillRect(resources, toast, toastBg, toast.height * 0.5f);
-        DrawText(resources, toastText_, toast, kToastFontSize, toastFg, L"Segoe UI", DWRITE_TEXT_ALIGNMENT_CENTER,
-                 DWRITE_FONT_WEIGHT_SEMI_BOLD, true);
+        DrawText(resources, toastText_, toast, kToastFontSize, toastFg, L"Segoe UI", CORETEXT_TEXT_ALIGNMENT_CENTER,
+                 CORETEXT_FONT_WEIGHT_SEMI_BOLD, true);
     }
 
     if (tooltipItem_ != kInvalidIndex && tooltipItem_ == hoveredItem_)
@@ -2616,7 +2604,7 @@ void EmojiPanel::Render(DeviceResources &resources)
                     const std::wstring &tipFont = ThemeManager::GetCurrent().textInputFontFamily;
                     const float tooltipFontSize = kTooltipFontSize * kPanelScale;
                     const float textWidth =
-                        MeasureTextWidth(resources, tip, tooltipFontSize, DWRITE_FONT_WEIGHT_NORMAL, tipFont.c_str());
+                        MeasureTextWidth(resources, tip, tooltipFontSize, CORETEXT_FONT_WEIGHT_NORMAL, tipFont.c_str());
                     const float tipWidth =
                         std::min(textWidth + kTooltipPadX * 2.0f * kPanelScale, panel.width - 24.0f * kPanelScale);
                     const float tipHeight = (kTooltipFontSize + kTooltipPadY * 2.0f + 6.0f) * kPanelScale;
@@ -2629,12 +2617,12 @@ void EmojiPanel::Render(DeviceResources &resources)
                         tipY = anchor.y + anchor.height + 8.0f * kPanelScale;
                     }
                     const RectF tipRect = {tipX, tipY, tipWidth, tipHeight};
-                    const D2D1_COLOR_F tipBg =
-                        lightTheme_ ? D2D1::ColorF(0x2B2B33, 0.96f) : D2D1::ColorF(0x1C1C22, 0.96f);
-                    const D2D1_COLOR_F tipFg = D2D1::ColorF(0xF5F5F7);
+                    const QUARTZ_COLOR_F tipBg =
+                        lightTheme_ ? Quartz::ColorF(0x2B2B33, 0.96f) : Quartz::ColorF(0x1C1C22, 0.96f);
+                    const QUARTZ_COLOR_F tipFg = Quartz::ColorF(0xF5F5F7);
                     FillRect(resources, tipRect, tipBg, 10.0f * kPanelScale);
                     DrawText(resources, tip, tipRect, tooltipFontSize, tipFg, tipFont.c_str(),
-                             DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_FONT_WEIGHT_NORMAL);
+                             CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_FONT_WEIGHT_NORMAL);
                 }
             }
         }

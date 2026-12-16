@@ -10,8 +10,13 @@
 #include <toml++/toml.h>
 #include <windows.h>
 
-#include <shellapi.h>
-#include <tlhelp32.h>
+#include "platform/mac/input_source.h"
+#include "platform/mac/workspace.h"
+
+#include <CoreFoundation/CoreFoundation.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -38,10 +43,6 @@ constexpr std::uint64_t kMaxTotalSize = 4ull * 1024 * 1024 * 1024 - 1;
 constexpr std::size_t kMaxEntries = 20000;
 constexpr std::uint64_t kMaxManifestBytes = 16 * 1024 * 1024;
 constexpr DWORD kProcessExitTimeoutMs = 15000;
-// A Watchdog that is already running but has no Server yet is mid-start; five
-// seconds covers that window without inheriting the full exit-wait timeout and
-// guaranteeing a failure.
-constexpr DWORD kServerStartTimeoutMs = 5000;
 constexpr std::uint64_t kMaxDictionaryBytes = 512ull * 1024 * 1024;
 const char *const kDictionaries[] = {"quanpin", "wubi", "english", "quick"};
 
@@ -65,26 +66,28 @@ std::string LowerAscii(std::string value)
 // Case folding for collision checks. Windows file systems compare names
 // case-insensitively beyond ASCII, so a ZIP with skins/Ä and skins/ä would
 // extract onto the same path; fold through the OS mapping instead of ASCII only.
+// macOS：APFS 默认同样不分大小写。LCMapStringW(LOCALE_INVARIANT, LCMAP_LOWERCASE) 换成
+// CFStringLowercase（locale 传空 = 与语言无关的映射）。
 std::string CaseFoldPath(const std::string &utf8)
 {
     if (utf8.empty())
         return {};
-    const int wide_length = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
-    if (wide_length <= 0)
+    CFStringRef source = CFStringCreateWithBytes(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(utf8.data()),
+                                                 static_cast<CFIndex>(utf8.size()), kCFStringEncodingUTF8, false);
+    if (source == nullptr)
         return LowerAscii(utf8);
-    std::wstring wide(static_cast<std::size_t>(wide_length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), wide_length);
-    const int folded_length = LCMapStringW(LOCALE_INVARIANT, LCMAP_LOWERCASE, wide.data(), wide_length, nullptr, 0);
-    if (folded_length <= 0)
+    CFMutableStringRef folded = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, source);
+    CFRelease(source);
+    if (folded == nullptr)
         return LowerAscii(utf8);
-    std::wstring folded(static_cast<std::size_t>(folded_length), L'\0');
-    LCMapStringW(LOCALE_INVARIANT, LCMAP_LOWERCASE, wide.data(), wide_length, folded.data(), folded_length);
-    const int result_length =
-        WideCharToMultiByte(CP_UTF8, 0, folded.data(), folded_length, nullptr, 0, nullptr, nullptr);
-    if (result_length <= 0)
-        return LowerAscii(utf8);
-    std::string result(static_cast<std::size_t>(result_length), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, folded.data(), folded_length, result.data(), result_length, nullptr, nullptr);
+    CFStringLowercase(folded, nullptr);
+    const CFIndex length = CFStringGetLength(folded);
+    CFIndex bytes = 0;
+    CFStringGetBytes(folded, CFRangeMake(0, length), kCFStringEncodingUTF8, 0, false, nullptr, 0, &bytes);
+    std::string result(static_cast<std::size_t>(bytes), '\0');
+    CFStringGetBytes(folded, CFRangeMake(0, length), kCFStringEncodingUTF8, 0, false,
+                     reinterpret_cast<UInt8 *>(result.data()), bytes, nullptr);
+    CFRelease(folded);
     return result;
 }
 
@@ -127,11 +130,12 @@ bool EnsureDirectory(const std::filesystem::path &path, std::string &message)
     return true;
 }
 
+// macOS：FILE_ATTRIBUTE_READONLY 的对应物是属主没有写权限。
 void ClearReadOnly(const std::filesystem::path &path)
 {
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0)
-        SetFileAttributesW(path.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY);
+    struct stat info{};
+    if (::stat(path.c_str(), &info) == 0 && (info.st_mode & S_IWUSR) == 0)
+        ::chmod(path.c_str(), (info.st_mode & 07777) | S_IWUSR);
 }
 
 bool CopyFileAtomic(const std::filesystem::path &source, const std::filesystem::path &target, std::string &message)
@@ -140,9 +144,10 @@ bool CopyFileAtomic(const std::filesystem::path &source, const std::filesystem::
         return false;
     const std::filesystem::path temporary = target.parent_path() / (target.filename().wstring() + L".import-" +
                                                                     std::to_wstring(CurrentProcessId32()) + L".tmp");
-    if (!CopyFileW(source.c_str(), temporary.c_str(), FALSE))
+    std::error_code copy_error;
+    if (!std::filesystem::copy_file(source, temporary, std::filesystem::copy_options::overwrite_existing, copy_error))
     {
-        message = "无法复制文件：" + PathToUtf8(source) + ErrorSuffix(GetLastError());
+        message = "无法复制文件：" + PathToUtf8(source) + ErrorSuffix(static_cast<DWORD>(copy_error.value()));
         return false;
     }
     ClearReadOnly(target);
@@ -156,10 +161,11 @@ bool CopyFileAtomic(const std::filesystem::path &source, const std::filesystem::
     return true;
 }
 
+// macOS：重解析点（符号链接、目录联接）的对应物是符号链接。
 bool IsReparsePoint(const std::filesystem::path &path)
 {
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    std::error_code error;
+    return std::filesystem::is_symlink(std::filesystem::symlink_status(path, error));
 }
 
 bool SameNormalizedPath(const std::filesystem::path &left, const std::filesystem::path &right)
@@ -170,95 +176,26 @@ bool SameNormalizedPath(const std::filesystem::path &left, const std::filesystem
     return CaseFoldPath(left.lexically_normal().u8string()) == CaseFoldPath(right.lexically_normal().u8string());
 }
 
-std::filesystem::path CurrentExecutableDirectory()
-{
-    std::wstring buffer(MAX_PATH, L'\0');
-    for (;;)
-    {
-        const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-        if (length == 0)
-            return {};
-        if (length < buffer.size())
-        {
-            buffer.resize(length);
-            return std::filesystem::path(buffer).parent_path();
-        }
-        if (buffer.size() >= 32768)
-            return {};
-        buffer.resize(buffer.size() * 2);
-    }
-}
-
-std::vector<DWORD> FindProcesses(const std::filesystem::path &image_path)
+// macOS：输入法后台就是输入法进程本身（MetasequoiaIME.app，bundle id
+// com.metasequoiaime.inputmethod.MetasequoiaIME），没有 Watchdog。参考实现按 exe 路径枚举
+// MetasequoiaImeServer.exe / MetasequoiaImeWatchdog.exe 的进程；这里按 bundle id 找运行实例。
+// 停：经 Aux 通道发 StopServerForBackup，输入法进程退出；之后系统不会自动拉起它（下一次切到
+// 水杉输入法时才会）。启：直接启动输入法 bundle（与系统按需拉起等价）。
+std::vector<DWORD> FindServerProcesses()
 {
     std::vector<DWORD> result;
-    const std::wstring target_name = image_path.filename().wstring();
-    const std::wstring target_path = image_path.wstring();
-    if (target_name.empty())
-        return result;
-
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE)
-        return result;
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    if (Process32FirstW(snapshot, &entry))
+    for (const int pid : msime::mac::workspace::RunningApplicationPids(msime::mac::input_source::kBundleId))
     {
-        do
-        {
-            if (_wcsicmp(entry.szExeFile, target_name.c_str()) != 0)
-                continue;
-            if (entry.th32ProcessID == GetCurrentProcessId())
-                continue;
-            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
-            if (!process)
-            {
-                // The Server may run with uiAccess at a higher integrity level than the
-                // settings process. Falling back to the process name keeps StopServer from
-                // silently writing files while an unqueryable Server is still running.
-                result.push_back(entry.th32ProcessID);
-                continue;
-            }
-            std::wstring path(32768, L'\0');
-            DWORD size = static_cast<DWORD>(path.size());
-            if (QueryFullProcessImageNameW(process, 0, path.data(), &size))
-            {
-                path.resize(size);
-                if (CompareStringOrdinal(path.c_str(), -1, target_path.c_str(), -1, TRUE) == CSTR_EQUAL)
-                    result.push_back(entry.th32ProcessID);
-            }
-            else
-            {
-                result.push_back(entry.th32ProcessID);
-            }
-            CloseHandle(process);
-        } while (Process32NextW(snapshot, &entry));
+        if (static_cast<DWORD>(pid) != GetCurrentProcessId())
+            result.push_back(static_cast<DWORD>(pid));
     }
-    CloseHandle(snapshot);
     return result;
 }
 
 bool ProcessStillRunning(DWORD process_id)
 {
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE)
-        return false;
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    bool found = false;
-    if (Process32FirstW(snapshot, &entry))
-    {
-        do
-        {
-            if (entry.th32ProcessID == process_id)
-            {
-                found = true;
-                break;
-            }
-        } while (Process32NextW(snapshot, &entry));
-    }
-    CloseHandle(snapshot);
-    return found;
+    // kill(pid, 0) 只探测不发信号；EPERM 说明进程在但不归我们管，也算还在。
+    return ::kill(static_cast<pid_t>(process_id), 0) == 0 || errno == EPERM;
 }
 
 bool WaitForProcessesToExit(const std::vector<DWORD> &process_ids, DWORD timeout_ms, std::string &message)
@@ -279,12 +216,12 @@ bool WaitForProcessesToExit(const std::vector<DWORD> &process_ids, DWORD timeout
     return true;
 }
 
-bool WaitForServerToStart(const std::filesystem::path &image, DWORD timeout_ms, std::string &message)
+bool WaitForServerToStart(DWORD timeout_ms, std::string &message)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     for (;;)
     {
-        if (!FindProcesses(image).empty())
+        if (!FindServerProcesses().empty())
             return true;
         if (std::chrono::steady_clock::now() >= deadline)
         {
@@ -295,82 +232,49 @@ bool WaitForServerToStart(const std::filesystem::path &image, DWORD timeout_ms, 
     }
 }
 
+std::string ServerBundlePath()
+{
+    std::string path = msime::mac::workspace::ApplicationPathForBundleId(msime::mac::input_source::kBundleId);
+    if (path.empty())
+        path = msime::mac::input_source::DefaultInstalledBundlePath();
+    return path;
+}
+
 bool StopServer(std::string &message)
 {
-    const std::filesystem::path directory = CurrentExecutableDirectory();
-    if (directory.empty())
-    {
-        message = "无法确定设置程序所在目录。";
-        return false;
-    }
-    const std::filesystem::path server_image = directory / L"MetasequoiaImeServer.exe";
-    const std::filesystem::path watchdog_image = directory / L"MetasequoiaImeWatchdog.exe";
-    std::vector<DWORD> server_processes = FindProcesses(server_image);
-    const std::vector<DWORD> watchdog_processes = FindProcesses(watchdog_image);
-    if (server_processes.empty() && watchdog_processes.empty())
+    const std::vector<DWORD> server_processes = FindServerProcesses();
+    if (server_processes.empty())
         return true;
 
-    if (server_processes.empty())
-    {
-        // The Watchdog is starting the Server right now; stopping the Watchdog alone
-        // would leave that Server orphaned, and the later exit wait would time out.
-        std::string wait_message;
-        if (!WaitForServerToStart(server_image, kServerStartTimeoutMs, wait_message))
-        {
-            message = "输入法后台正在启动，请稍后重试。";
-            return false;
-        }
-        server_processes = FindProcesses(server_image);
-    }
-
     const bool notified = NotifyImeServerStopForBackup();
-    if (!notified && !server_processes.empty())
+    if (!notified)
     {
         message = "无法通知输入法后台停止，导入未开始。";
         return false;
     }
-    if (!WaitForProcessesToExit(server_processes, kProcessExitTimeoutMs, message))
-        return false;
-    if (!WaitForProcessesToExit(watchdog_processes, kProcessExitTimeoutMs, message))
-        return false;
-    return true;
+    return WaitForProcessesToExit(server_processes, kProcessExitTimeoutMs, message);
 }
 
-bool StartWatchdog(std::string &message)
+bool StartServer(std::string &message)
 {
-    const std::filesystem::path directory = CurrentExecutableDirectory();
-    if (directory.empty())
+    if (!FindServerProcesses().empty())
+        return true;
+    const std::string image = ServerBundlePath();
+    std::error_code error;
+    if (image.empty() || !std::filesystem::exists(image, error))
     {
-        message = "无法确定设置程序所在目录，输入法未自动启动。";
+        message = "找不到 MetasequoiaIME.app，输入法未自动启动。";
         return false;
     }
-    const std::filesystem::path image = directory / L"MetasequoiaImeWatchdog.exe";
-    const std::filesystem::path server_image = directory / L"MetasequoiaImeServer.exe";
-    if (!std::filesystem::is_regular_file(image))
+    if (!msime::mac::workspace::LaunchApplication(image, {}, false))
     {
-        message = "找不到 MetasequoiaImeWatchdog.exe，输入法未自动启动。";
+        message = "启动输入法失败，请手动切换到水杉输入法。";
         return false;
-    }
-    if (FindProcesses(image).empty())
-    {
-        SHELLEXECUTEINFOW info{};
-        info.cbSize = sizeof(info);
-        info.fMask = SEE_MASK_NOCLOSEPROCESS;
-        info.lpVerb = L"open";
-        info.lpFile = image.c_str();
-        info.nShow = SW_SHOWNORMAL;
-        if (!ShellExecuteExW(&info))
-        {
-            message = "启动输入法失败" + ErrorSuffix(GetLastError()) + "，请手动启动水杉输入法。";
-            return false;
-        }
-        if (info.hProcess)
-            CloseHandle(info.hProcess);
     }
     std::string wait_message;
-    if (!WaitForServerToStart(server_image, kProcessExitTimeoutMs, wait_message))
+    if (!WaitForServerToStart(kProcessExitTimeoutMs, wait_message))
     {
-        message = "输入法后台没有启动，请手动启动水杉输入法。";
+        message = "输入法后台没有启动，请手动切换到水杉输入法。";
         return false;
     }
     return true;
@@ -1009,7 +913,7 @@ Hooks ProductionHooks()
 {
     Hooks hooks;
     hooks.stop_server = [](std::string &message) { return StopServer(message); };
-    hooks.start_server = [](std::string &message) { return StartWatchdog(message); };
+    hooks.start_server = [](std::string &message) { return StartServer(message); };
     hooks.export_dictionary = [](const std::string &dictionary, std::string &content, std::string &message) {
         return ExportDictionaryViaSettings(dictionary, content, message);
     };

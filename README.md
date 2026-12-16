@@ -1,0 +1,33 @@
+# 水杉输入法 macOS 版
+
+输入法使用 InputMethodKit 接入 macOS。输入引擎、会话和界面控件使用 C++，`msimeui` 通过 Quartz、CoreText 和 ImageIO 自绘。主应用包含设置程序，两者通过本机消息通道通信。
+
+## 构建和验证
+
+需要 macOS、Xcode 命令行工具、CMake 3.25 或更新版本、Ninja、Boost 头文件和 Python 3。首次构建需要联网获取固定版本的 Zstandard。离线包还会下载并校验发布词库和注音源数据。建议在已登录的图形桌面运行截图验证。
+
+```sh
+brew install cmake ninja boost python
+BUILD_TESTS=1 BUNDLE_DICTIONARIES=1 scripts/build.sh
+MSIME_TEST_DICT_SOURCE="$PWD/build-release/factory-dictionaries" \
+METASEQUOIA_ZHUYIN_DB_PATH="$PWD/build-release/factory-dictionaries/msime-zhuyin.db" \
+ctest --test-dir build-release -j 6 --output-on-failure
+scripts/verify-macos.sh
+```
+
+设置 `MSIME_NETWORK_TESTS=1` 可额外执行真实云候选请求。`scripts/verify-macos.sh` 检查签名、架构对应的最低系统版本、动态库依赖、临时中文目录下的首次和重复启动、配置和用户词库保留情况，然后把界面截图写入 `build-release/preview-*`。这个检查不会注册输入源。
+
+运行 `scripts/build-universal.sh` 可合并 arm64 和 x86_64 的输入法、设置程序及输入源工具，检查通用包后输出 `build-universal/MetasequoiaIME.app`、ZIP 和 SHA-256 校验文件。双架构构建默认复用本机测试目录和词库缓存。ZIP 只包含应用，开发用输入源工具保留在应用旁。
+
+## 本机安装
+
+默认构建使用临时签名。系统可能拒绝注册临时签名的输入法。可通过 `SIGN_IDENTITY` 指定本机可用的开发者签名身份。开发构建没有经过 Apple 公证。
+
+`scripts/install.sh build-universal/MetasequoiaIME.app` 会停止并替换当前用户目录里的同名输入法，尝试签名、注册和启用输入源。首次安装可能需要重新登录，再在系统设置的键盘输入法列表中添加水杉输入法。配置和学习词库默认存放在 `~/Library/Application Support/metasequoiaime`。
+
+## 功能与验证边界
+
+- 候选窗、菜单、悬浮工具栏、光标状态、手写、表情、屏幕键盘、语音波形、语音结果和设置页使用自绘窗口。截图检查覆盖窗口创建与绘制，真实宿主的焦点切换、选区和光标定位仍需在已启用的输入源中验证。
+- 注音使用 `msime-zhuyin.db`，标准键位下 `su3cl3` 可选“你好”。词库页支持导入 Rime、LibIME 文本和二进制格式。
+- 在语音输入页选择「macOS 设备端」后，录音只交给系统设备端识别，跳过在线润色。首次使用需要语音识别和麦克风权限。语言选「自动」时跟随系统地区设置。系统缺少对应资源时不会切换到云端。录音开始时固定当次服务商。
+- Windows 版的 sherpa-onnx 模型下载管理、自动更新安装和现有兼容层的原生命名迁移仍未完成。更多实现记录见 [移植日志](docs/porting-log.md)。

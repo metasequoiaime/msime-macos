@@ -22,5 +22,6 @@ bool Show(HWND hwnd, const FanyImeUi::CaretStateBadge &badge, POINT caret, bool 
 bool Reposition(HWND hwnd, POINT caret, bool topmost);
 void Hide(HWND hwnd);
 bool HandleTimer(HWND hwnd, WPARAM timerId);
-void Paint(HWND hwnd, HDC dc);
+// macOS：参考实现在 WM_PAINT 里用 GDI 画（HDC）；这里在宿主的 WM_PAINT（drawRect:）里用 Quartz 窗口渲染目标画。
+void Paint(HWND hwnd);
 } // namespace CaretStateIndicator

@@ -1,11 +1,11 @@
 #pragma once
 
-#include <d2d1.h>
+#include "msimeui/apple/QuartzGraphics.h"
 #include <string>
-#include <wrl/client.h>
+#include "msimeui/apple/AppleRef.h"
 
 namespace msimeui
 {
-Microsoft::WRL::ComPtr<ID2D1PathGeometry> CreatePathGeometryFromSvgPath(ID2D1Factory *factory,
+msimeui::apple::AppleRef<QuartzPathGeometry> CreatePathGeometryFromSvgPath(QuartzFactory *factory,
                                                                         const std::string &pathData);
 } // namespace msimeui

@@ -2,16 +2,18 @@
 
 #include "opencc_character_tables.h"
 
-#include <Windows.h>
+#include "platform/mac/app_paths.h"
+
+#include <CoreFoundation/CoreFoundation.h>
 #include <filesystem>
 #include <iterator>
 #include <memory>
 #include <mutex>
-// OpenCC 的 Dict.hpp 里有未使用参数的默认实现，服务端按 /W4 编译时会报 C4100。
-#pragma warning(push)
-#pragma warning(disable : 4100)
+// OpenCC 的 Dict.hpp 里有未使用参数的默认实现（参考实现在 MSVC /W4 下压 C4100）。
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-parameter"
 #include <MarisaDict.hpp>
-#pragma warning(pop)
+#pragma clang diagnostic pop
 #include <SimpleConverter.hpp>
 #include <UTF8Util.hpp>
 #include <algorithm>
@@ -24,14 +26,14 @@ namespace ChineseConverter
 {
 namespace
 {
+// macOS：参考实现取 exe 旁边的 assets/opencc；这里取资源目录（.app 的 Contents/Resources，
+// 命令行工具与测试是可执行文件所在目录）下的 assets/opencc。
 std::filesystem::path ResourceDirectory()
 {
-    std::wstring executable(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-    if (length == 0 || length >= executable.size())
+    const std::filesystem::path base = msime::mac::ResourceDirectory();
+    if (base.empty())
         return {};
-    executable.resize(length);
-    return std::filesystem::path(executable).parent_path() / L"assets" / L"opencc";
+    return base / "assets" / "opencc";
 }
 
 /** 一份 OpenCC 配置，第一次使用时载入；载入失败后保持为空，不再重试。 */
@@ -55,7 +57,7 @@ opencc::SimpleConverter *Loaded(LazyConverter &lazy)
             const auto resources = ResourceDirectory();
             if (!resources.empty())
                 lazy.converter = std::make_unique<opencc::SimpleConverter>(
-                    lazy.config_file, std::vector<std::string>{resources.u8string()});
+                    lazy.config_file, std::vector<std::string>{resources.string()});
         }
         catch (...)
         {
@@ -99,7 +101,7 @@ const opencc::MarisaDict *Loaded(LazyCharacterTable &lazy)
             const auto resources = ResourceDirectory();
             if (!resources.empty())
                 lazy.table =
-                    opencc::SerializableDict::NewFromFile<opencc::MarisaDict>((resources / lazy.file_name).u8string());
+                    opencc::SerializableDict::NewFromFile<opencc::MarisaDict>((resources / lazy.file_name).string());
         }
         catch (...)
         {
@@ -116,37 +118,40 @@ bool ConvertsToAnotherCharacter(const opencc::MarisaDict &table, std::string_vie
     return !entry.IsNull() && entry.Get()->GetDefault() != character;
 }
 
-std::string NarrowAscii(const wchar_t *text)
+std::string CFStringToAscii(CFStringRef text)
 {
-    std::string narrow;
-    for (; *text != L'\0'; ++text)
-        narrow.push_back(*text < 0x80 ? static_cast<char>(*text) : '?');
-    return narrow;
+    if (text == nullptr)
+        return {};
+    char buffer[64]{};
+    if (!CFStringGetCString(text, buffer, sizeof(buffer), kCFStringEncodingASCII))
+        return {};
+    return buffer;
 }
 
+// 参考实现读 GetUserDefaultGeoName（「所在地」两字母码）。macOS 对应的是「语言与地区 → 地区」。
 std::string UserLocation()
 {
-    // GetUserDefaultGeoName 从 Windows 10 1709 起才有；静态导入会让更早的系统载入 exe 时失败。
-    using GetUserDefaultGeoNameFn = int(WINAPI *)(LPWSTR geo_name, int geo_name_count);
-    const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
-    if (kernel32 == nullptr)
+    CFLocaleRef locale = CFLocaleCopyCurrent();
+    if (locale == nullptr)
         return {};
-    const auto get_user_default_geo_name =
-        reinterpret_cast<GetUserDefaultGeoNameFn>(GetProcAddress(kernel32, "GetUserDefaultGeoName"));
-    if (get_user_default_geo_name == nullptr)
-        return {};
-    wchar_t geo_name[16]{};
-    if (get_user_default_geo_name(geo_name, static_cast<int>(std::size(geo_name))) <= 0)
-        return {};
-    return NarrowAscii(geo_name);
+    const auto country = static_cast<CFStringRef>(CFLocaleGetValue(locale, kCFLocaleCountryCode));
+    std::string result = CFStringToAscii(country);
+    CFRelease(locale);
+    return result;
 }
 
+// 参考实现读 GetUserDefaultLocaleName（"zh-TW"）。CFLocale 的标识符形如 "zh-Hant_TW" / "zh_TW@calendar=…"，
+// 去掉 @ 之后的关键字、把 '_' 换成 '-'，得到 ResolveTraditionalRegion 认的 BCP 47 形式。
 std::string UserLocale()
 {
-    wchar_t locale_name[LOCALE_NAME_MAX_LENGTH]{};
-    if (GetUserDefaultLocaleName(locale_name, LOCALE_NAME_MAX_LENGTH) <= 0)
+    CFLocaleRef locale = CFLocaleCopyCurrent();
+    if (locale == nullptr)
         return {};
-    return NarrowAscii(locale_name);
+    std::string identifier = CFStringToAscii(CFLocaleGetIdentifier(locale));
+    CFRelease(locale);
+    identifier = identifier.substr(0, identifier.find('@'));
+    std::replace(identifier.begin(), identifier.end(), '_', '-');
+    return identifier;
 }
 
 CachedTraditionalRegion g_user_region{SystemRegionSettingReaders()};

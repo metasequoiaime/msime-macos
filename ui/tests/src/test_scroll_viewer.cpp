@@ -1,4 +1,5 @@
 #include "tests/includes/test_framework.h"
+#include "tests/includes/mac_test_support.h"
 
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Layout.h"
@@ -163,7 +164,7 @@ class RenderSurface
   private:
     // Each step that must be undone lives in a member, so a REQUIRE that throws from the
     // constructor still unwinds it. Members are destroyed last-declared first, which puts
-    // the Direct2D and WIC objects before the window, and the window before COM.
+    // the Quartz and ImageIO objects before the window, and the window before COM.
     class Com
     {
       public:
@@ -203,8 +204,7 @@ class RenderSurface
         {
             if (hwnd_)
                 return true;
-            hwnd_ = CreateWindowExW(0, L"STATIC", L"scroll viewer render", WS_POPUP, 0, 0, 256, 256, nullptr, nullptr,
-                                    GetModuleHandleW(nullptr), nullptr);
+            hwnd_ = test::CreateHiddenHostWindow(256, 256, L"scroll viewer render");
             return hwnd_ != nullptr;
         }
         HWND Handle() const

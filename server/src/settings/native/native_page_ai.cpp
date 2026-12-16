@@ -43,7 +43,7 @@ std::shared_ptr<Dropdown> GridDropdown(std::vector<DropdownOption> options)
     // and shrink-to-fit.
     Dropdown::Options settings;
     // Inside an `.ai-field`, whose font-weight: 500 the button and menu inherit.
-    settings.weight = DWRITE_FONT_WEIGHT_MEDIUM;
+    settings.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
     auto dropdown = std::make_shared<Dropdown>(std::move(options), settings);
     dropdown->SetHeight(40.0f);
     return dropdown;
@@ -629,7 +629,7 @@ struct AiPage : std::enable_shared_from_this<AiPage>
             column->Add(heading);
             Dropdown::Options slotOptions;
             slotOptions.fixedWidth = 168.0f;
-            slotOptions.weight = DWRITE_FONT_WEIGHT_MEDIUM;
+            slotOptions.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
             promptSlot = std::make_shared<Dropdown>(
                 Options({{"custom_1", L"自定义一"}, {"custom_2", L"自定义二"}, {"custom_3", L"自定义三"}}),
                 slotOptions);

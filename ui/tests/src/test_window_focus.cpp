@@ -1,10 +1,10 @@
 #include "tests/includes/test_framework.h"
+#include "tests/includes/mac_test_support.h"
 
 #include "msimeui/Layout.h"
 #include "msimeui/Window.h"
 
 #include <memory>
-#include <windowsx.h>
 
 using namespace msimeui;
 
@@ -68,8 +68,7 @@ class FocusTestWindow : public Window
   public:
     FocusTestWindow() : Window(L"window-focus-test", L"", 200, 100)
     {
-        REQUIRE(AdoptExistingHwnd(CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 200, 100, nullptr, nullptr,
-                                                  GetModuleHandleW(nullptr), nullptr)));
+        REQUIRE(AdoptExistingHwnd(test::CreateHiddenHostWindow(200, 100)));
     }
 
     ~FocusTestWindow()
@@ -114,6 +113,16 @@ void CheckClickFocus(float dpi, bool clickInside, bool mouseOnlyTarget = false)
     REQUIRE(field->blurCount == (keepsFocus ? 0 : 1));
 }
 } // namespace
+
+TEST_CASE(thread_timer_can_be_cancelled_without_a_host_window)
+{
+    const auto first = SetTimer(nullptr, 0, 20, nullptr);
+    const auto second = SetTimer(nullptr, 0, 20, nullptr);
+    REQUIRE(first != 0 && second != 0 && first != second);
+    REQUIRE(KillTimer(nullptr, first));
+    REQUIRE(!KillTimer(nullptr, first));
+    REQUIRE(KillTimer(nullptr, second));
+}
 
 TEST_CASE(window_background_click_blurs_field_and_stops_text_input)
 {

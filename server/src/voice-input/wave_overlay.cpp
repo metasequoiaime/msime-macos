@@ -2,17 +2,18 @@
 #include "mvi_utils.h"
 #include "config/ime_config.h"
 
-#include <d2d1.h>
-#include <d2d1helper.h>
-#include <dwrite.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
 #include <algorithm>
 #include <cmath>
-#include <dwmapi.h>
-#include <windowsx.h>
+#include "msimeui/mac/HostWindow.h"
+#include "platform/mac/main_thread.h"
 
 namespace
 {
-constexpr wchar_t kClassName[] = L"MviWaveOverlayWindow";
+// SPI_SETWORKAREA：macOS 的宿主窗口不会收到 WM_SETTINGCHANGE（工作区变化走 WM_DISPLAYCHANGE 的同一条路），
+// 保留这个分支与参考实现对照。
+constexpr WPARAM kSpiSetWorkArea = 0x002F;
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kTimerMs = 16;
 constexpr UINT kTranscriptChangedMessage = WM_APP + 186;
@@ -36,6 +37,19 @@ constexpr float kPanelOpacity = 0.90f;
 constexpr int kBarCount = 12;
 constexpr float kDotRadius = 1.15f;
 constexpr float kMaxHalfHeight = 14.0f;
+
+// macOS：PostMessageW 要查宿主窗口表，只能在主线程用；后台线程（录音、识别回调）经主队列转一次，
+// 到了主线程再确认这个窗口仍是发布出来的那个。
+void PostOverlayMessage(const std::atomic<HWND> &target, UINT message)
+{
+    HWND hwnd = target.load(std::memory_order_acquire);
+    if (!hwnd)
+        return;
+    msime::mac::PostToMainThread([&target, hwnd, message] {
+        if (target.load(std::memory_order_acquire) == hwnd && IsWindow(hwnd))
+            SendMessageW(hwnd, message, 0, 0);
+    });
+}
 
 template <typename T> void safe_release(T **obj)
 {
@@ -75,47 +89,34 @@ bool WaveOverlay::init(HINSTANCE instance, std::function<void(Action)> action_ha
     instance_ = instance;
     action_handler_ = std::move(action_handler);
 
-    const HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory_);
+    const HRESULT hr = QuartzCreateFactory(QUARTZ_FACTORY_TYPE_SINGLE_THREADED, &factory_);
     if (FAILED(hr))
     {
         return false;
     }
-    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+    if (FAILED(CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                                    reinterpret_cast<IUnknown **>(&write_factory_))) ||
-        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15.0f, L"zh-cn",
+        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, CORETEXT_FONT_WEIGHT_NORMAL,
+                                                CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, 15.0f, L"zh-cn",
                                                 &text_format_)) ||
-        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"zh-cn",
+        FAILED(write_factory_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, CORETEXT_FONT_WEIGHT_NORMAL,
+                                                CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, 14.0f, L"zh-cn",
                                                 &processing_text_format_)))
     {
         shutdown();
         return false;
     }
-    text_format_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-    text_format_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    text_format_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-    text_format_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 22.0f, 18.0f);
-    processing_text_format_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-    processing_text_format_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    text_format_->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_LEADING);
+    text_format_->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_NEAR);
+    text_format_->SetWordWrapping(CORETEXT_WORD_WRAPPING_WRAP);
+    text_format_->SetLineSpacing(CORETEXT_LINE_SPACING_METHOD_UNIFORM, 22.0f, 18.0f);
+    processing_text_format_->SetTextAlignment(CORETEXT_TEXT_ALIGNMENT_CENTER);
+    processing_text_format_->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
 
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = WaveOverlay::wnd_proc;
-    wc.hInstance = instance_;
-    wc.hbrBackground = nullptr;
-    wc.lpszClassName = kClassName;
-    wc.style = CS_HREDRAW | CS_VREDRAW;
-
-    const ATOM atom = RegisterClassW(&wc);
-    if (atom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-    {
-        shutdown();
-        return false;
-    }
-
-    hwnd_ = CreateWindowExW(                                                 //
+    // macOS：RegisterClassW + CreateWindowExW → msimeui 宿主窗口（非激活 NSPanel，同样的窗口过程）。
+    // WS_EX_LAYERED / WS_POPUP 的宿主窗口背景透明，渲染目标的 alpha 生效。
+    hwnd_ = msimeui::mac::CreateHostWindow(                                  //
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE, //
-        kClassName,                                                          //
         L"",                                                                 //
         WS_POPUP,                                                            //
         120,                                                                 //
@@ -123,8 +124,7 @@ bool WaveOverlay::init(HINSTANCE instance, std::function<void(Action)> action_ha
         kCompactWidth,                                                       //
         kCompactHeight,                                                      //
         nullptr,                                                             //
-        nullptr,                                                             //
-        instance_,                                                           //
+        WaveOverlay::wnd_proc,                                               //
         this);
 
     if (!hwnd_)
@@ -135,10 +135,10 @@ bool WaveOverlay::init(HINSTANCE instance, std::function<void(Action)> action_ha
 
     post_hwnd_.store(hwnd_, std::memory_order_release);
 
-    // 设置窗口透明
-    SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
-    MARGINS mar = {-1};
-    DwmExtendFrameIntoClientArea(hwnd_, &mar);
+    // 设置窗口透明（SetLayeredWindowAttributes(LWA_ALPHA)；DwmExtendFrameIntoClientArea 在 macOS 上不需要：
+    // 宿主窗口本身没有边框，背景透明）
+    msimeui::mac::SetHostAlpha(hwnd_, 1.0f);
+    msimeui::mac::SetHostHasShadow(hwnd_, false);
 
     return true;
 }
@@ -164,15 +164,13 @@ void WaveOverlay::shutdown()
 void WaveOverlay::show()
 {
     visibility_requested_.store(true);
-    if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-        PostMessageW(hwnd, kVisibilityChangedMessage, 0, 0);
+    PostOverlayMessage(post_hwnd_, kVisibilityChangedMessage);
 }
 
 void WaveOverlay::hide()
 {
     visibility_requested_.store(false);
-    if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-        PostMessageW(hwnd, kVisibilityChangedMessage, 0, 0);
+    PostOverlayMessage(post_hwnd_, kVisibilityChangedMessage);
 }
 
 void WaveOverlay::apply_visibility()
@@ -207,8 +205,7 @@ void WaveOverlay::set_anchor(const VoiceOverlayAnchor &anchor)
         std::lock_guard<std::mutex> lock(anchor_mutex_);
         anchor_ = anchor;
     }
-    if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-        PostMessageW(hwnd, kAnchorChangedMessage, 0, 0);
+    PostOverlayMessage(post_hwnd_, kAnchorChangedMessage);
 }
 
 void WaveOverlay::set_listening(bool listening)
@@ -230,8 +227,8 @@ void WaveOverlay::set_transcript(const std::wstring &text)
             return;
         transcript_ = text;
     }
-    if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire); hwnd && show_transcript_.load())
-        PostMessageW(hwnd, kTranscriptChangedMessage, 0, 0);
+    if (show_transcript_.load())
+        PostOverlayMessage(post_hwnd_, kTranscriptChangedMessage);
 }
 
 void WaveOverlay::set_show_transcript(bool show)
@@ -244,8 +241,7 @@ void WaveOverlay::set_show_transcript(bool show)
         std::lock_guard<std::mutex> lock(transcript_mutex_);
         transcript_.clear();
     }
-    if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-        PostMessageW(hwnd, kTranscriptChangedMessage, 0, 0);
+    PostOverlayMessage(post_hwnd_, kTranscriptChangedMessage);
 }
 
 void WaveOverlay::set_compact_status(CompactStatus status)
@@ -253,8 +249,7 @@ void WaveOverlay::set_compact_status(CompactStatus status)
     const CompactStatus previous = compact_status_.exchange(status);
     if (previous == status)
         return;
-    if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-        PostMessageW(hwnd, kTranscriptChangedMessage, 0, 0);
+    PostOverlayMessage(post_hwnd_, kTranscriptChangedMessage);
 }
 
 void WaveOverlay::set_actions_visible(bool visible)
@@ -262,8 +257,7 @@ void WaveOverlay::set_actions_visible(bool visible)
     const bool previous = actions_visible_.exchange(visible);
     if (previous == visible)
         return;
-    if (HWND hwnd = post_hwnd_.load(std::memory_order_acquire))
-        PostMessageW(hwnd, kTranscriptChangedMessage, 0, 0);
+    PostOverlayMessage(post_hwnd_, kTranscriptChangedMessage);
 }
 
 LRESULT CALLBACK WaveOverlay::wnd_proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
@@ -302,7 +296,7 @@ LRESULT WaveOverlay::handle_message(HWND hwnd, UINT message, WPARAM wParam, LPAR
     case WM_SIZE:
         if (render_target_)
         {
-            render_target_->Resize(D2D1::SizeU(LOWORD(lParam), HIWORD(lParam)));
+            render_target_->Resize(Quartz::SizeU(LOWORD(lParam), HIWORD(lParam)));
         }
         update_dpi_scale(resolve_anchor());
         return 0;
@@ -323,7 +317,7 @@ LRESULT WaveOverlay::handle_message(HWND hwnd, UINT message, WPARAM wParam, LPAR
     case WM_SETTINGCHANGE:
         // Taskbar position/autohide changes resize rcWork without necessarily changing the monitor
         // or DPI. Refresh the saved anchor for that layout change only.
-        if (wParam == SPI_SETWORKAREA)
+        if (wParam == kSpiSetWorkArea)
         {
             refresh_anchor_for_display_change();
             update_window_bounds();
@@ -394,10 +388,8 @@ LRESULT WaveOverlay::handle_message(HWND hwnd, UINT message, WPARAM wParam, LPAR
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_PAINT: {
-        PAINTSTRUCT ps{};
-        BeginPaint(hwnd, &ps);
+        // macOS：宿主窗口在 drawRect: 里发 WM_PAINT，没有 BeginPaint / EndPaint。
         draw();
-        EndPaint(hwnd, &ps);
         return 0;
     }
     case WM_DESTROY:
@@ -421,24 +413,24 @@ bool WaveOverlay::ensure_render_target()
     RECT rc{};
     GetClientRect(hwnd_, &rc);
 
-    D2D1_SIZE_U size = D2D1::SizeU(static_cast<UINT>(rc.right - rc.left), static_cast<UINT>(rc.bottom - rc.top));
+    QUARTZ_SIZE_U size = Quartz::SizeU(static_cast<UINT>(rc.right - rc.left), static_cast<UINT>(rc.bottom - rc.top));
     const HRESULT hr = factory_->CreateHwndRenderTarget(
-        D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                                     D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_PREMULTIPLIED)),
-        D2D1::HwndRenderTargetProperties(hwnd_, size), &render_target_);
+        Quartz::RenderTargetProperties(QUARTZ_RENDER_TARGET_TYPE_DEFAULT,
+                                     Quartz::PixelFormat(QUARTZ_FORMAT_UNKNOWN, QUARTZ_ALPHA_MODE_PREMULTIPLIED)),
+        Quartz::HwndRenderTargetProperties(hwnd_, size), &render_target_);
 
     if (FAILED(hr))
     {
         return false;
     }
 
-    const D2D1_COLOR_F background = light_theme_ ? D2D1::ColorF(0.98f, 0.98f, 0.99f, kPanelOpacity)
-                                                 : D2D1::ColorF(0.07f, 0.08f, 0.10f, kPanelOpacity);
-    const D2D1_COLOR_F bars = light_theme_ ? D2D1::ColorF(0.35f, 0.18f, 0.42f) : D2D1::ColorF(D2D1::ColorF::White);
-    const D2D1_COLOR_F border =
-        light_theme_ ? D2D1::ColorF(0.20f, 0.20f, 0.24f, 0.22f) : D2D1::ColorF(0.90f, 0.93f, 1.0f, 0.20f);
-    const D2D1_COLOR_F action_background =
-        light_theme_ ? D2D1::ColorF(0.86f, 0.87f, 0.89f) : D2D1::ColorF(0.18f, 0.19f, 0.21f);
+    const QUARTZ_COLOR_F background = light_theme_ ? Quartz::ColorF(0.98f, 0.98f, 0.99f, kPanelOpacity)
+                                                 : Quartz::ColorF(0.07f, 0.08f, 0.10f, kPanelOpacity);
+    const QUARTZ_COLOR_F bars = light_theme_ ? Quartz::ColorF(0.35f, 0.18f, 0.42f) : Quartz::ColorF(Quartz::ColorF::White);
+    const QUARTZ_COLOR_F border =
+        light_theme_ ? Quartz::ColorF(0.20f, 0.20f, 0.24f, 0.22f) : Quartz::ColorF(0.90f, 0.93f, 1.0f, 0.20f);
+    const QUARTZ_COLOR_F action_background =
+        light_theme_ ? Quartz::ColorF(0.86f, 0.87f, 0.89f) : Quartz::ColorF(0.18f, 0.19f, 0.21f);
 
     if (FAILED(render_target_->CreateSolidColorBrush(background, &bg_brush_)))
     {
@@ -492,7 +484,7 @@ bool WaveOverlay::ensure_text_layout(const std::wstring &transcript, float width
         return false;
 
     const auto line_count_for = [&](const std::wstring &candidate) {
-        IDWriteTextLayout *layout = nullptr;
+        CoreTextLayout *layout = nullptr;
         UINT32 line_count = 0;
         if (SUCCEEDED(write_factory_->CreateTextLayout(candidate.c_str(), static_cast<UINT32>(candidate.size()),
                                                        text_format_, width, 4096.0f, &layout)))
@@ -519,7 +511,8 @@ bool WaveOverlay::ensure_text_layout(const std::wstring &transcript, float width
         }
 
         // Do not split a UTF-16 surrogate pair when keeping the newest text.
-        if (low < transcript.size() && LOW_SURROGATE_START <= transcript[low] && transcript[low] <= LOW_SURROGATE_END)
+        // macOS：wchar_t 是完整码点，不会出现代理对，这一步自然不触发（保留 0xDC00–0xDFFF 的判断）。
+        if (low < transcript.size() && 0xDC00 <= transcript[low] && transcript[low] <= 0xDFFF)
             ++low;
         visible = L"…" + transcript.substr(low);
     }
@@ -558,10 +551,15 @@ void WaveOverlay::update_dpi_scale(const VoiceOverlayAnchor &anchor)
     const float scale = anchor.valid ? anchor.scale() : mvi_utils::GetForegroundMonitorScale();
     scale_x_ = scale;
     scale_y_ = scale;
-    dpi_ = static_cast<UINT>(std::lround(scale * USER_DEFAULT_SCREEN_DPI));
+    dpi_ = static_cast<UINT>(std::lround(scale * 96.0f));
 
     if (render_target_)
-        render_target_->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+    {
+        // macOS：业务坐标是 point（dpi_ 恒为 96 × 缩放 1），渲染目标按物理像素出图，要乘上屏幕的
+        // backing scale（Retina 上 2），否则内容只画在左上四分之一。
+        const float render_dpi = static_cast<float>(dpi_) * static_cast<float>(msimeui::mac::HostBackingScale(hwnd_));
+        render_target_->SetDpi(render_dpi, render_dpi);
+    }
 }
 
 void WaveOverlay::update_window_bounds()
@@ -711,11 +709,11 @@ void WaveOverlay::draw()
     const float bar_width = std::max(dot_radius * 2.0f, base_step * 0.26f);
 
     render_target_->BeginDraw();
-    render_target_->SetTransform(D2D1::Matrix3x2F::Identity());
-    render_target_->Clear(D2D1::ColorF(0, 0, 0, 0));
+    render_target_->SetTransform(Quartz::Matrix3x2F::Identity());
+    render_target_->Clear(Quartz::ColorF(0, 0, 0, 0));
 
     const float corner = (has_compact_status || has_actions) ? h * 0.5f : (has_transcript ? 16.0f : 10.0f);
-    const D2D1_ROUNDED_RECT panel = D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), corner, corner);
+    const QUARTZ_ROUNDED_RECT panel = Quartz::RoundedRect(Quartz::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), corner, corner);
     render_target_->FillRoundedRectangle(panel, bg_brush_);
     render_target_->DrawRoundedRectangle(panel, border_brush_, 1.0f);
 
@@ -723,7 +721,7 @@ void WaveOverlay::draw()
     {
         const wchar_t *label = compact_status == CompactStatus::Recognizing ? L"识别中..." : L"处理中...";
         render_target_->DrawTextW(label, static_cast<UINT32>(wcslen(label)), processing_text_format_,
-                                  D2D1::RectF(content_left, 0.0f, content_right, h), bar_brush_);
+                                  Quartz::RectF(content_left, 0.0f, content_right, h), bar_brush_);
     }
     else
     {
@@ -735,13 +733,13 @@ void WaveOverlay::draw()
             const float half = dot_radius + display_level * (max_half_height - dot_radius);
             if (display_level < 0.06f)
             {
-                render_target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, center_y), dot_radius, dot_radius),
+                render_target_->FillEllipse(Quartz::Ellipse(Quartz::Point2F(x, center_y), dot_radius, dot_radius),
                                             bar_brush_);
             }
             else
             {
-                const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(
-                    D2D1::RectF(x - bar_width * 0.5f, center_y - half, x + bar_width * 0.5f, center_y + half),
+                const QUARTZ_ROUNDED_RECT rr = Quartz::RoundedRect(
+                    Quartz::RectF(x - bar_width * 0.5f, center_y - half, x + bar_width * 0.5f, center_y + half),
                     bar_width * 0.5f, bar_width * 0.5f);
                 render_target_->FillRoundedRectangle(rr, bar_brush_);
             }
@@ -754,8 +752,8 @@ void WaveOverlay::draw()
         const float text_height = h - kTranscriptTextTop - kTranscriptTextBottom;
         if (ensure_text_layout(transcript, text_width, text_height))
         {
-            render_target_->DrawTextLayout(D2D1::Point2F(kTranscriptHorizontalPadding, kTranscriptTextTop),
-                                           text_layout_, bar_brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            render_target_->DrawTextLayout(Quartz::Point2F(kTranscriptHorizontalPadding, kTranscriptTextTop),
+                                           text_layout_, bar_brush_, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
 
@@ -764,24 +762,24 @@ void WaveOverlay::draw()
         const float button_y = h * 0.5f;
         const float left_x = kActionCenterInset;
         const float right_x = w - kActionCenterInset;
-        render_target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(left_x, button_y), kActionRadius, kActionRadius),
+        render_target_->FillEllipse(Quartz::Ellipse(Quartz::Point2F(left_x, button_y), kActionRadius, kActionRadius),
                                     action_bg_brush_);
-        render_target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(right_x, button_y), kActionRadius, kActionRadius),
+        render_target_->FillEllipse(Quartz::Ellipse(Quartz::Point2F(right_x, button_y), kActionRadius, kActionRadius),
                                     action_bg_brush_);
 
         constexpr float x_half = 3.0f;
-        render_target_->DrawLine(D2D1::Point2F(left_x - x_half, button_y - x_half),
-                                 D2D1::Point2F(left_x + x_half, button_y + x_half), bar_brush_, 1.7f);
-        render_target_->DrawLine(D2D1::Point2F(left_x + x_half, button_y - x_half),
-                                 D2D1::Point2F(left_x - x_half, button_y + x_half), bar_brush_, 1.7f);
-        render_target_->DrawLine(D2D1::Point2F(right_x - 3.8f, button_y),
-                                 D2D1::Point2F(right_x - 0.8f, button_y + 3.0f), bar_brush_, 1.7f);
-        render_target_->DrawLine(D2D1::Point2F(right_x - 0.8f, button_y + 3.0f),
-                                 D2D1::Point2F(right_x + 4.2f, button_y - 3.5f), bar_brush_, 1.7f);
+        render_target_->DrawLine(Quartz::Point2F(left_x - x_half, button_y - x_half),
+                                 Quartz::Point2F(left_x + x_half, button_y + x_half), bar_brush_, 1.7f);
+        render_target_->DrawLine(Quartz::Point2F(left_x + x_half, button_y - x_half),
+                                 Quartz::Point2F(left_x - x_half, button_y + x_half), bar_brush_, 1.7f);
+        render_target_->DrawLine(Quartz::Point2F(right_x - 3.8f, button_y),
+                                 Quartz::Point2F(right_x - 0.8f, button_y + 3.0f), bar_brush_, 1.7f);
+        render_target_->DrawLine(Quartz::Point2F(right_x - 0.8f, button_y + 3.0f),
+                                 Quartz::Point2F(right_x + 4.2f, button_y - 3.5f), bar_brush_, 1.7f);
     }
 
     const HRESULT hr = render_target_->EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET)
+    if (hr == QUARTZERR_RECREATE_TARGET)
     {
         release_render_target();
     }

@@ -11,9 +11,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <d2d1_3.h>
+#include "msimeui/apple/QuartzGraphics.h"
 #include <utility>
-#include <shlwapi.h>
+#include "msimeui/apple/AppleRef.h"
 
 namespace msimeui
 {
@@ -26,14 +26,14 @@ constexpr float kTrayMenuItemPad = 8.0f;
 
 float EstimateTrayLabelWidth(const std::wstring &text)
 {
-    ComPtr<IDWriteTextLayout> layout = CreateCachedTextLayout(
-        GetSharedDWriteFactory(), UiFontFamily(), text, kTrayMenuFontSize, DWRITE_FONT_WEIGHT_NORMAL, 4096.0f, 30.0f,
-        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+    AppleRef<CoreTextLayout> layout = CreateCachedTextLayout(
+        GetSharedCoreTextFactory(), UiFontFamily(), text, kTrayMenuFontSize, CORETEXT_FONT_WEIGHT_NORMAL, 4096.0f, 30.0f,
+        CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
     if (!layout)
     {
         return kTrayMenuFontSize * static_cast<float>(text.size());
     }
-    DWRITE_TEXT_METRICS metrics = {};
+    CORETEXT_TEXT_METRICS metrics = {};
     if (FAILED(layout->GetMetrics(&metrics)))
     {
         return kTrayMenuFontSize * static_cast<float>(text.size());
@@ -57,7 +57,7 @@ void MenuFlyoutItem::SetOnHover(HoverHandler handler)
     onHover_ = std::move(handler);
 }
 
-void MenuFlyoutItem::SetColors(const D2D1_COLOR_F &text, const D2D1_COLOR_F &hoverFill)
+void MenuFlyoutItem::SetColors(const QUARTZ_COLOR_F &text, const QUARTZ_COLOR_F &hoverFill)
 {
     textColor_ = text;
     hoverFill_ = hoverFill;
@@ -148,7 +148,7 @@ void MenuFlyoutItem::Arrange(const RectF &finalRect)
 
 void MenuFlyoutItem::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -172,15 +172,15 @@ void MenuFlyoutItem::Render(DeviceResources &deviceResources)
     const float textWidth = (std::max)(bounds_.width - (textX - bounds_.x) - chevronReserve, 1.0f);
     if (!textLayout_ || cachedLayoutWidth_ != textWidth || cachedFontFamily_ != fontFamily)
     {
-        textLayout_ = CreateCachedTextLayout(deviceResources.GetDWriteFactory(), fontFamily, text_,
-                                             tray ? kTrayMenuFontSize : 14.0f, DWRITE_FONT_WEIGHT_NORMAL, textWidth,
-                                             bounds_.height, DWRITE_TEXT_ALIGNMENT_LEADING,
-                                             DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+        textLayout_ = CreateCachedTextLayout(deviceResources.GetCoreTextFactory(), fontFamily, text_,
+                                             tray ? kTrayMenuFontSize : 14.0f, CORETEXT_FONT_WEIGHT_NORMAL, textWidth,
+                                             bounds_.height, CORETEXT_TEXT_ALIGNMENT_LEADING,
+                                             CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
         cachedLayoutWidth_ = textWidth;
         cachedFontFamily_ = fontFamily;
     }
 
-    if (ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(textColor_))
+    if (QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(textColor_))
     {
         if (!leadingSvg_.empty())
         {
@@ -196,17 +196,17 @@ void MenuFlyoutItem::Render(DeviceResources &deviceResources)
                 tinted.replace(pos, 12, hex);
                 pos += 7;
             }
-            ComPtr<ID2D1DeviceContext5> dc5;
+            AppleRef<QuartzDeviceContext5> dc5;
             if (SUCCEEDED(target->QueryInterface(IID_PPV_ARGS(&dc5))))
             {
                 if (!svgDocument_ || svgContext_ != dc5.Get() || svgTintCache_ != tinted)
                 {
                     svgDocument_.Reset();
-                    ComPtr<IStream> stream;
+                    AppleRef<IStream> stream;
                     stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE *>(tinted.data()),
                                                     static_cast<UINT>(tinted.size())));
-                    ComPtr<ID2D1SvgDocument> document;
-                    if (stream && SUCCEEDED(dc5->CreateSvgDocument(stream.Get(), D2D1::SizeF(iconSize, iconSize),
+                    AppleRef<QuartzSvgDocument> document;
+                    if (stream && SUCCEEDED(dc5->CreateSvgDocument(stream.Get(), Quartz::SizeF(iconSize, iconSize),
                                                                    document.GetAddressOf())))
                     {
                         svgDocument_ = document;
@@ -216,14 +216,14 @@ void MenuFlyoutItem::Render(DeviceResources &deviceResources)
                 }
                 if (svgDocument_)
                 {
-                    ComPtr<ID2D1SvgDocument> document;
+                    AppleRef<QuartzSvgDocument> document;
                     svgDocument_.As(&document);
                     if (document)
                     {
-                        document->SetViewportSize(D2D1::SizeF(iconSize, iconSize));
-                        D2D1_MATRIX_3X2_F previous = D2D1::Matrix3x2F::Identity();
+                        document->SetViewportSize(Quartz::SizeF(iconSize, iconSize));
+                        QUARTZ_MATRIX_3X2_F previous = Quartz::Matrix3x2F::Identity();
                         dc5->GetTransform(&previous);
-                        dc5->SetTransform(previous * D2D1::Matrix3x2F::Translation(iconRect.x, iconRect.y));
+                        dc5->SetTransform(previous * Quartz::Matrix3x2F::Translation(iconRect.x, iconRect.y));
                         dc5->DrawSvgDocument(document.Get());
                         dc5->SetTransform(previous);
                     }
@@ -232,8 +232,8 @@ void MenuFlyoutItem::Render(DeviceResources &deviceResources)
         }
         if (textLayout_)
         {
-            target->DrawTextLayout(D2D1::Point2F(textX, bounds_.y), textLayout_.Get(), brush,
-                                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            target->DrawTextLayout(Quartz::Point2F(textX, bounds_.y), textLayout_.Get(), brush,
+                                   QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
         }
         if (hasSubmenu_)
         {
@@ -241,24 +241,24 @@ void MenuFlyoutItem::Render(DeviceResources &deviceResources)
             const float cy = bounds_.y + bounds_.height * 0.5f;
             const float dx = 3.25f;
             const float dy = 4.0f;
-            target->DrawLine(D2D1::Point2F(cx - dx, cy - dy), D2D1::Point2F(cx + 1.0f, cy), brush, 1.25f);
-            target->DrawLine(D2D1::Point2F(cx + 1.0f, cy), D2D1::Point2F(cx - dx, cy + dy), brush, 1.25f);
+            target->DrawLine(Quartz::Point2F(cx - dx, cy - dy), Quartz::Point2F(cx + 1.0f, cy), brush, 1.25f);
+            target->DrawLine(Quartz::Point2F(cx + 1.0f, cy), Quartz::Point2F(cx - dx, cy + dy), brush, 1.25f);
         }
     }
 
     if (showToggle_)
     {
         const RectF track = ToggleHitRect();
-        const D2D1_COLOR_F off = D2D1::ColorF(textColor_.r > 0.5f ? 0x555555 : 0xC8C8C8);
-        const D2D1_COLOR_F on = D2D1::ColorF(0x8E8CD8);
+        const QUARTZ_COLOR_F off = Quartz::ColorF(textColor_.r > 0.5f ? 0x555555 : 0xC8C8C8);
+        const QUARTZ_COLOR_F on = Quartz::ColorF(0x8E8CD8);
         FillRoundedRect(deviceResources, track, 8.0f, toggleOn_ ? on : off, toggleOn_ ? on : off, 0.0f);
         const float thumb = 14.0f;
         const float thumbX = track.x + 1.0f + (toggleOn_ ? 16.0f : 0.0f);
         const float thumbY = track.y + 1.0f;
-        if (ID2D1SolidColorBrush *thumbBrush = deviceResources.GetSolidColorBrush(D2D1::ColorF(0xFFFFFF)))
+        if (QuartzSolidColorBrush *thumbBrush = deviceResources.GetSolidColorBrush(Quartz::ColorF(0xFFFFFF)))
         {
             target->FillEllipse(
-                D2D1::Ellipse(D2D1::Point2F(thumbX + thumb * 0.5f, thumbY + thumb * 0.5f), thumb * 0.5f, thumb * 0.5f),
+                Quartz::Ellipse(Quartz::Point2F(thumbX + thumb * 0.5f, thumbY + thumb * 0.5f), thumb * 0.5f, thumb * 0.5f),
                 thumbBrush);
         }
     }
@@ -363,7 +363,7 @@ HCURSOR MenuFlyoutItem::GetCursor() const
     return LoadCursor(nullptr, IDC_ARROW);
 }
 
-void MenuSeparator::SetColor(const D2D1_COLOR_F &color)
+void MenuSeparator::SetColor(const QUARTZ_COLOR_F &color)
 {
     color_ = color;
     InvalidateVisual();
@@ -381,15 +381,15 @@ void MenuSeparator::Arrange(const RectF &finalRect)
 
 void MenuSeparator::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
     }
-    if (ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(color_))
+    if (QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(color_))
     {
         const float y = bounds_.y + bounds_.height * 0.5f;
-        target->DrawLine(D2D1::Point2F(bounds_.x + 5.0f, y), D2D1::Point2F(bounds_.x + bounds_.width - 5.0f, y), brush,
+        target->DrawLine(Quartz::Point2F(bounds_.x + 5.0f, y), Quartz::Point2F(bounds_.x + bounds_.width - 5.0f, y), brush,
                          1.0f);
     }
 }

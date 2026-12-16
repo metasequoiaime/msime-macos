@@ -1,7 +1,6 @@
 // 明暗主题：全局主题模式、各界面的主题覆盖，以及按系统「应用使用浅色主题」解析出实际主题。
 #include "config/ime_config_internal.h"
-#include <Windows.h>
-#include <winreg.h>
+#include "platform/mac/system_settings.h"
 #include <string>
 
 using namespace ime_config_detail;
@@ -36,20 +35,10 @@ bool SetSurfaceThemeValue(const char *key, const std::string &theme, std::string
 }
 } // namespace
 
+// 参考实现读 HKCU\...\Themes\Personalize\AppsUseLightTheme；macOS 读系统外观（AppleInterfaceStyle）。
 bool IsSystemAppsLightTheme()
 {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0,
-                      KEY_READ, &key) != ERROR_SUCCESS)
-    {
-        return false;
-    }
-    DWORD value = 0;
-    DWORD size = sizeof(value);
-    const LONG result =
-        RegQueryValueExW(key, L"AppsUseLightTheme", nullptr, nullptr, reinterpret_cast<LPBYTE>(&value), &size);
-    RegCloseKey(key);
-    return result == ERROR_SUCCESS && value != 0;
+    return msime::mac::IsSystemAppearanceLight();
 }
 
 std::string ResolveConfiguredTheme(const std::string &surface_theme)

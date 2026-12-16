@@ -1,6 +1,7 @@
 #include "dictionary_validation.h"
 
 #include "ipc/ipc_protocol_limits.h"
+#include "platform/mac/string_convert.h"
 #include "utils/common_utils.h"
 #include "engine/quanpin/quanpin_utils.h"
 
@@ -241,7 +242,9 @@ bool QuickPhraseFitsNamedPipe(const std::string &phrase)
 {
     try
     {
-        return string_to_wstring(phrase).size() <= FanyImePipeLimits::CandidateTextMaxLength;
+        // 上限按 UTF-16 码元计（线格式的 FanyImeWireChar）。macOS 的 wstring 是 UTF-32，按码点数会让
+        // 含 emoji 的短语多放进一个字符，所以显式换成 UTF-16 再数。
+        return msime::text::Utf8ToUtf16(phrase).size() <= FanyImePipeLimits::CandidateTextMaxLength;
     }
     catch (...)
     {

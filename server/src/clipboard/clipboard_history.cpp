@@ -3,6 +3,12 @@
 
 #include <Windows.h>
 
+#include "platform/mac/named_lock.h"
+#include "platform/mac/pasteboard.h"
+#include "platform/mac/string_convert.h"
+
+#include <dispatch/dispatch.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -14,41 +20,30 @@
 
 namespace
 {
-constexpr wchar_t kConfigMutexName[] = L"Local\\MetasequoiaIme.ConfigFile";
-constexpr wchar_t kStoreMutexName[] = L"Local\\MetasequoiaIme.ClipboardHistory";
-constexpr wchar_t kMonitorClassName[] = L"MetasequoiaIme.ClipboardListener";
-constexpr UINT_PTR kCaptureTimerId = 1;
-constexpr UINT kCaptureDebounceMs = 80;
+// 与 config/ime_config_internal.h 的 ConfigFileLock 是同一把跨进程锁（参考实现是同名的 Win32 互斥量）。
+constexpr char kConfigMutexName[] = "MetasequoiaIme.ConfigFile";
+constexpr char kStoreMutexName[] = "MetasequoiaIme.ClipboardHistory";
+// 参考实现收到 WM_CLIPBOARDUPDATE 后等 80ms 再读（让写剪贴板的程序把所有格式放完）。macOS 没有
+// 剪贴板变化通知，只能轮询 NSPasteboard.changeCount：每 kPollIntervalMs 看一次，变了之后同样等
+// kCaptureDebounceMs 再读。
+constexpr unsigned kPollIntervalMs = 500;
+constexpr unsigned kCaptureDebounceMs = 80;
 
+// 参考实现：CreateMutexW + WaitForSingleObject(5000)。
 class NamedMutex
 {
   public:
-    explicit NamedMutex(const wchar_t *name)
+    explicit NamedMutex(const char *name) : lock_(name, 5000)
     {
-        handle_ = CreateMutexW(nullptr, FALSE, name);
-        if (handle_)
-        {
-            const DWORD result = WaitForSingleObject(handle_, 5000);
-            locked_ = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
-        }
-    }
-
-    ~NamedMutex()
-    {
-        if (locked_)
-            ReleaseMutex(handle_);
-        if (handle_)
-            CloseHandle(handle_);
     }
 
     explicit operator bool() const
     {
-        return locked_;
+        return lock_.locked();
     }
 
   private:
-    HANDLE handle_ = nullptr;
-    bool locked_ = false;
+    msime::mac::NamedMutexLock lock_;
 };
 
 std::filesystem::path LocalAppDataDir()
@@ -66,27 +61,12 @@ std::filesystem::path ConfigPath()
 
 std::string WideToUtf8(const std::wstring &text)
 {
-    if (text.empty())
-        return {};
-    const int size =
-        WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
-    if (size <= 0)
-        return {};
-    std::string result(static_cast<size_t>(size), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), result.data(), size, nullptr, nullptr);
-    return result;
+    return msime::text::WideToUtf8(text);
 }
 
 std::wstring Utf8ToWide(const std::string &text)
 {
-    if (text.empty())
-        return {};
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
-    if (size <= 0)
-        return {};
-    std::wstring result(static_cast<size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), result.data(), size);
-    return result;
+    return msime::text::Utf8ToWide(text);
 }
 
 std::string TrimCopy(std::string value)
@@ -141,7 +121,7 @@ std::string JsonEscape(const std::string &text)
             if (ch < 0x20)
             {
                 char buf[8];
-                sprintf_s(buf, "\\u%04x", ch);
+                std::snprintf(buf, sizeof(buf), "\\u%04x", ch);
                 out += buf;
             }
             else
@@ -401,119 +381,55 @@ bool WriteEnabledFlag(bool enabled)
 struct MonitorState
 {
     std::mutex mutex;
-    HANDLE thread = nullptr;
-    HWND hwnd = nullptr;
+    dispatch_queue_t queue = nullptr;
+    dispatch_source_t timer = nullptr;
     std::atomic<bool> running{false};
-    DWORD lastSequence = 0;
+    long lastSequence = 0;
+    // 发现变化后等一个去抖间隔再读，期间又变了就重新计时（参考实现里 SetTimer 被重复调用的效果）。
+    long pendingSequence = 0;
 };
 
 MonitorState g_monitor;
 
-void CaptureClipboardText(HWND hwnd)
+// 参考实现：IsClipboardFormatAvailable(CF_UNICODETEXT) → GetClipboardSequenceNumber →
+// OpenClipboard / GetClipboardData(CF_UNICODETEXT)。macOS 上是 changeCount 与 stringForType。
+// 带「隐藏 / 临时」标记的内容（密码管理器复制的密码）不进历史。
+void CaptureClipboardText(long sequence)
 {
     if (!ClipboardHistory::IsEnabled())
         return;
-    if (!IsClipboardFormatAvailable(CF_UNICODETEXT))
-        return;
-
-    const DWORD sequence = GetClipboardSequenceNumber();
     if (sequence == g_monitor.lastSequence)
         return;
-
-    if (!OpenClipboard(hwnd))
+    g_monitor.lastSequence = sequence;
+    if (msime::mac::pasteboard::IsConcealedOrTransient())
         return;
 
     std::wstring text;
-    if (HANDLE data = GetClipboardData(CF_UNICODETEXT))
-    {
-        if (const wchar_t *locked = static_cast<const wchar_t *>(GlobalLock(data)))
-        {
-            text = locked;
-            GlobalUnlock(data);
-        }
-    }
-    CloseClipboard();
-    g_monitor.lastSequence = sequence;
+    if (auto value = msime::mac::pasteboard::ReadString())
+        text = std::move(*value);
 
     text = NormalizeClipboardText(std::move(text));
     if (!text.empty())
         ClipboardHistory::AddText(std::move(text));
 }
 
-LRESULT CALLBACK MonitorWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+// 定时器回调，跑在监视器自己的串行队列上（对应参考实现的监视线程）。发现 changeCount 变了就
+// 在 kCaptureDebounceMs 之后读一次（参考实现 WM_CLIPBOARDUPDATE → SetTimer(80ms) → WM_TIMER），
+// 去抖期间又变了，读的时候取的就是最新的那一份。
+void PollClipboard()
 {
-    switch (message)
-    {
-    case WM_CLIPBOARDUPDATE:
-        SetTimer(hwnd, kCaptureTimerId, kCaptureDebounceMs, nullptr);
-        return 0;
-    case WM_TIMER:
-        if (wParam == kCaptureTimerId)
-        {
-            KillTimer(hwnd, kCaptureTimerId);
-            CaptureClipboardText(hwnd);
-            return 0;
-        }
-        break;
-    case WM_CLOSE:
-        DestroyWindow(hwnd);
-        return 0;
-    case WM_DESTROY:
-        RemoveClipboardFormatListener(hwnd);
-        PostQuitMessage(0);
-        return 0;
-    default:
-        break;
-    }
-    return DefWindowProcW(hwnd, message, wParam, lParam);
-}
-
-bool EnsureMonitorClass()
-{
-    static bool registered = false;
-    if (registered)
-        return true;
-    WNDCLASSEXW wc = {};
-    wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = MonitorWndProc;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = kMonitorClassName;
-    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-        return false;
-    registered = true;
-    return true;
-}
-
-DWORD WINAPI MonitorThread(LPVOID)
-{
-    if (!EnsureMonitorClass())
-    {
-        g_monitor.running = false;
-        return 0;
-    }
-
-    HWND hwnd = CreateWindowExW(0, kMonitorClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
-                                GetModuleHandleW(nullptr), nullptr);
-    if (!hwnd)
-    {
-        g_monitor.running = false;
-        return 0;
-    }
-
-    g_monitor.hwnd = hwnd;
-    AddClipboardFormatListener(hwnd);
-    g_monitor.lastSequence = GetClipboardSequenceNumber();
-
-    MSG msg = {};
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0)
-    {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-
-    g_monitor.hwnd = nullptr;
-    g_monitor.running = false;
-    return 0;
+    if (!g_monitor.running || g_monitor.pendingSequence != 0)
+        return;
+    const long sequence = msime::mac::pasteboard::ChangeCount();
+    if (sequence == g_monitor.lastSequence)
+        return;
+    g_monitor.pendingSequence = sequence;
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, kCaptureDebounceMs * NSEC_PER_MSEC), g_monitor.queue, nullptr,
+                     [](void *) {
+                         g_monitor.pendingSequence = 0;
+                         if (g_monitor.running)
+                             CaptureClipboardText(msime::mac::pasteboard::ChangeCount());
+                     });
 }
 } // namespace
 
@@ -678,29 +594,37 @@ void ClipboardMonitor::Start()
     std::lock_guard<std::mutex> lock(g_monitor.mutex);
     if (g_monitor.running)
         return;
+    if (g_monitor.queue == nullptr)
+        g_monitor.queue = dispatch_queue_create("com.metasequoiaime.clipboard-monitor", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, g_monitor.queue);
+    if (timer == nullptr)
+        return;
+    // 启动时的剪贴板内容不算新复制（参考实现在监视线程起来时同样先记下当前序号）。
+    g_monitor.lastSequence = msime::mac::pasteboard::ChangeCount();
+    g_monitor.pendingSequence = 0;
     g_monitor.running = true;
-    g_monitor.thread = CreateThread(nullptr, 0, MonitorThread, nullptr, 0, nullptr);
-    if (!g_monitor.thread)
-        g_monitor.running = false;
+    // 允许 100ms 的合并误差，让系统把唤醒和别的定时器对齐，省电。
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, kPollIntervalMs * NSEC_PER_MSEC),
+                              kPollIntervalMs * NSEC_PER_MSEC, 100 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler_f(timer, [](void *) { PollClipboard(); });
+    dispatch_resume(timer);
+    g_monitor.timer = timer;
 }
 
 void ClipboardMonitor::Stop()
 {
     std::lock_guard<std::mutex> lock(g_monitor.mutex);
-    HANDLE thread = g_monitor.thread;
-    if (!thread && !g_monitor.running)
+    if (!g_monitor.running && g_monitor.timer == nullptr)
         return;
-    g_monitor.thread = nullptr;
-    for (int i = 0; i < 50 && !g_monitor.hwnd && g_monitor.running; ++i)
-        Sleep(10);
-    if (g_monitor.hwnd)
-        PostMessageW(g_monitor.hwnd, WM_CLOSE, 0, 0);
-    if (thread)
-    {
-        WaitForSingleObject(thread, 2000);
-        CloseHandle(thread);
-    }
     g_monitor.running = false;
+    if (g_monitor.timer != nullptr)
+    {
+        dispatch_source_cancel(g_monitor.timer);
+        // 等正在执行的那一次回调结束（对应参考实现 WaitForSingleObject 等监视线程退出）。
+        dispatch_sync_f(g_monitor.queue, nullptr, [](void *) {});
+        dispatch_release(g_monitor.timer);
+        g_monitor.timer = nullptr;
+    }
 }
 
 void ClipboardMonitor::Sync(bool enabled)

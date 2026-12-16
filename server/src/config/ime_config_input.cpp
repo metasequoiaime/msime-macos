@@ -12,12 +12,20 @@
 #include "engine/contracts/mid_sentence_helpcode.h"
 #include "engine/core/data_path.h"
 #include "engine/shuangpin/shuangpin_profile.h"
+#include "engine/zhuyin/zhuyin_dictionary.h"
 
 using namespace ime_config_detail;
 
 SchemeType GetConfiguredInputScheme()
 {
     return g_input_scheme;
+}
+
+bool IsZhuyinDictionaryAvailable()
+{
+    using namespace metasequoia;
+    zhuyin::ZhuyinDictionary dictionary;
+    return dictionary.open(path_to_utf8(data_file_path(zhuyin::kDefaultFilename)));
 }
 
 SchemeType GetConfiguredActiveInputScheme()
@@ -35,6 +43,8 @@ std::string GetConfiguredInputSchemeName()
         return "shuangpin";
     case SchemeType::Wubi:
         return "wubi";
+    case SchemeType::Zhuyin:
+        return "zhuyin";
     default:
         return "shuangpin";
     }
@@ -42,7 +52,8 @@ std::string GetConfiguredInputSchemeName()
 
 bool SetConfiguredInputScheme(const std::string &scheme)
 {
-    if (scheme != "quanpin" && scheme != "shuangpin" && scheme != "wubi")
+    if (scheme != "quanpin" && scheme != "shuangpin" && scheme != "wubi" &&
+        !(scheme == "zhuyin" && IsZhuyinDictionaryAvailable()))
     {
         return false;
     }

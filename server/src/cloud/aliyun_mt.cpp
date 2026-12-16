@@ -1,9 +1,7 @@
 #include "aliyun_mt.h"
 
 #include "translation_gloss.h"
-#include <Windows.h>
-#include <bcrypt.h>
-#include <wincrypt.h>
+#include "platform/mac/crypto.h"
 #include "utils/network_proxy.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -13,9 +11,6 @@
 #include <map>
 #include <string_view>
 #include <utility>
-
-#pragma comment(lib, "bcrypt.lib")
-#pragma comment(lib, "crypt32.lib")
 
 namespace
 {
@@ -65,45 +60,24 @@ std::string HexEncodeLower(const unsigned char *data, size_t size)
     return out;
 }
 
+// macOS：BCrypt 的 HMAC-SHA1、CryptBinaryToStringA(BASE64|NOCRLF)、BCryptGenRandom 换成
+// CommonCrypto / SecRandomCopyBytes（platform/mac/crypto.h）。
 bool HmacSha1(std::string_view key, std::string_view data, unsigned char out[20])
 {
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA1_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0)
-        return false;
-    const NTSTATUS created =
-        BCryptCreateHash(alg, &hash, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char *>(key.data())),
-                         static_cast<ULONG>(key.size()), 0);
-    const NTSTATUS hashed = created == 0
-                                ? BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char *>(data.data())),
-                                                 static_cast<ULONG>(data.size()), 0)
-                                : created;
-    const NTSTATUS finished = hashed == 0 ? BCryptFinishHash(hash, out, 20, 0) : hashed;
-    if (hash)
-        BCryptDestroyHash(hash);
-    if (alg)
-        BCryptCloseAlgorithmProvider(alg, 0);
-    return finished == 0;
+    const auto digest = msime::mac::crypto::HmacSha1(key, data);
+    std::copy(digest.begin(), digest.end(), out);
+    return true;
 }
 
 std::string Base64Encode(const unsigned char *data, size_t size)
 {
-    DWORD length = 0;
-    if (!CryptBinaryToStringA(data, static_cast<DWORD>(size), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr,
-                              &length))
-        return {};
-    std::string encoded(length, '\0');
-    if (!CryptBinaryToStringA(data, static_cast<DWORD>(size), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, encoded.data(),
-                              &length))
-        return {};
-    encoded.resize(length);
-    return encoded;
+    return msime::mac::crypto::Base64Encode(data, size);
 }
 
 std::string RandomNonce()
 {
     unsigned char bytes[16]{};
-    if (BCryptGenRandom(nullptr, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+    if (!msime::mac::crypto::RandomBytes(bytes, sizeof(bytes)))
         return {};
     return HexEncodeLower(bytes, sizeof(bytes));
 }
@@ -113,7 +87,7 @@ std::string UtcTimestamp()
 {
     const std::time_t now = std::time(nullptr);
     std::tm utc{};
-    gmtime_s(&utc, &now);
+    gmtime_r(&now, &utc); // MSVC gmtime_s(tm*, const time_t*) 的 POSIX 对应物
     char buf[32]{};
     std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &utc);
     return buf;

@@ -190,6 +190,7 @@ std::wstring string_to_wstring(const std::string &text)
 {
     return {text.begin(), text.end()};
 }
+VoiceInputConfig g_recording_config;
 VoiceInputConfig GetConfiguredVoiceInput()
 {
     return {};
@@ -203,7 +204,7 @@ void ShowVoiceNotice(const wchar_t *)
 void Sleep(unsigned)
 {
 }
-RecognitionResult Recognize(const std::vector<float> &, const VoiceInputConfig &)
+RecognitionResult Recognize(const std::vector<float> &, const VoiceInputConfig &, std::uint64_t)
 {
     ++g_recognitions;
     if (g_during_recognition)

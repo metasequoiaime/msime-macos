@@ -5,9 +5,9 @@
 #include "window/candidate_skin_scene.h"
 #include "window/floating_toolbar_image_layout.h"
 
-#include <d2d1.h>
-#include <dwrite.h>
-#include <wrl/client.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/apple/AppleRef.h"
 
 #include <filesystem>
 #include <functional>
@@ -60,7 +60,7 @@ std::filesystem::path SkinsRoot(const SettingsModel &model);
 // the base's opaque one.
 struct CandidateLook
 {
-    D2D1_COLOR_F bg = {}, border = {}, text = {};
+    QUARTZ_COLOR_F bg = {}, border = {}, text = {};
 };
 
 CandidateLook ResolveCandidateLook(const SettingsModel &model, const std::string &skinId, bool light);
@@ -68,7 +68,7 @@ CandidateLook ResolveCandidateLook(const SettingsModel &model, const std::string
 // Look of the floating toolbar preview.
 struct ToolbarLook
 {
-    D2D1_COLOR_F bg = {}, border = {}, handle = {}, divider = {}, icon = {};
+    QUARTZ_COLOR_F bg = {}, border = {}, handle = {}, divider = {}, icon = {};
     float radius = 8.0f;     // multiplied by the scale
     float iconRadius = 6.0f; // multiplied by the scale
     // box-shadow passes in CSS terms: x, y, blur, alpha.
@@ -99,11 +99,11 @@ void SetImageLoadWindow(HWND hwnd);
 void PrefetchImage(const std::wstring &path);
 // Bitmap of an image file, cached per render target (msimeui's cache holds only a
 // few, and a page of skins shows many). Null until its pixels are decoded.
-ID2D1Bitmap *CachedBitmap(msimeui::DeviceResources &dr, const std::wstring &path, D2D1_SIZE_F *size = nullptr);
+QuartzBitmap *CachedBitmap(msimeui::DeviceResources &dr, const std::wstring &path, QUARTZ_SIZE_F *size = nullptr);
 // The current frame of an APNG / GIF when `animated` is set (msimeui's animation clock; the
 // window repaints when the next one is due), otherwise CachedBitmap's still image.
-ID2D1Bitmap *PreviewFrame(msimeui::DeviceResources &dr, const std::wstring &path, bool animated,
-                          D2D1_SIZE_F *size = nullptr);
+QuartzBitmap *PreviewFrame(msimeui::DeviceResources &dr, const std::wstring &path, bool animated,
+                          QUARTZ_SIZE_F *size = nullptr);
 SizeF ImageFileSize(const std::wstring &path);
 
 // A candidate window with sample candidates, drawn by the candidate window's own scene
@@ -176,7 +176,7 @@ class ToolbarPreview : public msimeui::Visual
 class CaretStatePreview : public msimeui::Visual
 {
   public:
-    void Set(const CandidateLook &look, const std::string &position, D2D1_COLOR_F textOverride);
+    void Set(const CandidateLook &look, const std::string &position, QUARTZ_COLOR_F textOverride);
 
     SizeF Measure(const SizeF &availableSize) override;
     void Arrange(const RectF &finalRect) override;
@@ -187,7 +187,7 @@ class CaretStatePreview : public msimeui::Visual
 
     CandidateLook look_;
     std::string position_ = "top-left";
-    D2D1_COLOR_F textOverride_ = {};
+    QUARTZ_COLOR_F textOverride_ = {};
 };
 
 // `.section` with `padding: 0; overflow: hidden`: children stacked edge to edge and
@@ -216,9 +216,9 @@ class Band : public msimeui::Container
 {
   public:
     explicit Band(VisualPtr child, Thickness padding = {});
-    void SetBackground(std::function<D2D1_COLOR_F()> background);
-    void SetTopRule(std::function<D2D1_COLOR_F()> color);
-    void SetBottomRule(std::function<D2D1_COLOR_F()> color);
+    void SetBackground(std::function<QUARTZ_COLOR_F()> background);
+    void SetTopRule(std::function<QUARTZ_COLOR_F()> color);
+    void SetBottomRule(std::function<QUARTZ_COLOR_F()> color);
     void SetMinHeight(float height);
     void SetClip(bool clip);
     void SetDimmed(bool dimmed, float opacity = 0.45f);
@@ -231,9 +231,9 @@ class Band : public msimeui::Container
 
   private:
     Thickness bandPadding_ = {};
-    std::function<D2D1_COLOR_F()> background_;
-    std::function<D2D1_COLOR_F()> topRule_;
-    std::function<D2D1_COLOR_F()> bottomRule_;
+    std::function<QUARTZ_COLOR_F()> background_;
+    std::function<QUARTZ_COLOR_F()> topRule_;
+    std::function<QUARTZ_COLOR_F()> bottomRule_;
     float bandMinHeight_ = 0.0f;
     bool clip_ = false;
     bool dimmed_ = false;

@@ -79,9 +79,9 @@ TEST_CASE(tween_with_zero_duration_snaps)
 
 TEST_CASE(lerp_color_blends_every_channel)
 {
-    const D2D1_COLOR_F from = D2D1::ColorF(0.0f, 0.2f, 0.4f, 1.0f);
-    const D2D1_COLOR_F to = D2D1::ColorF(1.0f, 0.4f, 0.0f, 0.0f);
-    const D2D1_COLOR_F mid = msimeui::LerpColor(from, to, 0.5f);
+    const QUARTZ_COLOR_F from = Quartz::ColorF(0.0f, 0.2f, 0.4f, 1.0f);
+    const QUARTZ_COLOR_F to = Quartz::ColorF(1.0f, 0.4f, 0.0f, 0.0f);
+    const QUARTZ_COLOR_F mid = msimeui::LerpColor(from, to, 0.5f);
     REQUIRE_NEAR(mid.r, 0.5f);
     REQUIRE_NEAR(mid.g, 0.3f);
     REQUIRE_NEAR(mid.b, 0.2f);

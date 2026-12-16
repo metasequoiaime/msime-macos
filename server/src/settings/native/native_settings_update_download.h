@@ -101,7 +101,7 @@ bool IsSha256Hex(const std::string &text);
 // 判定只看版本号本身，不看配置，因为通道是编译进去的事实，不是用户选项。
 bool IsReleaseVersion(const std::string &version);
 
-// 安装包文件名合法性：MetasequoiaIME_Setup_v<版本>.exe，大小写不敏感。
+// 安装包文件名合法性：MetasequoiaIME_macOS_v<版本>.pkg（macOS）或参考实现的 MetasequoiaIME_Setup_v<版本>.exe，大小写不敏感。
 bool IsInstallerName(const std::string &name);
 
 // 下载目录：系统临时目录下按进程号命名的子目录。装机级的数据目录是中等完整性、

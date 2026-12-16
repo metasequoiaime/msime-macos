@@ -3,15 +3,15 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstring>
-#include <shlwapi.h>
+#include "msimeui/apple/AppleRef.h"
 #include <utility>
 #include <windows.h>
-#include <wrl/client.h>
 
 namespace msimeui
 {
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace
 {
@@ -153,16 +153,16 @@ bool ReadPngChunks(const uint8_t *data, size_t size, bool verifyCrc, std::vector
     return false;
 }
 
-ComPtr<IWICBitmapDecoder> CreateDecoder(IWICImagingFactory *factory, const uint8_t *data, size_t size)
+AppleRef<ImageIOBitmapDecoder> CreateDecoder(ImageIOImagingFactory *factory, const uint8_t *data, size_t size)
 {
-    ComPtr<IWICBitmapDecoder> decoder;
+    AppleRef<ImageIOBitmapDecoder> decoder;
     if (!factory || !data || size == 0 || size > 0xFFFFFFFFULL)
     {
         return decoder;
     }
-    ComPtr<IStream> stream;
+    AppleRef<IStream> stream;
     stream.Attach(SHCreateMemStream(data, static_cast<UINT>(size)));
-    if (!stream || FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad,
+    if (!stream || FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, ImageIODecodeMetadataCacheOnLoad,
                                                            decoder.GetAddressOf())))
     {
         decoder.Reset();
@@ -170,17 +170,17 @@ ComPtr<IWICBitmapDecoder> CreateDecoder(IWICImagingFactory *factory, const uint8
     return decoder;
 }
 
-// Converts any WIC source to premultiplied BGRA.
-bool CopyPremultipliedBgra(IWICImagingFactory *factory, IWICBitmapSource *source, uint32_t maxDimension,
+// Converts any ImageIO source to premultiplied BGRA.
+bool CopyPremultipliedBgra(ImageIOImagingFactory *factory, ImageIOBitmapSource *source, uint32_t maxDimension,
                            uint32_t &width, uint32_t &height, std::vector<uint8_t> &pixels)
 {
     UINT w = 0;
     UINT h = 0;
-    ComPtr<IWICFormatConverter> converter;
+    AppleRef<ImageIOFormatConverter> converter;
     if (!source || FAILED(source->GetSize(&w, &h)) || w == 0 || h == 0 || w > maxDimension || h > maxDimension ||
         FAILED(factory->CreateFormatConverter(converter.GetAddressOf())) ||
-        FAILED(converter->Initialize(source, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
-                                     WICBitmapPaletteTypeMedianCut)))
+        FAILED(converter->Initialize(source, ImageIOPixelFormat32bppPBGRA, ImageIOBitmapDitherTypeNone, nullptr, 0.0,
+                                     ImageIOBitmapPaletteTypeMedianCut)))
     {
         return false;
     }
@@ -347,7 +347,7 @@ std::vector<uint8_t> ComposeStep(Canvas &canvas, const FrameStep &step, bool fir
     return shown;
 }
 
-bool ReadMetadataUInt(IWICMetadataQueryReader *reader, const wchar_t *name, uint32_t &value)
+bool ReadMetadataUInt(ImageIOMetadataQueryReader *reader, const wchar_t *name, uint32_t &value)
 {
     if (!reader)
     {
@@ -380,7 +380,7 @@ bool ReadMetadataUInt(IWICMetadataQueryReader *reader, const wchar_t *name, uint
     return ok;
 }
 
-bool ReadMetadataBytes(IWICMetadataQueryReader *reader, const wchar_t *name, std::vector<uint8_t> &bytes)
+bool ReadMetadataBytes(ImageIOMetadataQueryReader *reader, const wchar_t *name, std::vector<uint8_t> &bytes)
 {
     if (!reader)
     {
@@ -398,29 +398,59 @@ bool ReadMetadataBytes(IWICMetadataQueryReader *reader, const wchar_t *name, std
     return ok;
 }
 
+// macOS：wstring 是 UTF-32，转成 UTF-8 后用 stdio 读。读完即关闭，不占着文件。
+std::string PathToUtf8(const std::wstring &path)
+{
+    std::string out;
+    for (const wchar_t ch : path)
+    {
+        uint32_t cp = static_cast<uint32_t>(ch);
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+        {
+            cp = 0xFFFD;
+        }
+        if (cp < 0x80)
+        {
+            out.push_back(static_cast<char>(cp));
+        }
+        else if (cp < 0x800)
+        {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+        else if (cp < 0x10000)
+        {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+        else
+        {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    return out;
+}
+
 bool ReadFileBytes(const std::wstring &filePath, uint64_t maxBytes, std::vector<uint8_t> &bytes)
 {
-    HANDLE file = CreateFileW(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
+    FILE *file = std::fopen(PathToUtf8(filePath).c_str(), "rb");
+    if (!file)
     {
         return false;
     }
-    LARGE_INTEGER size{};
-    bool ok = GetFileSizeEx(file, &size) && size.QuadPart > 0 && static_cast<uint64_t>(size.QuadPart) <= maxBytes;
+    bool ok = std::fseek(file, 0, SEEK_END) == 0;
+    const long size = ok ? std::ftell(file) : -1;
+    ok = ok && size > 0 && static_cast<uint64_t>(size) <= maxBytes && std::fseek(file, 0, SEEK_SET) == 0;
     if (ok)
     {
-        bytes.resize(static_cast<size_t>(size.QuadPart));
-        size_t done = 0;
-        while (ok && done < bytes.size())
-        {
-            DWORD read = 0;
-            const DWORD chunk = static_cast<DWORD>((std::min)(bytes.size() - done, size_t{1} << 30));
-            ok = ReadFile(file, bytes.data() + done, chunk, &read, nullptr) && read > 0;
-            done += read;
-        }
+        bytes.resize(static_cast<size_t>(size));
+        ok = std::fread(bytes.data(), 1, bytes.size(), file) == bytes.size();
     }
-    CloseHandle(file);
+    std::fclose(file);
     return ok;
 }
 
@@ -440,7 +470,7 @@ struct AnimatedImageDecoder
     // APNG per https://wiki.mozilla.org/APNG_Specification. Anything that breaks the rules there
     // (sequence numbers, CRCs, frame bounds, frame count, frames without data) returns false and the
     // caller shows the still default image instead.
-    static bool DecodeApng(IWICImagingFactory *factory, const uint8_t *data, size_t size,
+    static bool DecodeApng(ImageIOImagingFactory *factory, const uint8_t *data, size_t size,
                            const AnimatedImage::Limits &limits, AnimatedImage &out)
     {
         std::vector<PngChunk> chunks;
@@ -610,8 +640,8 @@ struct AnimatedImageDecoder
             }
             AppendChunk(png, kIend, nullptr, 0);
 
-            ComPtr<IWICBitmapDecoder> decoder = CreateDecoder(factory, png.data(), png.size());
-            ComPtr<IWICBitmapFrameDecode> decoded;
+            AppleRef<ImageIOBitmapDecoder> decoder = CreateDecoder(factory, png.data(), png.size());
+            AppleRef<ImageIOBitmapFrameDecode> decoded;
             FrameStep step;
             if (!decoder || FAILED(decoder->GetFrame(0, decoded.GetAddressOf())) ||
                 !CopyPremultipliedBgra(factory, decoded.Get(), limits.maxDimension, step.width, step.height,
@@ -637,7 +667,7 @@ struct AnimatedImageDecoder
         return true;
     }
 
-    static bool DecodeGif(IWICImagingFactory *factory, IWICBitmapDecoder *decoder, const AnimatedImage::Limits &limits,
+    static bool DecodeGif(ImageIOImagingFactory *factory, ImageIOBitmapDecoder *decoder, const AnimatedImage::Limits &limits,
                           AnimatedImage &out)
     {
         UINT count = 0;
@@ -645,7 +675,7 @@ struct AnimatedImageDecoder
         {
             return false;
         }
-        ComPtr<IWICMetadataQueryReader> reader;
+        AppleRef<ImageIOMetadataQueryReader> reader;
         decoder->GetMetadataQueryReader(reader.GetAddressOf());
         uint32_t width = 0;
         uint32_t height = 0;
@@ -653,7 +683,7 @@ struct AnimatedImageDecoder
         ReadMetadataUInt(reader.Get(), L"/logscrdesc/Height", height);
         if (width == 0 || height == 0)
         {
-            ComPtr<IWICBitmapFrameDecode> first;
+            AppleRef<ImageIOBitmapFrameDecode> first;
             UINT w = 0;
             UINT h = 0;
             if (FAILED(decoder->GetFrame(0, first.GetAddressOf())) || FAILED(first->GetSize(&w, &h)))
@@ -686,12 +716,12 @@ struct AnimatedImageDecoder
         out.timeline_ = {};
         for (UINT index = 0; index < count; ++index)
         {
-            ComPtr<IWICBitmapFrameDecode> frame;
+            AppleRef<ImageIOBitmapFrameDecode> frame;
             if (FAILED(decoder->GetFrame(index, frame.GetAddressOf())))
             {
                 return false;
             }
-            ComPtr<IWICMetadataQueryReader> frameReader;
+            AppleRef<ImageIOMetadataQueryReader> frameReader;
             frame->GetMetadataQueryReader(frameReader.GetAddressOf());
             uint32_t left = 0;
             uint32_t top = 0;
@@ -721,9 +751,9 @@ struct AnimatedImageDecoder
         return true;
     }
 
-    // Multi-frame containers without frame timing in WIC (animated WebP when the codec exposes the
+    // Multi-frame containers without frame timing in ImageIO (animated WebP when the codec exposes the
     // frames): every frame is full size and replaces the previous one every 100 ms, forever.
-    static bool DecodeMultiFrame(IWICImagingFactory *factory, IWICBitmapDecoder *decoder,
+    static bool DecodeMultiFrame(ImageIOImagingFactory *factory, ImageIOBitmapDecoder *decoder,
                                  const AnimatedImage::Limits &limits, AnimatedImage &out)
     {
         UINT count = 0;
@@ -735,7 +765,7 @@ struct AnimatedImageDecoder
         out.timeline_ = {};
         for (UINT index = 0; index < count; ++index)
         {
-            ComPtr<IWICBitmapFrameDecode> frame;
+            AppleRef<ImageIOBitmapFrameDecode> frame;
             uint32_t width = 0;
             uint32_t height = 0;
             std::vector<uint8_t> pixels;
@@ -755,10 +785,10 @@ struct AnimatedImageDecoder
         return true;
     }
 
-    static bool DecodeStill(IWICImagingFactory *factory, IWICBitmapDecoder *decoder,
+    static bool DecodeStill(ImageIOImagingFactory *factory, ImageIOBitmapDecoder *decoder,
                             const AnimatedImage::Limits &limits, AnimatedImage &out)
     {
-        ComPtr<IWICBitmapFrameDecode> frame;
+        AppleRef<ImageIOBitmapFrameDecode> frame;
         std::vector<uint8_t> pixels;
         uint32_t width = 0;
         uint32_t height = 0;
@@ -828,7 +858,7 @@ AnimationTimeline::Sample AnimationTimeline::SampleAt(uint64_t elapsedMs) const
     return {last, std::nullopt};
 }
 
-std::optional<AnimatedImage> AnimatedImage::DecodeMemory(IWICImagingFactory *factory, const uint8_t *data, size_t size,
+std::optional<AnimatedImage> AnimatedImage::DecodeMemory(ImageIOImagingFactory *factory, const uint8_t *data, size_t size,
                                                          const Limits &limits)
 {
     if (!factory || !data || size == 0 || size > limits.maxFileBytes)
@@ -840,7 +870,7 @@ std::optional<AnimatedImage> AnimatedImage::DecodeMemory(IWICImagingFactory *fac
     {
         return image;
     }
-    ComPtr<IWICBitmapDecoder> decoder = CreateDecoder(factory, data, size);
+    AppleRef<ImageIOBitmapDecoder> decoder = CreateDecoder(factory, data, size);
     if (!decoder)
     {
         return std::nullopt;
@@ -848,12 +878,12 @@ std::optional<AnimatedImage> AnimatedImage::DecodeMemory(IWICImagingFactory *fac
     GUID container = {};
     if (SUCCEEDED(decoder->GetContainerFormat(&container)))
     {
-        if (IsEqualGUID(container, GUID_ContainerFormatGif) &&
+        if (IsEqualGUID(container, ImageIOContainerFormatGif) &&
             AnimatedImageDecoder::DecodeGif(factory, decoder.Get(), limits, image))
         {
             return image;
         }
-        if (IsEqualGUID(container, GUID_ContainerFormatWebp) &&
+        if (IsEqualGUID(container, ImageIOContainerFormatWebp) &&
             AnimatedImageDecoder::DecodeMultiFrame(factory, decoder.Get(), limits, image))
         {
             return image;
@@ -866,7 +896,7 @@ std::optional<AnimatedImage> AnimatedImage::DecodeMemory(IWICImagingFactory *fac
     return std::nullopt;
 }
 
-std::optional<AnimatedImage> AnimatedImage::DecodeFile(IWICImagingFactory *factory, const std::wstring &filePath,
+std::optional<AnimatedImage> AnimatedImage::DecodeFile(ImageIOImagingFactory *factory, const std::wstring &filePath,
                                                        const Limits &limits)
 {
     std::vector<uint8_t> bytes;
@@ -877,7 +907,7 @@ std::optional<AnimatedImage> AnimatedImage::DecodeFile(IWICImagingFactory *facto
     return DecodeMemory(factory, bytes.data(), bytes.size(), limits);
 }
 
-bool AnimatedImage::MayBeAnimated(IWICImagingFactory *factory, const std::wstring &filePath)
+bool AnimatedImage::MayBeAnimated(ImageIOImagingFactory *factory, const std::wstring &filePath)
 {
     std::vector<uint8_t> bytes;
     if (!factory || !ReadFileBytes(filePath, Limits().maxFileBytes, bytes))
@@ -904,11 +934,11 @@ bool AnimatedImage::MayBeAnimated(IWICImagingFactory *factory, const std::wstrin
         }
         return false;
     }
-    ComPtr<IWICBitmapDecoder> decoder = CreateDecoder(factory, bytes.data(), bytes.size());
+    AppleRef<ImageIOBitmapDecoder> decoder = CreateDecoder(factory, bytes.data(), bytes.size());
     GUID container = {};
     UINT count = 0;
     return decoder && SUCCEEDED(decoder->GetContainerFormat(&container)) &&
-           (IsEqualGUID(container, GUID_ContainerFormatGif) || IsEqualGUID(container, GUID_ContainerFormatWebp)) &&
+           (IsEqualGUID(container, ImageIOContainerFormatGif) || IsEqualGUID(container, ImageIOContainerFormatWebp)) &&
            SUCCEEDED(decoder->GetFrameCount(&count)) && count > 1;
 }
 } // namespace msimeui

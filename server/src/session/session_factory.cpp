@@ -6,6 +6,7 @@
 #include "engine/user_dictionary/user_dictionary_journal.h"
 #include "utils/common_utils.h"
 #include <algorithm>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 
@@ -30,6 +31,8 @@ std::string ResolveEffectiveBackend(std::string configured_backend, SchemeType s
             return "engine-shuangpin";
         case SchemeType::Quanpin:
             return "engine-quanpin";
+        case SchemeType::Zhuyin:
+            return "engine-zhuyin";
         case SchemeType::Wubi:
             return "engine-wubi";
         case SchemeType::JapaneseRomaji:
@@ -49,7 +52,7 @@ std::shared_ptr<IInputSession> CreateInputSessionFromConfig()
     // session queries it on the key thread; in WAL mode those queries no longer
     // wait for the commit. An installer upgrade ships a fresh rollback-mode file,
     // so this runs at every session creation, not once.
-    (void)user_dictionary::enable_write_ahead_log(CommonUtils::get_ime_data_path() + "\\msime.db");
+    (void)user_dictionary::enable_write_ahead_log((std::filesystem::path(CommonUtils::get_ime_data_path()) / "msime.db").string());
     const std::string backend = DescribeEffectiveInputSessionBackendFromConfig();
     const ShuangpinProfile &shuangpin_profile = GetShuangpinProfile(GetConfiguredShuangpinSchema());
     if (backend == "engine-shuangpin")
@@ -60,6 +63,8 @@ std::shared_ptr<IInputSession> CreateInputSessionFromConfig()
     {
         return std::make_shared<EngineInputSession>(SchemeType::Quanpin);
     }
+    if (backend == "engine-zhuyin")
+        return std::make_shared<EngineInputSession>(SchemeType::Zhuyin);
     if (backend == "engine-wubi")
     {
         return std::make_shared<EngineInputSession>(SchemeType::Wubi);

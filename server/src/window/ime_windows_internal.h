@@ -56,6 +56,10 @@ constexpr UINT kFloatingToolbarForegroundSettleMs = 120;
 // window costs one API call and closes that hole; the event stays the fast path.
 constexpr UINT_PTR TIMER_ID_FTB_FOREGROUND_POLL = 17;
 constexpr UINT kFloatingToolbarForegroundPollMs = 500;
+// macOS：宿主的标题栏拖动由 AppKit（performWindowDragWithEvent:）完成，不发 WM_EXITSIZEMOVE。工具栏每次
+// WM_MOVE 都重启这个定时器，停下来且左键已松开时按 WM_EXITSIZEMOVE 处理（收回可见屏幕）。
+constexpr UINT_PTR TIMER_ID_FTB_EXIT_SIZE_MOVE = 18;
+constexpr UINT kFloatingToolbarExitSizeMoveSettleMs = 200;
 // A failed lookup is retried on a later keystroke, at most this many times per
 // composition: the first MSAA/UIA query may only wake the host's accessibility.
 constexpr int kCandidateCaretFallbackMaxAttempts = 3;
@@ -71,6 +75,8 @@ constexpr LONG kCandidateCornerFallbackInsetPx = 2;
 constexpr UINT kCandidateShowDedupWindowMs = 250;
 
 int FineTuneWindow(HWND hwnd);
+// macOS：PeekMessage(PM_NOREMOVE) 的对应物——经 ImeWindowPostMessage 投递给 hwnd、尚未执行的 message 是否还有。
+bool HasPendingImeWindowMessage(HWND hwnd, UINT message);
 std::wstring DescribeCandidateHostState();
 
 namespace ime_windows_detail

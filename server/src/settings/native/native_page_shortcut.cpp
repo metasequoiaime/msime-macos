@@ -13,7 +13,7 @@ namespace native_settings
 {
 namespace
 {
-TextStyle Font(float size, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL, float lineHeight = 0.0f,
+TextStyle Font(float size, CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL, float lineHeight = 0.0f,
                bool wrap = false)
 {
     TextStyle style;
@@ -207,7 +207,7 @@ class Kbd : public msimeui::Visual
         static const std::wstring family = IsFontInstalled(L"Segoe UI Variable")        ? L"Segoe UI Variable"
                                            : IsFontInstalled(L"Segoe UI Variable Text") ? L"Segoe UI Variable Text"
                                                                                         : L"Segoe UI";
-        TextStyle style = Font(12.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.25f);
+        TextStyle style = Font(12.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.25f);
         style.family = family;
         return style;
     }
@@ -243,7 +243,7 @@ VisualPtr Keys(std::initializer_list<const wchar_t *> tokens)
 // A shortcut's name; indexed for search like MakeTitle.
 std::shared_ptr<Label> RowLabel(std::wstring text, TextRole role = TextRole::Primary)
 {
-    auto label = std::make_shared<Label>(text, Font(kFontBody, DWRITE_FONT_WEIGHT_NORMAL, 0.0f, true), role);
+    auto label = std::make_shared<Label>(text, Font(kFontBody, CORETEXT_FONT_WEIGHT_NORMAL, 0.0f, true), role);
     IndexSettingTitle(label, std::move(text));
     return label;
 }
@@ -325,15 +325,15 @@ class SystemGuide : public msimeui::Container
     {
         auto column = std::make_shared<Column>(0.0f);
         auto title = std::make_shared<Label>(L"修改或关闭 Ctrl+Space（系统）",
-                                             Font(13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1.7f, true));
+                                             Font(13.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD, 1.7f, true));
         title->SetMargin({0.0f, 0.0f, 0.0f, 4.0f});
         IndexSettingTitle(title, L"修改或关闭 Ctrl+Space（系统）");
         column->Add(title);
-        column->Add(std::make_shared<Label>(L"请前往 Windows 系统设置修改“输入法 / 非输入法切换”的按键顺序：", Body(),
+        column->Add(std::make_shared<Label>(L"请前往 macOS 系统设置修改“选择上一个输入法”的快捷键：", Body(),
                                             TextRole::Secondary));
-        const wchar_t *steps[] = {L"打开“设置”，进入“时间和语言” → “输入”。", L"选择“高级键盘设置” → “输入语言热键”。",
-                                  L"选中“中文（简体）输入法 - 输入法 / 非输入法切换”，点击“更改按键顺序”。",
-                                  L"关闭该按键顺序，或将 Ctrl+Space 改为其他不常用组合。"};
+        const wchar_t *steps[] = {L"打开“系统设置”，进入“键盘”。", L"点击“键盘快捷键…”，在左侧选择“输入法”。",
+                                  L"找到“选择上一个输入法”（默认 Control+Space）。",
+                                  L"取消勾选，或双击快捷键改为其他不常用组合。"};
         auto list = std::make_shared<Column>(0.0f);
         // ol { margin: 9px 0 8px; padding-left: 22px }, li + li { margin-top: 3px }
         list->SetMargin({0.0f, 9.0f, 0.0f, 8.0f});
@@ -346,7 +346,7 @@ class SystemGuide : public msimeui::Container
         }
         column->Add(list);
         column->Add(std::make_shared<Label>(
-            L"不同 Windows 版本的选项名称可能略有差异；修改后如未立即生效，请重新登录或重启电脑。", Body(),
+            L"不同 macOS 版本的选项名称可能略有差异；修改后如未立即生效，请重新登录。", Body(),
             TextRole::Muted));
         SetChild(column);
         // margin: 16px 22px 20px
@@ -372,7 +372,7 @@ class SystemGuide : public msimeui::Container
   private:
     static TextStyle Body()
     {
-        return Font(12.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.7f, true);
+        return Font(12.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.7f, true);
     }
 
     // <li> with its "N." marker hanging in the list's 22px left padding.
@@ -397,7 +397,7 @@ class SystemGuide : public msimeui::Container
 
         void Render(msimeui::DeviceResources &dr) override
         {
-            const D2D1_COLOR_F color = CurrentPalette().textSecondary;
+            const QUARTZ_COLOR_F color = CurrentPalette().textSecondary;
             const float textX = bounds_.x + 22.0f;
             // The marker ends a space before the text.
             TextStyle marker = Body();
@@ -688,7 +688,7 @@ class ShortcutEditor : public msimeui::Container
         actions->Add(clear_);
         actions->Add(reset_);
         status_ =
-            std::make_shared<Label>(L"", Font(kFontCaption, DWRITE_FONT_WEIGHT_NORMAL, 0.0f, true), TextRole::Muted);
+            std::make_shared<Label>(L"", Font(kFontCaption, CORETEXT_FONT_WEIGHT_NORMAL, 0.0f, true), TextRole::Muted);
         statusBox_ = std::make_shared<Hideable>(status_, false);
         auto confirmation = std::make_shared<Row>(6.0f);
         confirmation->SetWrap(true, 6.0f);
@@ -1018,7 +1018,7 @@ VisualPtr BuildShortcutPage(PageContext &context)
 
     // .shortcut-intro: 13px / 1.6, muted, margin -4px 8px 18px
     auto intro = std::make_shared<Label>(L"各快捷键的生效范围见下方说明。",
-                                         Font(13.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.6f, true), TextRole::Muted);
+                                         Font(13.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.6f, true), TextRole::Muted);
     page.AddRaw(intro, 18.0f);
     intro->SetMargin({8.0f, -4.0f, 8.0f, 18.0f});
 
@@ -1034,10 +1034,10 @@ VisualPtr BuildShortcutPage(PageContext &context)
     // 中英文切换
     {
         auto column = std::make_shared<Column>(0.0f);
-        column->Add(Heading(L"中英文切换", L"勾选启用对应快捷键；Ctrl+Space 由 Windows 系统管理，此处不控制"));
+        column->Add(Heading(L"中英文切换", L"勾选启用对应快捷键；Ctrl+Space 由 macOS 系统管理，此处不控制"));
         column->Add(Options({BindCheck(context, L"Shift", "keybindings.switch_language_shift"),
                              BindCheck(context, L"Ctrl", "keybindings.switch_language_ctrl"),
-                             BindCheck(context, L"Ctrl + Alt + Space", "keybindings.switch_language_ctrl_alt_space")}));
+                             BindCheck(context, L"Ctrl + Option + Space", "keybindings.switch_language_ctrl_alt_space")}));
         auto cycle = Heading(L"", L"开启后，上面勾选的快捷键按 中文 → 日文 → 英文 → 中文 "
                                   L"依次切换；有输入时先上屏原始字母，中文和日文分别保留各自的输入方案");
         cycle->SetMargin({0.0f, 12.0f, 0.0f, 0.0f});
@@ -1181,11 +1181,11 @@ VisualPtr BuildShortcutPage(PageContext &context)
             bool danger;
         };
         const std::vector<Entry> entries = {
-            {L"打开屏幕键盘", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Win", L"|+", L"K"}), false},
-            {L"删除当前候选窗口中的第 1–8 项", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Alt", L"|+", L"1–8"}), false},
-            {L"清除输入法引擎缓存", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Alt", L"|+", L"C"}), false},
-            {L"重启输入法服务", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Alt", L"|+", L"R"}), false},
-            {L"立即退出输入法服务", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Alt", L"|+", L"T"}), true},
+            {L"打开屏幕键盘", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Command", L"|+", L"K"}), false},
+            {L"删除当前候选窗口中的第 1–8 项", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Option", L"|+", L"1–8"}), false},
+            {L"清除输入法引擎缓存", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Option", L"|+", L"C"}), false},
+            {L"重启输入法服务", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Option", L"|+", L"R"}), false},
+            {L"立即退出输入法服务", Keys({L"Ctrl", L"|+", L"Shift", L"|+", L"Option", L"|+", L"T"}), true},
         };
         for (size_t i = 0; i < entries.size(); ++i)
             list->Add(RuledRow(RowLabel(entries[i].label, entries[i].danger ? TextRole::Danger : TextRole::Primary),

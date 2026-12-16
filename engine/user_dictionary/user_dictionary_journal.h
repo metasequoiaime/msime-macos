@@ -4,17 +4,45 @@
 #include <vector>
 #include <functional>
 #include <optional>
+#include <unordered_set>
 #include "../core/word_item.h"
+#include "../core/wubi_profile.h"
+
+struct sqlite3;
 
 namespace user_dictionary
 {
 enum class DictionaryKind
 {
     Pinyin,
+    // 86 五笔（日志里写 wubi，表 wubi86）。
     Wubi,
     QuickPhrase,
     English,
+    // 98 五笔与新世纪五笔，日志里写 wubi98 / wubixsj，表名同。只追加在末尾，已有的值不变。
+    Wubi98,
+    WubiXsj,
+    Japanese,
 };
+
+struct JapaneseEntry
+{
+    std::string reading, word;
+    std::int64_t weight;
+    bool deleted;
+};
+std::vector<JapaneseEntry> japanese_entries(const std::string &user_db_path, const std::string &reading);
+inline constexpr int JapaneseDefaultWeight = 10000;
+
+// 五笔方案下这一版码表的调频、删词和用户词归入的种类。
+DictionaryKind wubi_dictionary_kind(metasequoia::WubiProfile profile);
+// 三版五笔共用编码规则（1–4 个 a–y 字母），只是表不同。
+bool is_wubi_kind(DictionaryKind kind);
+// msime.db 里这个种类的五笔码表；不是五笔种类时为 nullptr。
+const char *wubi_table(DictionaryKind kind);
+// 日志 user_dictionary_operations.dictionary 列里的种类名（pinyin、wubi、wubi98、wubixsj、quick、english）。
+const char *dictionary_kind_name(DictionaryKind kind);
+std::optional<DictionaryKind> dictionary_kind_from_name(const std::string &name);
 
 std::string default_user_db_path();
 
@@ -51,6 +79,22 @@ bool record_weight_edit(const std::string &user_db_path, DictionaryKind kind, co
                         const std::string &value, std::int64_t weight, const std::string &display = {});
 bool record_user_insert(const std::string &user_db_path, DictionaryKind kind, const std::string &key,
                         const std::string &value, std::int64_t weight, const std::string &display = {});
+// 自动造词先以低权重临时保留，第二次有效选用时转为正式词条。手动新增仍走 record_user_insert。
+inline constexpr std::int64_t kTemporaryPinyinWordWeight = 1000;
+inline constexpr std::int64_t kFormalPinyinWordWeight = 10000;
+inline constexpr std::int64_t kTemporaryWordRetentionSeconds = 30 * 24 * 60 * 60;
+// 日志里已有这一行的正式词条时不降级，同样返回 true；main_weight 收到主库这一行应有的权重：
+// 记成临时词时是 kTemporaryPinyinWordWeight，已是正式词条时是日志记的正式权重。
+bool record_automatic_pinyin_insert(const std::string &user_db_path, const std::string &key, const std::string &value,
+                                    std::int64_t now, std::int64_t *main_weight = nullptr);
+// true 表示命中临时状态且本次学习已处理：未过期就同事务转正，过期则刷新保留期；false 表示正式词或不存在。
+bool confirm_temporary_pinyin_word(const std::string &main_db_path, const std::string &user_db_path,
+                                   const std::string &key, const std::string &value);
+// 用户在造词模式里亲手造出一个已作为临时词存在的词：不看保留期，直接转正。不是临时词时返回 false。
+bool promote_temporary_pinyin_word(const std::string &main_db_path, const std::string &user_db_path,
+                                   const std::string &key, const std::string &value);
+// 清理超过保留期仍未第二次选用的自动新词。now 由调用方注入，便于测试时间边界。
+int expire_temporary_pinyin_words(const std::string &main_db_path, const std::string &user_db_path, std::int64_t now);
 bool record_delete(const std::string &user_db_path, DictionaryKind kind, const std::string &key,
                    const std::string &value);
 bool is_user_inserted(const std::string &user_db_path, DictionaryKind kind, const std::string &key,
@@ -58,6 +102,10 @@ bool is_user_inserted(const std::string &user_db_path, DictionaryKind kind, cons
 // 该键下是否有用户留下的权重（调频或造词的 upsert，不看具体词）。删除记录不算：
 // 它表达的是「不要这个词」，不是对这组读音的偏好。
 bool has_user_upsert_for_key(const std::string &user_db_path, DictionaryKind kind, const std::string &key);
+// key 以 prefix 开头、日志里留有 upsert（调频、造词或设置页改过权重）的 (key, value)，按 key + '\0' + value
+// 返回。在按键路径上调用：日志被锁住时不等待，直接返回空集。
+std::unordered_set<std::string> user_upsert_entries_with_key_prefix(const std::string &user_db_path,
+                                                                    DictionaryKind kind, const std::string &prefix);
 bool ensure_user_database(const std::string &user_db_path);
 // Switch an existing dictionary database (msime.db) to WAL so the key thread's
 // queries never wait for a learning write's commit. The user journal does this
@@ -70,8 +118,9 @@ bool record_pinyin_upsert_from_database(const std::string &main_db_path, const s
 // semantics as the quanpin side) and persist the new weight plus a journal upsert in one
 // attached-database transaction. Existing rows only: a missing (key,value) pair returns false
 // without inserting. Row-missing behaviour matches update_wubi_weight.
+// kind 选五笔版本的表（Wubi / Wubi98 / WubiXsj），不是五笔种类时返回 false。
 bool bump_wubi_weight(const std::string &main_db_path, const std::string &user_db_path, const std::string &key,
-                      const std::string &value);
+                      const std::string &value, DictionaryKind kind = DictionaryKind::Wubi);
 // 同上，拼音分表（key 是带分隔符的完整全拼，表名按格式契约从它算）。长词前缀补全（#1343）选中时用：
 // 它的键和同页其他候选不同，不能走 adjust_candidate_ranking 按排位挪位置。
 bool bump_pinyin_weight(const std::string &main_db_path, const std::string &user_db_path, const std::string &key,
@@ -159,6 +208,21 @@ bool pin_date_time_format(const std::string &user_db_path, const std::string &ca
 // 固定位置写进 fixed_candidate_positions 用的 context_key，entry_key 与 value 都写格式 ID。
 std::string date_time_fixed_position_context(const std::string &category);
 
+// 繁体模式下用户选过的写法：同一个（全拼键 key, 简体底词 base_word）只留最后一次选的写法 spelling。
+// 存在日志库自己的表里，不进操作日志：replay 不读它，出厂词库与完整状态导出里都没有它。
+// 记下（key, base_word）→ spelling，覆盖原有记录。三项有一项为空时不写，返回 false。
+bool remember_traditional_variant(const std::string &user_db_path, const std::string &key, const std::string &base_word,
+                                  const std::string &spelling);
+// 删掉（key, base_word）的记录；没有这条记录也返回 true。key 或 base_word 为空时不删，返回 false。
+bool forget_traditional_variant(const std::string &user_db_path, const std::string &key, const std::string &base_word);
+// 删掉 base_word 在所有键下的记录。base_word 为空时不删，返回 false。
+bool forget_traditional_variants_of_word(const std::string &user_db_path, const std::string &base_word);
+// （key, base_word）记住的写法。key 或 base_word 为空时不开日志库，返回空；没有记录、日志库打不开或查询出错时
+// 也返回空。日志库被占用时查询本身不等待，直接返回空；这条线程还没有打开好连接时，打开连接那一段不在此列，
+// 仍按 kJournalBusyTimeoutMs 等锁。
+std::optional<std::string> traditional_variant_choice(const std::string &user_db_path, const std::string &key,
+                                                      const std::string &base_word);
+
 struct ReplayResult
 {
     int applied = 0;
@@ -166,11 +230,46 @@ struct ReplayResult
     int failed = 0;
     // 出厂词库换过时，日志里低于新出厂权重、因而保留新权重并改记进日志的自动调频行数。
     int rebased = 0;
+    // 从拼音日志删掉的五笔残留行数。
+    int wubi_residue_removed = 0;
+    // 判为五笔残留、本该删除却没删成的行数（日志被占用或拒绝删除）。回放本身仍算成功，下次回放再删。
+    int wubi_residue_remove_failed = 0;
     std::string error;
 };
 
 ReplayResult replay(const std::string &user_db_path, const std::string &main_db_path,
                     const std::string &english_db_path);
+
+// 种子词库（按来源导入的外部词库）。
+//
+// 用户日志里的 dictionary_sources 记来源的名称、格式和启停/删除状态，seed_entries 记每个来源的词条，
+// 同一个词可以同时属于多个来源。它们与个人日志 user_dictionary_operations 分开：种子词条不是用户
+// 的编辑，不进个人列表、个人导出，也不带个人词条的合并与换库规则。
+//
+// 查询仍只查主词库：启用来源的词条物化进主库的拼音表和 latin_words，主库里的 seed_materialized
+// 记下哪些行是种子层插进去的，停用、删除时只撤这些行，不碰出厂词条和用户自己的词。
+inline constexpr const char *kSeedJournalTablesSql =
+    "CREATE TABLE IF NOT EXISTS dictionary_sources("
+    "id TEXT PRIMARY KEY,name TEXT NOT NULL,format TEXT NOT NULL,"
+    "enabled INTEGER NOT NULL DEFAULT 1,deleted INTEGER NOT NULL DEFAULT 0,"
+    "created_at INTEGER NOT NULL DEFAULT(unixepoch()),updated_at INTEGER NOT NULL DEFAULT(unixepoch()));"
+    "CREATE TABLE IF NOT EXISTS seed_entries("
+    "source_id TEXT NOT NULL,dictionary TEXT NOT NULL CHECK(dictionary IN ('pinyin','latin')),"
+    "key TEXT NOT NULL,value TEXT NOT NULL,weight INTEGER NOT NULL DEFAULT 0,"
+    "exact_only INTEGER NOT NULL DEFAULT 0,"
+    "PRIMARY KEY(source_id,dictionary,key,value));"
+    "CREATE INDEX IF NOT EXISTS seed_entries_by_entry ON seed_entries(dictionary,key,value);";
+// 主词库里的标记表：dictionary 为 'pinyin' 或 'latin'。
+inline constexpr const char *kSeedMaterializedTableSql =
+    "CREATE TABLE IF NOT EXISTS main.seed_materialized("
+    "dictionary TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(dictionary,key,value))";
+
+// 把主库的种子层对齐到「启用来源的词条之并，去掉用户日志里自己拥有或删掉的词」：缺的插入并记标记，
+// 多出来的（来源停用、删除，或用户删了这个词）撤下；词已由用户接管的只丢标记、不删行；
+// 主库里本来就有、没有标记的行（出厂词条）既不覆盖也不删除。
+// main_db 是主词库连接，用户日志以 journal_schema 为名附加在它上面，调用方负责事务。
+// 日志还没有种子表时什么也不做，返回 true。
+bool reconcile_seed_dictionaries(sqlite3 *main_db, const std::string &journal_schema, std::string &error);
 
 bool adjust_candidate_ranking(const std::string &main_db_path, const std::string &user_db_path,
                               const std::string &context_key, const std::vector<WordItem> &ordered_candidates,

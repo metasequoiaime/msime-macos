@@ -8,27 +8,26 @@
 
 #include <algorithm>
 #include <cmath>
-#include <d2d1_1.h>
-#include <d2d1effects.h>
-#include <dwrite_1.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
 #include <limits>
 #include <numeric>
 #include <vector>
 #include <windows.h>
-#include <wrl/client.h>
+#include "msimeui/apple/AppleRef.h"
 
 namespace msimeui
 {
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace
 {
-IDWriteFactory *GetSharedDWriteFactory()
+CoreTextFactory *GetSharedCoreTextFactory()
 {
-    static ComPtr<IDWriteFactory> factory;
+    static AppleRef<CoreTextFactory> factory;
     if (!factory)
     {
-        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+        CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                             reinterpret_cast<IUnknown **>(factory.GetAddressOf()));
     }
 
@@ -41,7 +40,7 @@ constexpr float kPreeditCaretEndAir = 1.5f;
 constexpr float kPreeditCaretInsertGap = kPreeditCaretBarWidth + kPreeditCaretSideAir * 2.0f;
 constexpr wchar_t kCaretSlotChar = L'\uFFFC';
 
-class CaretGapInlineObject final : public IDWriteInlineObject
+class CaretGapInlineObject final : public CoreTextInlineObject
 {
   public:
     CaretGapInlineObject(float width, float height, float baseline)
@@ -55,9 +54,9 @@ class CaretGapInlineObject final : public IDWriteInlineObject
         {
             return E_POINTER;
         }
-        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDWriteInlineObject))
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(CoreTextInlineObject))
         {
-            *ppvObject = static_cast<IDWriteInlineObject *>(this);
+            *ppvObject = static_cast<CoreTextInlineObject *>(this);
             AddRef();
             return S_OK;
         }
@@ -80,12 +79,12 @@ class CaretGapInlineObject final : public IDWriteInlineObject
         return remaining;
     }
 
-    HRESULT STDMETHODCALLTYPE Draw(void *, IDWriteTextRenderer *, FLOAT, FLOAT, BOOL, BOOL, IUnknown *) override
+    HRESULT STDMETHODCALLTYPE Draw(void *, CoreTextRenderer *, FLOAT, FLOAT, BOOL, BOOL, IUnknown *) override
     {
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE GetMetrics(DWRITE_INLINE_OBJECT_METRICS *metrics) override
+    HRESULT STDMETHODCALLTYPE GetMetrics(CORETEXT_INLINE_OBJECT_METRICS *metrics) override
     {
         if (metrics == nullptr)
         {
@@ -98,7 +97,7 @@ class CaretGapInlineObject final : public IDWriteInlineObject
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE GetOverhangMetrics(DWRITE_OVERHANG_METRICS *overhangs) override
+    HRESULT STDMETHODCALLTYPE GetOverhangMetrics(CORETEXT_OVERHANG_METRICS *overhangs) override
     {
         if (overhangs == nullptr)
         {
@@ -108,15 +107,15 @@ class CaretGapInlineObject final : public IDWriteInlineObject
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE GetBreakConditions(DWRITE_BREAK_CONDITION *breakConditionBefore,
-                                                 DWRITE_BREAK_CONDITION *breakConditionAfter) override
+    HRESULT STDMETHODCALLTYPE GetBreakConditions(CORETEXT_BREAK_CONDITION *breakConditionBefore,
+                                                 CORETEXT_BREAK_CONDITION *breakConditionAfter) override
     {
         if (breakConditionBefore == nullptr || breakConditionAfter == nullptr)
         {
             return E_POINTER;
         }
-        *breakConditionBefore = DWRITE_BREAK_CONDITION_MAY_NOT_BREAK;
-        *breakConditionAfter = DWRITE_BREAK_CONDITION_MAY_NOT_BREAK;
+        *breakConditionBefore = CORETEXT_BREAK_CONDITION_MAY_NOT_BREAK;
+        *breakConditionAfter = CORETEXT_BREAK_CONDITION_MAY_NOT_BREAK;
         return S_OK;
     }
 
@@ -127,15 +126,15 @@ class CaretGapInlineObject final : public IDWriteInlineObject
     float baseline_ = 0.0f;
 };
 
-bool InsertCaretSlot(IDWriteTextLayout *layout, UINT32 caretIndex, float fontSize)
+bool InsertCaretSlot(CoreTextLayout *layout, UINT32 caretIndex, float fontSize)
 {
     if (layout == nullptr)
     {
         return false;
     }
-    ComPtr<CaretGapInlineObject> slot;
+    AppleRef<CaretGapInlineObject> slot;
     slot.Attach(new CaretGapInlineObject(kPreeditCaretInsertGap, fontSize * 1.2f, fontSize * 0.96f));
-    return SUCCEEDED(layout->SetInlineObject(slot.Get(), DWRITE_TEXT_RANGE{caretIndex, 1}));
+    return SUCCEEDED(layout->SetInlineObject(slot.Get(), CORETEXT_TEXT_RANGE{caretIndex, 1}));
 }
 
 SizeF DeflateSize(const SizeF &size, const Thickness &thickness)
@@ -217,12 +216,12 @@ bool IsSameRect(const RectF &lhs, const RectF &rhs)
     return lhs.x == rhs.x && lhs.y == rhs.y && lhs.width == rhs.width && lhs.height == rhs.height;
 }
 
-void DrawLayeredMistShadow(ID2D1RenderTarget *target, const RectF &bounds, float radius, float scale, float opacity)
+void DrawLayeredMistShadow(QuartzRenderTarget *target, const RectF &bounds, float radius, float scale, float opacity)
 {
     const float s = std::max(scale, 0.15f);
     // One brush recolored per layer instead of twenty short-lived ones.
-    ComPtr<ID2D1SolidColorBrush> brush;
-    if (FAILED(target->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.0f), brush.GetAddressOf())))
+    AppleRef<QuartzSolidColorBrush> brush;
+    if (FAILED(target->CreateSolidColorBrush(Quartz::ColorF(0, 0, 0, 0.0f), brush.GetAddressOf())))
     {
         return;
     }
@@ -232,8 +231,8 @@ void DrawLayeredMistShadow(ID2D1RenderTarget *target, const RectF &bounds, float
         const float spread = 1.15f * static_cast<float>(i) * s;
         const float offsetY = 0.4f * static_cast<float>(i) * s;
         const float alpha = 0.14f * (1.0f - t) * (1.0f - t) * opacity;
-        brush->SetColor(D2D1::ColorF(0, 0, 0, alpha));
-        const auto rounded = D2D1::RoundedRect(D2D1::RectF(bounds.x - spread, bounds.y - spread + offsetY,
+        brush->SetColor(Quartz::ColorF(0, 0, 0, alpha));
+        const auto rounded = Quartz::RoundedRect(Quartz::RectF(bounds.x - spread, bounds.y - spread + offsetY,
                                                            bounds.x + bounds.width + spread,
                                                            bounds.y + bounds.height + spread + offsetY),
                                                radius + spread, radius + spread);
@@ -243,54 +242,54 @@ void DrawLayeredMistShadow(ID2D1RenderTarget *target, const RectF &bounds, float
 
 // One gaussian-blurred rounded-rect pass shared by the built-in and explicit-pass card
 // shadows; stdDeviation/alpha/offset are already-scaled absolute values.
-bool DrawGaussianShadowPass(ID2D1RenderTarget *target, ID2D1DeviceContext *dc, const RectF &bounds, float radius,
+bool DrawGaussianShadowPass(QuartzRenderTarget *target, QuartzDeviceContext *dc, const RectF &bounds, float radius,
                             float stdDeviation, float alpha, float offsetX, float offsetY)
 {
     const float pad = stdDeviation * 3.0f + 4.0f;
-    const D2D1_SIZE_F bitmapSize = {bounds.width + pad * 2.0f, bounds.height + pad * 2.0f};
+    const QUARTZ_SIZE_F bitmapSize = {bounds.width + pad * 2.0f, bounds.height + pad * 2.0f};
     if (bitmapSize.width < 2.0f || bitmapSize.height < 2.0f)
     {
         return false;
     }
 
-    ComPtr<ID2D1BitmapRenderTarget> compatible;
+    AppleRef<QuartzBitmapRenderTarget> compatible;
     if (FAILED(target->CreateCompatibleRenderTarget(bitmapSize, compatible.GetAddressOf())))
     {
         return false;
     }
 
     compatible->BeginDraw();
-    compatible->Clear(D2D1::ColorF(0, 0.0f));
-    ComPtr<ID2D1SolidColorBrush> fill;
-    if (FAILED(compatible->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, alpha), fill.GetAddressOf())))
+    compatible->Clear(Quartz::ColorF(0, 0.0f));
+    AppleRef<QuartzSolidColorBrush> fill;
+    if (FAILED(compatible->CreateSolidColorBrush(Quartz::ColorF(0, 0, 0, alpha), fill.GetAddressOf())))
     {
         compatible->EndDraw();
         return false;
     }
     const auto shape =
-        D2D1::RoundedRect(D2D1::RectF(pad, pad, pad + bounds.width, pad + bounds.height), radius, radius);
+        Quartz::RoundedRect(Quartz::RectF(pad, pad, pad + bounds.width, pad + bounds.height), radius, radius);
     compatible->FillRoundedRectangle(shape, fill.Get());
     if (FAILED(compatible->EndDraw()))
     {
         return false;
     }
 
-    ComPtr<ID2D1Bitmap> bitmap;
+    AppleRef<QuartzBitmap> bitmap;
     if (FAILED(compatible->GetBitmap(bitmap.GetAddressOf())))
     {
         return false;
     }
 
-    ComPtr<ID2D1Effect> blur;
-    if (FAILED(dc->CreateEffect(CLSID_D2D1GaussianBlur, blur.GetAddressOf())))
+    AppleRef<QuartzEffect> blur;
+    if (FAILED(dc->CreateEffect(CLSID_QuartzGaussianBlur, blur.GetAddressOf())))
     {
         return false;
     }
     blur->SetInput(0, bitmap.Get());
-    blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, stdDeviation);
-    blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
-    blur->SetValue(D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION, D2D1_GAUSSIANBLUR_OPTIMIZATION_QUALITY);
-    dc->DrawImage(blur.Get(), D2D1::Point2F(bounds.x - pad + offsetX, bounds.y - pad + offsetY));
+    blur->SetValue(QUARTZ_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, stdDeviation);
+    blur->SetValue(QUARTZ_GAUSSIANBLUR_PROP_BORDER_MODE, QUARTZ_BORDER_MODE_SOFT);
+    blur->SetValue(QUARTZ_GAUSSIANBLUR_PROP_OPTIMIZATION, QUARTZ_GAUSSIANBLUR_OPTIMIZATION_QUALITY);
+    dc->DrawImage(blur.Get(), Quartz::Point2F(bounds.x - pad + offsetX, bounds.y - pad + offsetY));
     blur->SetInput(0, nullptr);
     return true;
 }
@@ -307,7 +306,7 @@ constexpr ShadowPass kMistShadowPasses[] = {
 // opacity dims every alpha uniformly. Returns true when the caller's shadow is fully
 // handled; false means nothing was drawn and the caller may fall back to the layered
 // approximation.
-bool DrawGaussianPasses(ID2D1RenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes,
+bool DrawGaussianPasses(QuartzRenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes,
                         size_t count, float scale, float opacity)
 {
     if (!target || bounds.width <= 0.0f || bounds.height <= 0.0f)
@@ -315,7 +314,7 @@ bool DrawGaussianPasses(ID2D1RenderTarget *target, const RectF &bounds, float ra
         return false;
     }
 
-    ComPtr<ID2D1DeviceContext> dc;
+    AppleRef<QuartzDeviceContext> dc;
     if (FAILED(target->QueryInterface(IID_PPV_ARGS(dc.GetAddressOf()))))
     {
         // No device context: degrade to the layered approximation. It does not
@@ -337,7 +336,7 @@ bool DrawGaussianPasses(ID2D1RenderTarget *target, const RectF &bounds, float ra
     return drew;
 }
 
-void DrawWin11WindowShadow(ID2D1RenderTarget *target, const RectF &bounds, float radius, float scale, float opacity)
+void DrawWin11WindowShadow(QuartzRenderTarget *target, const RectF &bounds, float radius, float scale, float opacity)
 {
     if (!target || bounds.width <= 0.0f || bounds.height <= 0.0f)
     {
@@ -1315,7 +1314,7 @@ void ScrollViewer::Render(DeviceResources &deviceResources)
         return;
     }
 
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -1358,11 +1357,11 @@ void ScrollViewer::Render(DeviceResources &deviceResources)
     const RectF trackRect = GetScrollbarTrackRect();
     const RectF thumbRect = GetScrollbarThumbRect();
     const Theme &theme = ThemeManager::GetCurrent();
-    const auto pick = [](const D2D1_COLOR_F &color, const D2D1_COLOR_F &fallback) {
+    const auto pick = [](const QUARTZ_COLOR_F &color, const QUARTZ_COLOR_F &fallback) {
         return color.a > 0.0f ? color : fallback;
     };
     const bool hot = scrollbarDragging_ || (appearance_.hoverThumbOnly ? thumbHovered_ : scrollbarHovered_);
-    ID2D1SolidColorBrush *thumbBrush = deviceResources.GetSolidColorBrush(
+    QuartzSolidColorBrush *thumbBrush = deviceResources.GetSolidColorBrush(
         hot ? pick(appearance_.thumbHoverColor, theme.thumbActive) : pick(appearance_.thumbColor, theme.thumb));
     if (!thumbBrush)
     {
@@ -1372,17 +1371,17 @@ void ScrollViewer::Render(DeviceResources &deviceResources)
     const float radius = appearance_.cornerRadius;
     if (appearance_.drawTrack)
     {
-        if (ID2D1SolidColorBrush *trackBrush =
+        if (QuartzSolidColorBrush *trackBrush =
                 deviceResources.GetSolidColorBrush(pick(appearance_.trackColor, theme.track)))
         {
             target->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(trackRect.x, trackRect.y, trackRect.x + trackRect.width,
+                Quartz::RoundedRect(Quartz::RectF(trackRect.x, trackRect.y, trackRect.x + trackRect.width,
                                               trackRect.y + trackRect.height),
                                   radius, radius),
                 trackBrush);
         }
     }
-    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(thumbRect.x, thumbRect.y, thumbRect.x + thumbRect.width,
+    target->FillRoundedRectangle(Quartz::RoundedRect(Quartz::RectF(thumbRect.x, thumbRect.y, thumbRect.x + thumbRect.width,
                                                                thumbRect.y + thumbRect.height),
                                                    radius, radius),
                                  thumbBrush);
@@ -2031,21 +2030,21 @@ void Border::Arrange(const RectF &finalRect)
 
 void Border::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
     }
 
-    ID2D1SolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(brush_.fill);
-    ID2D1SolidColorBrush *strokeBrush = deviceResources.GetSolidColorBrush(brush_.stroke);
+    QuartzSolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(brush_.fill);
+    QuartzSolidColorBrush *strokeBrush = deviceResources.GetSolidColorBrush(brush_.stroke);
     if (!fillBrush || !strokeBrush)
     {
         return;
     }
 
     const auto roundedRect =
-        D2D1::RoundedRect(D2D1::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height),
+        Quartz::RoundedRect(Quartz::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height),
                           brush_.radiusX, brush_.radiusY);
     target->FillRoundedRectangle(roundedRect, fillBrush);
     target->DrawRoundedRectangle(roundedRect, strokeBrush, brush_.strokeWidth);
@@ -2134,27 +2133,27 @@ void Card::SetShadowOutsideOnly(bool outsideOnly)
 namespace
 {
 // Layer masking out `shape`: everything within `reach` of it except the shape itself.
-bool PushOutsideLayer(ID2D1RenderTarget *target, const D2D1_ROUNDED_RECT &shape, float reach)
+bool PushOutsideLayer(QuartzRenderTarget *target, const QUARTZ_ROUNDED_RECT &shape, float reach)
 {
-    ComPtr<ID2D1Factory> factory;
+    AppleRef<QuartzFactory> factory;
     target->GetFactory(factory.GetAddressOf());
-    ComPtr<ID2D1RectangleGeometry> outer;
-    ComPtr<ID2D1RoundedRectangleGeometry> inner;
-    ComPtr<ID2D1PathGeometry> ring;
-    ComPtr<ID2D1GeometrySink> sink;
-    ComPtr<ID2D1Layer> layer;
-    const D2D1_RECT_F &r = shape.rect;
+    AppleRef<QuartzRectangleGeometry> outer;
+    AppleRef<QuartzRoundedRectangleGeometry> inner;
+    AppleRef<QuartzPathGeometry> ring;
+    AppleRef<QuartzGeometrySink> sink;
+    AppleRef<QuartzLayer> layer;
+    const QUARTZ_RECT_F &r = shape.rect;
     if (!factory ||
         FAILED(factory->CreateRectangleGeometry(
-            D2D1::RectF(r.left - reach, r.top - reach, r.right + reach, r.bottom + reach), outer.GetAddressOf())) ||
+            Quartz::RectF(r.left - reach, r.top - reach, r.right + reach, r.bottom + reach), outer.GetAddressOf())) ||
         FAILED(factory->CreateRoundedRectangleGeometry(shape, inner.GetAddressOf())) ||
         FAILED(factory->CreatePathGeometry(ring.GetAddressOf())) || FAILED(ring->Open(sink.GetAddressOf())) ||
-        FAILED(outer->CombineWithGeometry(inner.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.Get())) ||
+        FAILED(outer->CombineWithGeometry(inner.Get(), QUARTZ_COMBINE_MODE_EXCLUDE, nullptr, sink.Get())) ||
         FAILED(sink->Close()) || FAILED(target->CreateLayer(nullptr, layer.GetAddressOf())))
     {
         return false;
     }
-    target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), ring.Get()), layer.Get());
+    target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), ring.Get()), layer.Get());
     return true;
 }
 } // namespace
@@ -2192,21 +2191,21 @@ void Card::Arrange(const RectF &finalRect)
 
 void Card::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
     }
 
-    ID2D1SolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(brush_.fill);
-    ID2D1SolidColorBrush *strokeBrush = deviceResources.GetSolidColorBrush(brush_.stroke);
+    QuartzSolidColorBrush *fillBrush = deviceResources.GetSolidColorBrush(brush_.fill);
+    QuartzSolidColorBrush *strokeBrush = deviceResources.GetSolidColorBrush(brush_.stroke);
     if (!fillBrush || !strokeBrush)
     {
         return;
     }
 
     const auto roundedRect =
-        D2D1::RoundedRect(D2D1::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height),
+        Quartz::RoundedRect(Quartz::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width, bounds_.y + bounds_.height),
                           brush_.radiusX, brush_.radiusY);
     if (shadowEnabled_)
     {
@@ -2260,12 +2259,12 @@ bool SameThickness(const Thickness &a, const Thickness &b)
 // when that transform only scales and translates.
 struct PixelSnapper
 {
-    explicit PixelSnapper(ID2D1RenderTarget *target)
+    explicit PixelSnapper(QuartzRenderTarget *target)
     {
         float dpiX = 96.0f;
         float dpiY = 96.0f;
         target->GetDpi(&dpiX, &dpiY);
-        D2D1_MATRIX_3X2_F transform = {};
+        QUARTZ_MATRIX_3X2_F transform = {};
         target->GetTransform(&transform);
         enabled = transform._12 == 0.0f && transform._21 == 0.0f && transform._11 > 0.0f && transform._22 > 0.0f &&
                   dpiX > 0.0f && dpiY > 0.0f;
@@ -2293,7 +2292,7 @@ struct PixelSnapper
 };
 } // namespace
 
-void DrawNineSlice(ID2D1RenderTarget *target, ID2D1Bitmap *bitmap, const RectF &destination, const NineSlice &nineSlice,
+void DrawNineSlice(QuartzRenderTarget *target, QuartzBitmap *bitmap, const RectF &destination, const NineSlice &nineSlice,
                    float opacity)
 {
     if (!target || !bitmap || destination.width <= 0.0f || destination.height <= 0.0f || opacity <= 0.0f)
@@ -2301,8 +2300,8 @@ void DrawNineSlice(ID2D1RenderTarget *target, ID2D1Bitmap *bitmap, const RectF &
         return;
     }
     // Source rectangles are in the bitmap's DIPs; slices are image pixels.
-    const D2D1_SIZE_U pixels = bitmap->GetPixelSize();
-    const D2D1_SIZE_F dips = bitmap->GetSize();
+    const QUARTZ_SIZE_U pixels = bitmap->GetPixelSize();
+    const QUARTZ_SIZE_F dips = bitmap->GetSize();
     if (pixels.width == 0 || pixels.height == 0 || dips.width <= 0.0f || dips.height <= 0.0f)
     {
         return;
@@ -2350,7 +2349,7 @@ void DrawNineSlice(ID2D1RenderTarget *target, ID2D1Bitmap *bitmap, const RectF &
     const float sourceBottom[3] = {st, srcH - sb, srcH};
     // DrawBitmap with a source rectangle still samples across its edges when it scales, which
     // bleeds the neighbouring part into every seam. An image brush clamped to the part does not.
-    ComPtr<ID2D1DeviceContext> context;
+    AppleRef<QuartzDeviceContext> context;
     target->QueryInterface(IID_PPV_ARGS(context.GetAddressOf()));
     for (int row = 0; row < 3; ++row)
     {
@@ -2366,28 +2365,28 @@ void DrawNineSlice(ID2D1RenderTarget *target, ID2D1Bitmap *bitmap, const RectF &
             {
                 continue;
             }
-            const D2D1_RECT_F source = D2D1::RectF(sourceLeft[col] * toDipX, sourceTop[row] * toDipY,
+            const QUARTZ_RECT_F source = Quartz::RectF(sourceLeft[col] * toDipX, sourceTop[row] * toDipY,
                                                    sourceRight[col] * toDipX, sourceBottom[row] * toDipY);
-            const D2D1_RECT_F part = D2D1::RectF(dx[col], dy[row], dx[col + 1], dy[row + 1]);
+            const QUARTZ_RECT_F part = Quartz::RectF(dx[col], dy[row], dx[col + 1], dy[row + 1]);
             // CSS border-image-repeat：横向平铺只作用于中列（上、中、下三段），
             // 纵向平铺只作用于中行（左、中、右三段），四角始终拉伸。
             const bool tileX = nineSlice.repeatX && col == 1;
             const bool tileY = nineSlice.repeatY && row == 1;
-            ComPtr<ID2D1ImageBrush> brush;
+            AppleRef<QuartzImageBrush> brush;
             if (context)
             {
                 // An image brush puts the top-left of its source rectangle at the brush origin.
                 // Tiled axes keep the source at its native size (scale 1) and wrap past its edge.
                 const float scaleX = tileX ? 1.0f : (part.right - part.left) / (source.right - source.left);
                 const float scaleY = tileY ? 1.0f : (part.bottom - part.top) / (source.bottom - source.top);
-                const D2D1_MATRIX_3X2_F transform =
-                    D2D1::Matrix3x2F::Scale(scaleX, scaleY) * D2D1::Matrix3x2F::Translation(part.left, part.top);
+                const QUARTZ_MATRIX_3X2_F transform =
+                    Quartz::Matrix3x2F::Scale(scaleX, scaleY) * Quartz::Matrix3x2F::Translation(part.left, part.top);
                 context->CreateImageBrush(
                     bitmap,
-                    D2D1::ImageBrushProperties(source, tileX ? D2D1_EXTEND_MODE_WRAP : D2D1_EXTEND_MODE_CLAMP,
-                                               tileY ? D2D1_EXTEND_MODE_WRAP : D2D1_EXTEND_MODE_CLAMP,
-                                               D2D1_INTERPOLATION_MODE_LINEAR),
-                    D2D1::BrushProperties(opacity, transform), brush.GetAddressOf());
+                    Quartz::ImageBrushProperties(source, tileX ? QUARTZ_EXTEND_MODE_WRAP : QUARTZ_EXTEND_MODE_CLAMP,
+                                               tileY ? QUARTZ_EXTEND_MODE_WRAP : QUARTZ_EXTEND_MODE_CLAMP,
+                                               QUARTZ_INTERPOLATION_MODE_LINEAR),
+                    Quartz::BrushProperties(opacity, transform), brush.GetAddressOf());
             }
             if (brush)
             {
@@ -2395,7 +2394,7 @@ void DrawNineSlice(ID2D1RenderTarget *target, ID2D1Bitmap *bitmap, const RectF &
             }
             else
             {
-                target->DrawBitmap(bitmap, part, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+                target->DrawBitmap(bitmap, part, opacity, QUARTZ_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
             }
         }
     }
@@ -2421,15 +2420,15 @@ void Card::SetBackgroundNineSlice(std::wstring filePath, const NineSlice &nineSl
     InvalidateVisual();
 }
 
-void Card::RenderBackgroundImage(DeviceResources &deviceResources, ID2D1RenderTarget *target,
-                                 const D2D1_ROUNDED_RECT &shape)
+void Card::RenderBackgroundImage(DeviceResources &deviceResources, QuartzRenderTarget *target,
+                                 const QUARTZ_ROUNDED_RECT &shape)
 {
     if (backgroundImage_.empty() || backgroundOpacity_ <= 0.0f || bounds_.width <= 0.0f || bounds_.height <= 0.0f)
     {
         return;
     }
-    D2D1_SIZE_F sourceSize = {};
-    ID2D1Bitmap *bitmap = deviceResources.GetImageFrame(backgroundImage_, &sourceSize);
+    QUARTZ_SIZE_F sourceSize = {};
+    QuartzBitmap *bitmap = deviceResources.GetImageFrame(backgroundImage_, &sourceSize);
     if (!bitmap || sourceSize.width <= 0.0f || sourceSize.height <= 0.0f)
     {
         return;
@@ -2462,24 +2461,24 @@ void Card::RenderBackgroundImage(DeviceResources &deviceResources, ID2D1RenderTa
     }
 
     // Clip to the rounded card shape so the image corners follow the card radius.
-    ComPtr<ID2D1Factory> factory;
+    AppleRef<QuartzFactory> factory;
     target->GetFactory(factory.GetAddressOf());
-    ComPtr<ID2D1RoundedRectangleGeometry> clip;
-    ComPtr<ID2D1Layer> layer;
+    AppleRef<QuartzRoundedRectangleGeometry> clip;
+    AppleRef<QuartzLayer> layer;
     if (!factory || FAILED(factory->CreateRoundedRectangleGeometry(shape, clip.GetAddressOf())) ||
         FAILED(target->CreateLayer(nullptr, layer.GetAddressOf())))
     {
         return;
     }
-    target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
+    target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), clip.Get()), layer.Get());
     target->DrawBitmap(bitmap,
-                       D2D1::RectF(destination.x, destination.y, destination.x + destination.width,
+                       Quartz::RectF(destination.x, destination.y, destination.x + destination.width,
                                    destination.y + destination.height),
-                       backgroundOpacity_, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                       backgroundOpacity_, QUARTZ_BITMAP_INTERPOLATION_MODE_LINEAR);
     target->PopLayer();
 }
 
-void Card::RenderShadow(ID2D1RenderTarget *target)
+void Card::RenderShadow(QuartzRenderTarget *target)
 {
     const bool builtIn = shadowPasses_.empty();
     const ShadowPass *passes = builtIn ? kMistShadowPasses : shadowPasses_.data();
@@ -2509,11 +2508,11 @@ void ShadowCache::Reset()
 
 namespace
 {
-ComPtr<IUnknown> ShadowBitmapOwner(ID2D1RenderTarget *target)
+AppleRef<IUnknown> ShadowBitmapOwner(QuartzRenderTarget *target)
 {
-    ComPtr<IUnknown> owner;
-    ComPtr<ID2D1DeviceContext> context;
-    ComPtr<ID2D1Device> device;
+    AppleRef<IUnknown> owner;
+    AppleRef<QuartzDeviceContext> context;
+    AppleRef<QuartzDevice> device;
     if (SUCCEEDED(target->QueryInterface(IID_PPV_ARGS(context.GetAddressOf()))))
     {
         context->GetDevice(device.GetAddressOf());
@@ -2531,7 +2530,7 @@ ComPtr<IUnknown> ShadowBitmapOwner(ID2D1RenderTarget *target)
 }
 } // namespace
 
-bool ShadowCache::Render(ID2D1RenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes,
+bool ShadowCache::Render(QuartzRenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes,
                          size_t count, float scale, float opacity)
 {
     if (!target || bounds.width <= 0.0f || bounds.height <= 0.0f || count == 0)
@@ -2561,7 +2560,7 @@ bool ShadowCache::Render(ID2D1RenderTarget *target, const RectF &bounds, float r
     const float sliceable = std::ceil(reach * 2.0f + kShadowStretchGuard * 2.0f + kShadowStretchSpan);
     const SizeF blurred = {std::min(bounds.width, sliceable), std::min(bounds.height, sliceable)};
 
-    const ComPtr<IUnknown> owner = ShadowBitmapOwner(target);
+    const AppleRef<IUnknown> owner = ShadowBitmapOwner(target);
     const bool hit = bitmap_ && owner_ == owner && IsSameSize(size_, blurred) && radius_ == radius && scale_ == scale &&
                      opacity_ == opacity && dpiX_ == dpiX && dpiY_ == dpiY && passes_.size() == count &&
                      std::equal(passes_.begin(), passes_.end(), passes);
@@ -2569,19 +2568,19 @@ bool ShadowCache::Render(ID2D1RenderTarget *target, const RectF &bounds, float r
     {
         Reset();
 
-        ComPtr<ID2D1BitmapRenderTarget> composed;
+        AppleRef<QuartzBitmapRenderTarget> composed;
         if (FAILED(target->CreateCompatibleRenderTarget({blurred.width + pad * 2.0f, blurred.height + pad * 2.0f},
                                                         composed.GetAddressOf())))
         {
             return false;
         }
-        ComPtr<ID2D1DeviceContext> composedDc;
+        AppleRef<QuartzDeviceContext> composedDc;
         if (FAILED(composed.As(&composedDc)))
         {
             return false;
         }
         composed->BeginDraw();
-        composed->Clear(D2D1::ColorF(0, 0.0f));
+        composed->Clear(Quartz::ColorF(0, 0.0f));
         const RectF local = {pad, pad, blurred.width, blurred.height};
         bool drew = false;
         for (size_t i = 0; i < count; ++i)
@@ -2592,7 +2591,7 @@ bool ShadowCache::Render(ID2D1RenderTarget *target, const RectF &bounds, float r
                 drew = true;
             }
         }
-        ComPtr<ID2D1Bitmap> bitmap;
+        AppleRef<QuartzBitmap> bitmap;
         if (FAILED(composed->EndDraw()) || !drew || FAILED(composed->GetBitmap(bitmap.GetAddressOf())))
         {
             return false;
@@ -2616,24 +2615,24 @@ bool ShadowCache::Render(ID2D1RenderTarget *target, const RectF &bounds, float r
     const ShadowAxisSlices rows = SliceShadowAxis(blurred.height + pad * 2.0f, bounds.height + pad * 2.0f, cut);
     const float originX = bounds.x - pad;
     const float originY = bounds.y - pad;
-    const D2D1_ANTIALIAS_MODE antialias = target->GetAntialiasMode();
-    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    const QUARTZ_ANTIALIAS_MODE antialias = target->GetAntialiasMode();
+    target->SetAntialiasMode(QUARTZ_ANTIALIAS_MODE_ALIASED);
     for (size_t row = 0; row < rows.pieces; ++row)
     {
         for (size_t column = 0; column < columns.pieces; ++column)
         {
-            const D2D1_RECT_F source =
-                D2D1::RectF(columns.source[column], rows.source[row], columns.source[column + 1], rows.source[row + 1]);
-            const D2D1_RECT_F dest = D2D1::RectF(originX + columns.dest[column], originY + rows.dest[row],
+            const QUARTZ_RECT_F source =
+                Quartz::RectF(columns.source[column], rows.source[row], columns.source[column + 1], rows.source[row + 1]);
+            const QUARTZ_RECT_F dest = Quartz::RectF(originX + columns.dest[column], originY + rows.dest[row],
                                                  originX + columns.dest[column + 1], originY + rows.dest[row + 1]);
-            target->DrawBitmap(bitmap_.Get(), dest, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, source);
+            target->DrawBitmap(bitmap_.Get(), dest, 1.0f, QUARTZ_BITMAP_INTERPOLATION_MODE_LINEAR, source);
         }
     }
     target->SetAntialiasMode(antialias);
     return true;
 }
 
-TextBlock::TextBlock(std::wstring text, float fontSize, D2D1_COLOR_F color, bool bold)
+TextBlock::TextBlock(std::wstring text, float fontSize, QUARTZ_COLOR_F color, bool bold)
     : text_(std::move(text)), fontSize_(fontSize), color_(color), caretColor_(color), bold_(bold)
 {
 }
@@ -2645,7 +2644,7 @@ void TextBlock::SetText(std::wstring text)
     InvalidateMeasure();
 }
 
-void TextBlock::SetColor(D2D1_COLOR_F color)
+void TextBlock::SetColor(QUARTZ_COLOR_F color)
 {
     color_ = color;
     InvalidateVisual();
@@ -2662,7 +2661,7 @@ void TextBlock::SetFontSize(float fontSize)
     InvalidateMeasure();
 }
 
-void TextBlock::SetTextAlignment(DWRITE_TEXT_ALIGNMENT alignment)
+void TextBlock::SetTextAlignment(CORETEXT_TEXT_ALIGNMENT alignment)
 {
     if (textAlignment_ == alignment)
     {
@@ -2738,7 +2737,7 @@ void TextBlock::SetCaretIndex(size_t index)
     InvalidateVisual();
 }
 
-void TextBlock::SetCaretColor(D2D1_COLOR_F color)
+void TextBlock::SetCaretColor(QUARTZ_COLOR_F color)
 {
     caretColor_ = color;
     InvalidateVisual();
@@ -2756,14 +2755,14 @@ void TextBlock::ClearCaret()
     InvalidateVisual();
 }
 
-void TextBlock::SetBackground(D2D1_COLOR_F fill, float cornerRadius)
+void TextBlock::SetBackground(QUARTZ_COLOR_F fill, float cornerRadius)
 {
     background_ = fill;
     backgroundRadius_ = (std::max)(cornerRadius, 0.0f);
     InvalidateVisual();
 }
 
-void TextBlock::SetBottomRule(D2D1_COLOR_F color, float width)
+void TextBlock::SetBottomRule(QUARTZ_COLOR_F color, float width)
 {
     bottomRuleColor_ = color;
     bottomRuleWidth_ = (std::max)(width, 0.0f);
@@ -2786,7 +2785,7 @@ SizeF TextBlock::Measure(const SizeF &availableSize)
 SizeF TextBlock::MeasureText(const SizeF &availableSize)
 {
     const float maxWidth = std::max(availableSize.width, 1.0f);
-    IDWriteFactory *dwriteFactory = GetSharedDWriteFactory();
+    CoreTextFactory *dwriteFactory = GetSharedCoreTextFactory();
     if (!dwriteFactory)
     {
         measured_ = {maxWidth, fontSize_ + textLayoutPadding_.top + textLayoutPadding_.bottom};
@@ -2800,22 +2799,22 @@ SizeF TextBlock::MeasureText(const SizeF &availableSize)
     {
         if (!cachedTextFormat_ || cachedFormatFamily_ != fontFamily)
         {
-            ComPtr<IDWriteTextFormat> format;
+            AppleRef<CoreTextFormat> format;
             if (FAILED(dwriteFactory->CreateTextFormat(
-                    fontFamily.c_str(), nullptr, bold_ ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize_, L"", format.GetAddressOf())))
+                    fontFamily.c_str(), nullptr, bold_ ? CORETEXT_FONT_WEIGHT_SEMI_BOLD : CORETEXT_FONT_WEIGHT_NORMAL,
+                    CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, fontSize_, L"", format.GetAddressOf())))
             {
                 if (FAILED(dwriteFactory->CreateTextFormat(
                         UiFontFallbackFamily(), nullptr,
-                        bold_ ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                        DWRITE_FONT_STRETCH_NORMAL, fontSize_, L"", format.GetAddressOf())))
+                        bold_ ? CORETEXT_FONT_WEIGHT_SEMI_BOLD : CORETEXT_FONT_WEIGHT_NORMAL, CORETEXT_FONT_STYLE_NORMAL,
+                        CORETEXT_FONT_STRETCH_NORMAL, fontSize_, L"", format.GetAddressOf())))
                 {
                     measured_ = {maxWidth, fontSize_ + textLayoutPadding_.top + textLayoutPadding_.bottom};
                     return measured_;
                 }
             }
 
-            format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            format->SetWordWrapping(CORETEXT_WORD_WRAPPING_WRAP);
             format->SetTextAlignment(textAlignment_);
             if (hasCustomFontFallback_)
                 ApplyFontFallback(dwriteFactory, format.Get(), fallbackFontFamilies_);
@@ -2824,7 +2823,7 @@ SizeF TextBlock::MeasureText(const SizeF &availableSize)
             cachedTextFormat_ = format;
             cachedFormatFamily_ = fontFamily;
         }
-        IDWriteTextFormat *format = cachedTextFormat_.Get();
+        CoreTextFormat *format = cachedTextFormat_.Get();
 
         const UINT32 caretPos = static_cast<UINT32>((std::min)(caretIndex_, text_.size()));
         const bool insertSlot = showCaret_ && caretPos < text_.size();
@@ -2844,11 +2843,11 @@ SizeF TextBlock::MeasureText(const SizeF &availableSize)
 
         if (letterSpacing_ > 0.0f && !layoutText.empty())
         {
-            Microsoft::WRL::ComPtr<IDWriteTextLayout1> layout1;
+            msimeui::apple::AppleRef<CoreTextLayout1> layout1;
             if (SUCCEEDED(cachedTextLayout_.As(&layout1)))
             {
                 layout1->SetCharacterSpacing(0.0f, letterSpacing_, 0.0f,
-                                             DWRITE_TEXT_RANGE{0, static_cast<UINT32>(layoutText.size())});
+                                             CORETEXT_TEXT_RANGE{0, static_cast<UINT32>(layoutText.size())});
             }
         }
 
@@ -2861,14 +2860,14 @@ SizeF TextBlock::MeasureText(const SizeF &availableSize)
         cachedFontFamily_ = fontFamily;
     }
 
-    DWRITE_TEXT_METRICS metrics = {};
+    CORETEXT_TEXT_METRICS metrics = {};
     if (FAILED(cachedTextLayout_->GetMetrics(&metrics)))
     {
         measured_ = {maxWidth, fontSize_ + textLayoutPadding_.top + textLayoutPadding_.bottom};
         return measured_;
     }
 
-    DWRITE_OVERHANG_METRICS overhang = {};
+    CORETEXT_OVERHANG_METRICS overhang = {};
     cachedTextLayout_->GetOverhangMetrics(&overhang);
 
     const float extraTop = std::max(overhang.top, 0.0f);
@@ -2896,7 +2895,7 @@ void TextBlock::Arrange(const RectF &finalRect)
 
 void TextBlock::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -2915,28 +2914,28 @@ void TextBlock::Render(DeviceResources &deviceResources)
     {
         if (background_.a > 0.001f)
         {
-            if (ID2D1SolidColorBrush *fill = deviceResources.GetSolidColorBrush(background_))
+            if (QuartzSolidColorBrush *fill = deviceResources.GetSolidColorBrush(background_))
             {
-                const D2D1_RECT_F rect = D2D1::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width,
+                const QUARTZ_RECT_F rect = Quartz::RectF(bounds_.x, bounds_.y, bounds_.x + bounds_.width,
                                                      bounds_.y + bounds_.height - ruleWidth);
                 if (backgroundRadius_ > 0.0f)
-                    target->FillRoundedRectangle(D2D1::RoundedRect(rect, backgroundRadius_, backgroundRadius_), fill);
+                    target->FillRoundedRectangle(Quartz::RoundedRect(rect, backgroundRadius_, backgroundRadius_), fill);
                 else
                     target->FillRectangle(rect, fill);
             }
         }
         if (ruleWidth > 0.0f)
         {
-            if (ID2D1SolidColorBrush *rule = deviceResources.GetSolidColorBrush(bottomRuleColor_))
+            if (QuartzSolidColorBrush *rule = deviceResources.GetSolidColorBrush(bottomRuleColor_))
             {
-                target->FillRectangle(D2D1::RectF(bounds_.x, bounds_.y + bounds_.height - ruleWidth,
+                target->FillRectangle(Quartz::RectF(bounds_.x, bounds_.y + bounds_.height - ruleWidth,
                                                   bounds_.x + bounds_.width, bounds_.y + bounds_.height),
                                       rule);
             }
         }
     }
 
-    ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(color_);
+    QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(color_);
     if (!cachedTextLayout_ || !brush)
     {
         return;
@@ -2948,7 +2947,7 @@ void TextBlock::Render(DeviceResources &deviceResources)
     {
         FLOAT caretX = 0.0f;
         FLOAT caretY = 0.0f;
-        DWRITE_HIT_TEST_METRICS hit = {};
+        CORETEXT_HIT_TEST_METRICS hit = {};
         const UINT32 caretPos = static_cast<UINT32>((std::min)(caretIndex_, text_.size()));
         const bool caretAtEnd = caretPos == text_.size();
         cachedTextLayout_->HitTestTextPosition(caretPos, caretAtEnd && !text_.empty() ? TRUE : FALSE, &caretX, &caretY,
@@ -2970,11 +2969,11 @@ void TextBlock::Render(DeviceResources &deviceResources)
         cachedTextLayout_->GetLineMetrics(nullptr, 0, &lineCount);
         if (lineCount > 0)
         {
-            std::vector<DWRITE_LINE_METRICS> lines(lineCount);
+            std::vector<CORETEXT_LINE_METRICS> lines(lineCount);
             if (SUCCEEDED(cachedTextLayout_->GetLineMetrics(lines.data(), lineCount, &lineCount)))
             {
                 float lineTop = 0.0f;
-                for (const DWRITE_LINE_METRICS &line : lines)
+                for (const CORETEXT_LINE_METRICS &line : lines)
                 {
                     baseline = line.baseline;
                     if (caretY < lineTop + line.height - 0.5f)
@@ -2986,15 +2985,15 @@ void TextBlock::Render(DeviceResources &deviceResources)
             }
         }
         const float top = originY + caretY + baseline + fontSize_ * 0.12f - barHeight;
-        if (ID2D1SolidColorBrush *caretBrush = deviceResources.GetSolidColorBrush(caretColor_))
+        if (QuartzSolidColorBrush *caretBrush = deviceResources.GetSolidColorBrush(caretColor_))
         {
-            target->FillRectangle(D2D1::RectF(left, top, left + barWidth, top + barHeight), caretBrush);
+            target->FillRectangle(Quartz::RectF(left, top, left + barWidth, top + barHeight), caretBrush);
         }
     }
 
     target->DrawTextLayout(
-        D2D1::Point2F(originX, originY), cachedTextLayout_.Get(), brush,
-        static_cast<D2D1_DRAW_TEXT_OPTIONS>(D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT));
+        Quartz::Point2F(originX, originY), cachedTextLayout_.Get(), brush,
+        static_cast<QUARTZ_DRAW_TEXT_OPTIONS>(QUARTZ_DRAW_TEXT_OPTIONS_CLIP | QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT));
 }
 
 Spacer::Spacer(float height) : height_(height)

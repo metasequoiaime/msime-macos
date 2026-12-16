@@ -26,6 +26,11 @@ class CandidatePresenter
     void SetPinnedCardOrigin(const POINT *origin);
 
   private:
+    // macOS：渲染目标只在宿主的 WM_PAINT（drawRect:）期间出图。Present() 在 WM_PAINT 之外调用时让宿主立刻
+    // 重画（WindowPlatform::PaintHostNow），重画时的 WM_PAINT 再经 Present() 走到这里真正画这一帧。
+    void RenderFrame();
+    int paintDepth_ = 0;
+    bool presentEmptyFrame_ = false;
     CandidatePresenter();
     ~CandidatePresenter();
     CandidatePresenter(const CandidatePresenter &) = delete;

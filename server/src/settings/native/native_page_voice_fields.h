@@ -152,11 +152,11 @@ class PlainButton : public msimeui::Visual
         // Border-box height; 0 derives it from the line height (lineHeight in font).
         float height = 0.0f;
         float radius = 5.0f;
-        D2D1_COLOR_F (*fill)(const Palette &) = nullptr;
-        D2D1_COLOR_F (*hoverFill)(const Palette &) = nullptr;
-        D2D1_COLOR_F (*border)(const Palette &) = nullptr;
-        D2D1_COLOR_F (*text)(const Palette &) = nullptr;
-        D2D1_COLOR_F (*hoverText)(const Palette &) = nullptr;
+        QUARTZ_COLOR_F (*fill)(const Palette &) = nullptr;
+        QUARTZ_COLOR_F (*hoverFill)(const Palette &) = nullptr;
+        QUARTZ_COLOR_F (*border)(const Palette &) = nullptr;
+        QUARTZ_COLOR_F (*text)(const Palette &) = nullptr;
+        QUARTZ_COLOR_F (*hoverText)(const Palette &) = nullptr;
         float disabledOpacity = 0.65f;
     };
 

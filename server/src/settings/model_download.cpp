@@ -1,11 +1,11 @@
 #include "model_download.h"
 
-#include "utils/network_proxy.h"
+#include "platform/mac/crypto.h"
+#include "platform/mac/file_dialog.h"
+#include "platform/mac/string_convert.h"
+#include "utils/http_client.h"
 
 #include <Windows.h>
-#include <ShObjIdl.h>
-#include <bcrypt.h>
-#include <winhttp.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -16,8 +16,6 @@
 #include <thread>
 #include <vector>
 
-#pragma comment(lib, "bcrypt.lib")
-#pragma comment(lib, "winhttp.lib")
 
 namespace model_download
 {
@@ -25,50 +23,29 @@ namespace model_download
 namespace
 {
 
+// macOS：BCrypt 的 SHA-256 换成 CommonCrypto（platform/mac/crypto.h），分块读法不变。
 std::string Sha256Hex(const std::filesystem::path &file)
 {
     std::ifstream input(file, std::ios::binary);
     if (!input)
         return {};
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
-        return {};
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    std::string hex;
-    if (BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) == 0)
+    msime::mac::crypto::Sha256Stream hash;
+    std::vector<char> buffer(1 << 20);
+    while (input)
     {
-        bool ok = true;
-        std::vector<char> buffer(1 << 20);
-        while (ok && input)
-        {
-            input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-            const std::streamsize read = input.gcount();
-            if (read > 0)
-                ok = BCryptHashData(hash, reinterpret_cast<PUCHAR>(buffer.data()), static_cast<ULONG>(read), 0) == 0;
-        }
-        unsigned char digest[32] = {};
-        if (ok && input.eof() && BCryptFinishHash(hash, digest, sizeof(digest), 0) == 0)
-        {
-            static constexpr char kDigits[] = "0123456789abcdef";
-            for (const unsigned char byte : digest)
-            {
-                hex.push_back(kDigits[byte >> 4]);
-                hex.push_back(kDigits[byte & 0x0f]);
-            }
-        }
-        BCryptDestroyHash(hash);
+        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const std::streamsize read = input.gcount();
+        if (read > 0)
+            hash.Update(buffer.data(), static_cast<size_t>(read));
     }
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    return hex;
+    if (!input.eof())
+        return {};
+    return msime::mac::crypto::ToHex(hash.Finish());
 }
 
 std::string Utf8FromWide(const wchar_t *wide)
 {
-    const int bytes = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
-    std::string narrow(bytes > 0 ? static_cast<size_t>(bytes) - 1 : 0, '\0');
-    if (bytes > 1)
-        WideCharToMultiByte(CP_UTF8, 0, wide, -1, narrow.data(), bytes, nullptr, nullptr);
-    return narrow;
+    return msime::text::WideToUtf8(wide);
 }
 
 bool IsBusy(bool downloading, bool importing)
@@ -144,89 +121,45 @@ void ModelDownloader::DownloadThread()
         return;
     }
 
-    HINTERNET session = NetworkProxy::OpenWinHttpSession(L"MetasequoiaImeServer/1.0");
-    if (session == nullptr)
-    {
-        SetState(State::Error, 0, "无法初始化网络");
-        return;
-    }
-    WinHttpSetTimeouts(session, 30000, 30000, 30000, 0);
-    HINTERNET connection = WinHttpConnect(session, spec_.host, INTERNET_DEFAULT_HTTPS_PORT, 0);
-    HINTERNET request = nullptr;
-    if (connection != nullptr)
-    {
-        request = WinHttpOpenRequest(connection, L"GET", spec_.path, nullptr, WINHTTP_NO_REFERER,
-                                     WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-        if (request != nullptr)
-        {
-            // release 资产经 302 跳到 CDN。
-            DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-            WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-        }
-    }
-    bool ok = connection != nullptr && request != nullptr &&
-              WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-              WinHttpReceiveResponse(request, nullptr);
-    DWORD status = 0;
-    DWORD status_size = sizeof(status);
-    if (ok)
-    {
-        WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX);
-        ok = status == HTTP_STATUS_OK;
-    }
-
-    std::ofstream out;
-    if (ok)
-    {
-        out.open(PartFile(), std::ios::binary | std::ios::trunc);
-        ok = static_cast<bool>(out);
-    }
-
+    // macOS：WinHTTP（30s 连接 / 发送 / 接收超时、总时长不限、跟随 302 到 CDN）换成 libcurl
+    // （utils/http_client.h，代理同 NetworkProxy）。
+    std::ofstream out(PartFile(), std::ios::binary | std::ios::trunc);
+    bool ok = static_cast<bool>(out);
     long long received = 0;
-    std::vector<char> buffer;
-    while (ok)
+    long status = 0;
+    if (ok)
     {
-        DWORD available = 0;
-        if (!WinHttpQueryDataAvailable(request, &available))
-        {
-            ok = false;
-            break;
-        }
-        if (available == 0)
-            break;
-        buffer.resize(available);
-        DWORD read = 0;
-        if (!WinHttpReadData(request, buffer.data(), available, &read) || read == 0)
-        {
-            ok = false;
-            break;
-        }
-        out.write(buffer.data(), static_cast<std::streamsize>(read));
-        if (!out)
-        {
-            ok = false;
-            break;
-        }
-        received += read;
-        if (received > spec_.size)
-        {
-            ok = false;
-            break;
-        }
-        // 总长是钉死的，进度不必依赖响应是否声明 Content-Length。
-        SetState(State::Downloading, static_cast<int>((std::min)(100LL, received * 100LL / spec_.size)), {});
+        HttpClient::Request request;
+        request.url = "https://" + Utf8FromWide(spec_.host) + Utf8FromWide(spec_.path);
+        request.connect_timeout_ms = 30000;
+        request.receive_timeout_ms = 30000;
+        request.total_timeout_ms = 0;
+        request.follow_redirects = true;
+        bool write_failed = false;
+        const HttpClient::Response response =
+            HttpClient::PerformStreaming(request, [&](const char *data, std::size_t size, long long) {
+                out.write(data, static_cast<std::streamsize>(size));
+                if (!out)
+                {
+                    write_failed = true;
+                    return false;
+                }
+                received += static_cast<long long>(size);
+                if (received > spec_.size)
+                    return false;
+                // 总长是钉死的，进度不必依赖响应是否声明 Content-Length。
+                SetState(State::Downloading, static_cast<int>((std::min)(100LL, received * 100LL / spec_.size)),
+                         {});
+                return true;
+            });
+        status = response.status;
+        ok = response.transport_ok && status == 200 && !write_failed && received <= spec_.size;
     }
-    if (request != nullptr)
-        WinHttpCloseHandle(request);
-    if (connection != nullptr)
-        WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
     out.close();
 
     if (!ok)
     {
-        Fail(status != 0 && status != HTTP_STATUS_OK ? "下载响应异常" : "下载中断");
+        Fail(status != 0 && status != 200 ? "下载响应异常" : "下载中断");
         return;
     }
     InstallPart(false);
@@ -341,36 +274,17 @@ bool ModelDownloader::Import(const std::filesystem::path &source)
     return true;
 }
 
-std::filesystem::path ModelDownloader::PromptForFile(HWND owner) const
+std::filesystem::path ModelDownloader::PromptForFile(HWND /*owner*/) const
 {
-    // 设置窗口的 UI 线程启动时已初始化过 STA，这里的 CoInitializeEx 只是配平引用计数。
-    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    std::filesystem::path selected;
-    IFileOpenDialog *dialog = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
-    {
-        const COMDLG_FILTERSPEC filters[] = {{spec_.filter, spec_.pattern}, {L"所有文件", L"*.*"}};
-        dialog->SetFileTypes(ARRAYSIZE(filters), filters);
-        dialog->SetTitle(spec_.prompt);
-        DWORD options = 0;
-        if (SUCCEEDED(dialog->GetOptions(&options)))
-            dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
-        IShellItem *item = nullptr;
-        if (SUCCEEDED(dialog->Show(owner)) && SUCCEEDED(dialog->GetResult(&item)))
-        {
-            PWSTR path = nullptr;
-            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-            {
-                selected = path;
-                CoTaskMemFree(path);
-            }
-            item->Release();
-        }
-        dialog->Release();
-    }
-    if (SUCCEEDED(init))
-        CoUninitialize();
-    return selected;
+    // macOS：IFileOpenDialog 换成 NSOpenPanel（platform/mac/file_dialog.h）。spec_.pattern 形如
+    // "*.lm"，取出扩展名作为文件类型过滤；参考实现另有一项「所有文件」，NSOpenPanel 不设过滤即可，
+    // 这里按 spec 的类型过滤（用户仍可在面板里切到别的文件夹）。
+    std::vector<std::string> extensions;
+    const std::string pattern = Utf8FromWide(spec_.pattern);
+    const size_t dot = pattern.rfind('.');
+    if (dot != std::string::npos && dot + 1 < pattern.size() && pattern.find('*', dot) == std::string::npos)
+        extensions.push_back(pattern.substr(dot + 1));
+    return msime::mac::PromptOpenFile(Utf8FromWide(spec_.prompt), extensions);
 }
 
 bool ModelDownloader::Delete()

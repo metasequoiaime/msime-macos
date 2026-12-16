@@ -19,13 +19,13 @@ namespace
 // A solid triangle pointing at the leading ("◀") or trailing ("▶") side, centred in box. Each
 // corner is cut roundness along both of its edges and joined by a curve through the corner, so
 // the shape is one fill: a translucent (disabled) brush shows no darker overlap anywhere.
-void RenderTriangle(ID2D1RenderTarget *target, const RectF &box, bool previous, float glyphSize, float roundness,
-                    ID2D1SolidColorBrush *brush)
+void RenderTriangle(QuartzRenderTarget *target, const RectF &box, bool previous, float glyphSize, float roundness,
+                    QuartzSolidColorBrush *brush)
 {
-    ComPtr<ID2D1Factory> factory;
+    AppleRef<QuartzFactory> factory;
     target->GetFactory(factory.GetAddressOf());
-    ComPtr<ID2D1PathGeometry> geometry;
-    ComPtr<ID2D1GeometrySink> sink;
+    AppleRef<QuartzPathGeometry> geometry;
+    AppleRef<QuartzGeometrySink> sink;
     if (!factory || FAILED(factory->CreatePathGeometry(geometry.GetAddressOf())) ||
         FAILED(geometry->Open(sink.GetAddressOf())))
     {
@@ -37,25 +37,25 @@ void RenderTriangle(ID2D1RenderTarget *target, const RectF &box, bool previous, 
     const float cy = box.y + box.height * 0.5f;
     const float tipX = previous ? cx - width * 0.5f : cx + width * 0.5f;
     const float baseX = previous ? cx + width * 0.5f : cx - width * 0.5f;
-    const D2D1_POINT_2F corners[3] = {D2D1::Point2F(tipX, cy), D2D1::Point2F(baseX, cy - height * 0.5f),
-                                      D2D1::Point2F(baseX, cy + height * 0.5f)};
+    const QUARTZ_POINT_2F corners[3] = {Quartz::Point2F(tipX, cy), Quartz::Point2F(baseX, cy - height * 0.5f),
+                                      Quartz::Point2F(baseX, cy + height * 0.5f)};
     // Half the shortest edge at most, so neighbouring cuts never cross.
     const float radius = std::clamp(roundness, 0.0f, height * 0.5f);
-    const auto toward = [radius](D2D1_POINT_2F from, D2D1_POINT_2F to) {
+    const auto toward = [radius](QUARTZ_POINT_2F from, QUARTZ_POINT_2F to) {
         const float dx = to.x - from.x;
         const float dy = to.y - from.y;
         const float length = std::sqrt(dx * dx + dy * dy);
         const float t = length > 0.0f ? radius / length : 0.0f;
-        return D2D1::Point2F(from.x + dx * t, from.y + dy * t);
+        return Quartz::Point2F(from.x + dx * t, from.y + dy * t);
     };
-    sink->BeginFigure(toward(corners[0], corners[1]), D2D1_FIGURE_BEGIN_FILLED);
+    sink->BeginFigure(toward(corners[0], corners[1]), QUARTZ_FIGURE_BEGIN_FILLED);
     for (int i = 1; i <= 3; ++i)
     {
-        const D2D1_POINT_2F corner = corners[i % 3];
+        const QUARTZ_POINT_2F corner = corners[i % 3];
         sink->AddLine(toward(corner, corners[i - 1]));
-        sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(corner, toward(corner, corners[(i + 1) % 3])));
+        sink->AddQuadraticBezier(Quartz::QuadraticBezierSegment(corner, toward(corner, corners[(i + 1) % 3])));
     }
-    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->EndFigure(QUARTZ_FIGURE_END_CLOSED);
     if (SUCCEEDED(sink->Close()))
     {
         target->FillGeometry(geometry.Get(), brush);
@@ -155,7 +155,7 @@ void PagerArrows::Arrange(const RectF &finalRect)
 
 void PagerArrows::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target || bounds_.width <= 0.0f || bounds_.height <= 0.0f)
     {
         return;
@@ -169,7 +169,7 @@ void PagerArrows::Render(DeviceResources &deviceResources)
                                appearance_.dividerWidth, previous.height};
         if (divider.x >= bounds_.x - 0.5f)
         {
-            FillRoundedRect(deviceResources, divider, 0.0f, appearance_.dividerColor, D2D1::ColorF(0, 0.0f), 0.0f);
+            FillRoundedRect(deviceResources, divider, 0.0f, appearance_.dividerColor, Quartz::ColorF(0, 0.0f), 0.0f);
         }
     }
 
@@ -179,11 +179,11 @@ void PagerArrows::Render(DeviceResources &deviceResources)
         const bool enabled = IsPartEnabled(part);
         if (enabled && (pressed_ == part || hovered_ == part))
         {
-            const D2D1_COLOR_F fill = pressed_ == part ? appearance_.pressedFill : appearance_.hoverFill;
-            FillRoundedRect(deviceResources, box, appearance_.cornerRadius, fill, D2D1::ColorF(0, 0.0f), 0.0f);
+            const QUARTZ_COLOR_F fill = pressed_ == part ? appearance_.pressedFill : appearance_.hoverFill;
+            FillRoundedRect(deviceResources, box, appearance_.cornerRadius, fill, Quartz::ColorF(0, 0.0f), 0.0f);
         }
 
-        ID2D1SolidColorBrush *brush =
+        QuartzSolidColorBrush *brush =
             deviceResources.GetSolidColorBrush(enabled ? appearance_.glyphColor : appearance_.disabledGlyphColor);
         if (!brush)
         {
@@ -201,8 +201,8 @@ void PagerArrows::Render(DeviceResources &deviceResources)
         const float cy = box.y + box.height * 0.5f;
         const float tipX = part == Part::Previous ? cx - depth * 0.5f : cx + depth * 0.5f;
         const float tailX = part == Part::Previous ? cx + depth * 0.5f : cx - depth * 0.5f;
-        target->DrawLine(D2D1::Point2F(tailX, cy - half), D2D1::Point2F(tipX, cy), brush, appearance_.strokeWidth);
-        target->DrawLine(D2D1::Point2F(tipX, cy), D2D1::Point2F(tailX, cy + half), brush, appearance_.strokeWidth);
+        target->DrawLine(Quartz::Point2F(tailX, cy - half), Quartz::Point2F(tipX, cy), brush, appearance_.strokeWidth);
+        target->DrawLine(Quartz::Point2F(tipX, cy), Quartz::Point2F(tailX, cy + half), brush, appearance_.strokeWidth);
     }
 }
 

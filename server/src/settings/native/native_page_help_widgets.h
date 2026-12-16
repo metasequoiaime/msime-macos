@@ -95,7 +95,7 @@ class RichParagraph : public msimeui::Visual
         std::string url; // empty for plain text
     };
 
-    RichParagraph(std::vector<Run> runs, TextStyle style, std::function<D2D1_COLOR_F()> color,
+    RichParagraph(std::vector<Run> runs, TextStyle style, std::function<QUARTZ_COLOR_F()> color,
                   std::function<void(const std::string &url)> onLink);
 
     SizeF Measure(const SizeF &availableSize) override;
@@ -118,7 +118,7 @@ class RichParagraph : public msimeui::Visual
     };
     TextLayout layout_;
     std::vector<Range> links_;
-    std::function<D2D1_COLOR_F()> color_;
+    std::function<QUARTZ_COLOR_F()> color_;
     std::function<void(const std::string &)> onLink_;
     int hovered_ = -1;
     int pressed_ = -1;
@@ -211,9 +211,9 @@ UINT BackgroundJobMessage();
 void CompleteBackgroundJob(WPARAM id);
 
 // Text styles of the document pages.
-TextStyle DocStyle(float size, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL, float lineHeight = 0.0f,
+TextStyle DocStyle(float size, CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL, float lineHeight = 0.0f,
                    bool wrap = false);
-TextStyle MonoStyle(float size, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL);
+TextStyle MonoStyle(float size, CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL);
 // Label whose color follows the palette through `color`.
 std::shared_ptr<Label> MakeLabel(std::wstring text, TextStyle style, TextRole role);
 // `.document-hero` content: eyebrow, title and paragraph.

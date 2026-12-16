@@ -191,7 +191,21 @@ ShuangpinCompositionBase ResolveShuangpinCompositionBase(const QueryRequest &req
 bool HasActiveQuanpinHelpcode(const QueryRequest &request)
 {
     return request.enable_quanpin_helpcode &&
-           quanpin::detect_active_helpcode_length(request.raw_input, request.raw_input_with_cases) > 0;
+           (!request.end_helpcodes.empty() ||
+            quanpin::detect_active_helpcode_length(request.raw_input, request.raw_input_with_cases) > 0);
+}
+
+// 全拼的末尾段（翻页键触发辅助码写进来的 kEndMarker + 辅码，见 QuanpinScheme::build_request）在原串里的样子；
+// 请求里没有末尾段辅码时为空。
+std::string QuanpinEndBlock(const QueryRequest &request)
+{
+    if (request.scheme != SchemeType::Quanpin || request.end_helpcodes.empty())
+    {
+        return {};
+    }
+    const std::string &typed = request.raw_input_with_syllable_helpcodes;
+    const std::size_t marker = typed.find(FanyImeMidSentenceHelpcode::kEndMarker);
+    return marker == std::string::npos ? std::string() : typed.substr(marker);
 }
 
 std::string ResolveShuangpinCloudCacheKey(const QueryRequest &request, const ShuangpinProfile &profile)
@@ -413,6 +427,46 @@ std::string BuildQuanpinAutocorrectDisplay(const QueryRequest &request)
     return letters_rewritten ? cased : base;
 }
 
+std::string BuildQuanpinDisplayFromReadingSyllables(const QueryRequest &request, const std::string &cased,
+                                                    const std::vector<std::string> &syllables)
+{
+    std::vector<size_t> boundaries;
+    size_t end = 0;
+    for (const auto &syllable : syllables)
+    {
+        if (request.raw_input.compare(end, syllable.size(), syllable) != 0)
+        {
+            return {};
+        }
+        end += syllable.size();
+        boundaries.push_back(end);
+    }
+    if (end != request.raw_input.size() || boundaries.empty())
+    {
+        return {};
+    }
+    boundaries.pop_back();
+    return RebuildQuanpinDisplayAtBoundaries(cased, boundaries);
+}
+
+std::string BuildQuanpinDisplayFromWholeFuzzyHead(const QueryRequest &request, const WordItem &head)
+{
+    const std::string &cased = request.raw_input_with_cases.empty() ? request.raw_input : request.raw_input_with_cases;
+    if (!head.fuzzy || !head.corrected_from.empty() || request.raw_input.find('\'') != std::string::npos ||
+        cased.size() != request.raw_input.size())
+    {
+        return {};
+    }
+    const auto syllables = quanpin::split_segments(head.pinyin);
+    const std::string &scheme_segmentation =
+        request.normalized_segmentation.empty() ? request.segmentation : request.normalized_segmentation;
+    if (syllables == quanpin::split_segments(scheme_segmentation))
+    {
+        return {};
+    }
+    return BuildQuanpinDisplayFromReadingSyllables(request, cased, syllables);
+}
+
 // 首选是同一串字母的另一种字面切分时（yibananzhao 由 yi'ban'an'zhao 的「一般按照」领衔，
 // fangan 由 fang'an 的「方案」领衔），预编辑跟着首选分，而不是停在方案层的最少音节切分上，
 // 否则用户看着 yi'ba'nan'zhao 选「一般按照」。只认读音字母与敲的字母逐个相同、盖住整串、
@@ -434,23 +488,7 @@ std::string BuildQuanpinDisplayFromLiteralHead(const QueryRequest &request, cons
     {
         return {};
     }
-    std::vector<size_t> boundaries;
-    size_t end = 0;
-    for (const auto &syllable : syllables)
-    {
-        if (request.raw_input.compare(end, syllable.size(), syllable) != 0)
-        {
-            return {};
-        }
-        end += syllable.size();
-        boundaries.push_back(end);
-    }
-    if (end != request.raw_input.size())
-    {
-        return {};
-    }
-    boundaries.pop_back();
-    return RebuildQuanpinDisplayAtBoundaries(cased, boundaries);
+    return BuildQuanpinDisplayFromReadingSyllables(request, cased, syllables);
 }
 
 // 合法输入上的纠错领衔时（ziazheliya 出「在这里呀」、jiuzheeyang 出「就这样」），预编辑
@@ -647,6 +685,14 @@ std::string InputSession::build_pinyin_segmentation_with_cases(bool shuangpin_ra
     }
     if (current_scheme_type() == SchemeType::Quanpin)
     {
+        // 翻页键触发辅助码写进来的末尾段：切分按去掉段的底串算，段原样接在最后。段后面又接了拼音时（段只当
+        // 分隔符）底串与原串对不上，直接显示原串。
+        const std::string end_block = QuanpinEndBlock(request());
+        if (end_block.empty() && !request().raw_input_with_syllable_helpcodes.empty())
+        {
+            return typed;
+        }
+        const std::string &quanpin_typed = end_block.empty() ? typed : request().raw_input_with_cases;
         // 容错仲裁选中的读音（句中简拼展开、槽内漏字变体）与敲的字母不逐音节相同，
         // 下面几条按首选重建显示的路径都会比对失败、退回字面切分；那时预编辑会和
         // 首选候选对不上（layout-and-unit-boundaries：切分即编辑单元）。仲裁已经把
@@ -657,7 +703,7 @@ std::string InputSession::build_pinyin_segmentation_with_cases(bool shuangpin_ra
             const std::string &fault_display = engine_.fault_segmentation_with_cases();
             if (!fault_display.empty())
             {
-                return decorate(fault_display);
+                return end_block.empty() ? decorate(fault_display) : fault_display + end_block;
             }
         }
         if (!candidates().empty())
@@ -674,22 +720,27 @@ std::string InputSession::build_pinyin_segmentation_with_cases(bool shuangpin_ra
                 }
                 if (consumed == request().raw_input.size())
                     boundaries.pop_back();
-                return RebuildQuanpinDisplayAtBoundaries(typed, boundaries);
+                return RebuildQuanpinDisplayAtBoundaries(quanpin_typed, boundaries) + end_block;
             }
         }
         if (!candidates().empty())
         {
-            std::string display = BuildQuanpinDisplayFromLiteralHead(request(), candidates().front());
+            const auto &head = candidates().front();
+            std::string display = BuildQuanpinDisplayFromWholeFuzzyHead(request(), head);
             if (display.empty())
             {
-                display = BuildQuanpinDisplayFromLeadingCorrection(request(), candidates().front());
+                display = BuildQuanpinDisplayFromLiteralHead(request(), head);
+            }
+            if (display.empty())
+            {
+                display = BuildQuanpinDisplayFromLeadingCorrection(request(), head);
             }
             if (!display.empty())
             {
-                return display;
+                return display + end_block;
             }
         }
-        return BuildQuanpinAutocorrectDisplay(request());
+        return BuildQuanpinAutocorrectDisplay(request()) + end_block;
     }
     std::string preedit =
         request().normalized_segmentation.empty() ? request().segmentation : request().normalized_segmentation;
@@ -814,6 +865,100 @@ bool InputSession::has_active_helpcode() const
     return HasActiveQuanpinHelpcode(request());
 }
 
+std::optional<std::string> InputSession::paging_helpcode_prefix(const std::string &typed)
+{
+    constexpr char kEndMarker = FanyImeMidSentenceHelpcode::kEndMarker;
+    // 大写字母开头的是 U/V/K 等本地模式，它们的字母不是拼音；串尾的 ' 说明最后一节还没开始。
+    if (dedicated_english_mode_ || local_input_mode_ != LocalInputMode::None || typed.empty() || typed.front() < 'a' ||
+        typed.front() > 'z' || typed.back() == '\'')
+    {
+        return std::nullopt;
+    }
+    const std::string lowered = LowercaseLetters(typed);
+
+    if (is_shuangpin())
+    {
+        if (direct_helpcode_enabled_)
+        {
+            // 万象式直接辅助码：各音节上的辅码删掉、整理成纯双拼再接末尾段，与引导键进入末尾辅助码同一条规则，
+            // 只是不看引导键自己的开关。
+            const auto plain = engine_.direct_helpcode_plain_prefix(typed);
+            if (!plain)
+            {
+                return std::nullopt;
+            }
+            return *plain + kEndMarker;
+        }
+        if (!shuangpin_helpcode_enabled_)
+        {
+            return std::nullopt;
+        }
+        const auto triggers = engine_.helpcode_uppercase_triggers();
+        // 末尾已经有一段末尾段时，接着敲的字母按原来的规则是它的第二码或后面的拼音，不再开新的一段。
+        bool ends_with_end_block = false;
+        FanyImeMidSentenceHelpcode::ScanBlocks(
+            typed.data(), typed.size(), triggers,
+            [&](std::size_t, std::size_t end, std::size_t, FanyImeMidSentenceHelpcode::BlockKind kind) {
+                ends_with_end_block = kind == FanyImeMidSentenceHelpcode::BlockKind::End && end == typed.size();
+            });
+        if (ends_with_end_block)
+        {
+            return std::nullopt;
+        }
+        // 末尾辅助码直接触发时，完整音节后多出来的那一键（或末尾带大写的两键）已经是辅码：单码挪进末尾段当第一码，
+        // 新敲的字母成为第二码；已经两码时不再收。
+        if (shuangpin_helpcode_direct_ && request().raw_input_with_syllable_helpcodes.empty())
+        {
+            const auto base = ResolveShuangpinCompositionBase(request(), shuangpin_profile_);
+            if (base.helpcode_length == 2)
+            {
+                return std::nullopt;
+            }
+            if (base.helpcode_length == 1)
+            {
+                const char code = lowered.back();
+                if (code < 'a' || code > 'z' ||
+                    !FanyImeMidSentenceHelpcode::AcceptsEndMarkerAt(typed.data(), typed.size() - 1, typed.size() - 1,
+                                                                    triggers))
+                {
+                    return std::nullopt;
+                }
+                return typed.substr(0, typed.size() - 1) + kEndMarker + code;
+            }
+        }
+        if (!FanyImeMidSentenceHelpcode::AcceptsEndMarkerAt(typed.data(), typed.size(), typed.size(), triggers))
+        {
+            return std::nullopt;
+        }
+        return typed + kEndMarker;
+    }
+
+    if (current_scheme_type() != SchemeType::Quanpin || !quanpin_helpcode_enabled_ ||
+        typed.find(kEndMarker) != std::string::npos)
+    {
+        return std::nullopt;
+    }
+    // 全拼没有音节键数可数，只有每一节（' 之间）都切得成完整拼音才进辅助码：简拼、半个音节时翻页后接着敲的
+    // 字母仍是拼音。末尾的大写辅码（单码）挪进末尾段当第一码；已经两码时不再收。
+    const std::size_t active = quanpin::detect_active_helpcode_length(lowered, typed);
+    if (active >= 2)
+    {
+        return std::nullopt;
+    }
+    const std::string base = active == 1 ? typed.substr(0, typed.size() - 1) : typed;
+    const std::string lowered_base = LowercaseLetters(base);
+    if (lowered_base.empty() || lowered_base.back() == '\'' || !quanpin::is_complete_pinyin_input(lowered_base))
+    {
+        return std::nullopt;
+    }
+    std::string prefix = base + kEndMarker;
+    if (active == 1)
+    {
+        prefix.push_back(lowered.back());
+    }
+    return prefix;
+}
+
 void InputSession::set_pinyin_sequence(const std::string &pinyin_sequence)
 {
     pending_pinyin_sequence_ = pinyin_sequence;
@@ -836,14 +981,14 @@ int InputSession::store_user_phrase(std::string pinyin, std::string word)
     return engine_.create_word(std::move(pinyin), std::move(word));
 }
 
-int InputSession::store_user_phrase_from_canonical_pinyin(std::string pinyin, std::string word)
+int InputSession::store_user_phrase_from_canonical_pinyin(std::string pinyin, std::string word, bool permanent)
 {
     // Both quanpin and shuangpin ultimately share the canonical quanpin
     // dictionary.  Do not feed a complete quanpin key back through the active
     // shuangpin profile a second time.
     if (!canonical_phrase_engine_)
         canonical_phrase_engine_ = std::make_unique<QuanpinEngine>(paths_);
-    return canonical_phrase_engine_->create_word_from_canonical_pinyin(std::move(pinyin), std::move(word));
+    return canonical_phrase_engine_->create_word_from_canonical_pinyin(std::move(pinyin), std::move(word), permanent);
 }
 
 // 整句候选（词格 CandidateSource::Generated、Google 解码器 CandidateSource::Fallback、
@@ -1127,6 +1272,9 @@ InputSession::SelectionTransition InputSession::advance_composition_after_select
 
     if (transition.continues_composition)
     {
+        // 翻页键触发辅助码的末尾段筛的是这一次的候选，选了一段之后剩下的输入不再带着它，与双拼的末尾段同一
+        // 约定：段单独记下，撤回这一段时接回剩余输入的末尾。请求里的查询串本来就不含末尾段。
+        transition.consumed_terminal_helpcode_with_cases = QuanpinEndBlock(request());
         std::string rest_raw_input = raw_input_without_helpcodes.substr(consumed_raw_length);
         std::string rest_raw_input_with_cases = raw_input_with_cases_without_helpcodes.substr(consumed_raw_length);
         remove_consumed_leading_separators(rest_raw_input, rest_raw_input_with_cases);
@@ -1138,6 +1286,11 @@ InputSession::SelectionTransition InputSession::advance_composition_after_select
         return transition;
     }
 
+    if (!request().raw_input_with_syllable_helpcodes.empty())
+    {
+        // 整串上屏：撤销时要还原的是用户敲的原串，连同末尾段（同双拼）。
+        transition.consumed_raw_input_with_cases = request().raw_input_with_syllable_helpcodes;
+    }
     transition.current_segmentation = current_segmentation;
     transition.current_segmentation_with_cases = current_segmentation_with_cases;
     return transition;
@@ -1151,7 +1304,9 @@ InputSession::CloudQueryState InputSession::get_cloud_query_state() const
     {
         state.cache_key = request().raw_input;
         state.committed_pinyin = request().raw_input;
-        state.should_query = !request().raw_input.empty();
+        state.should_query = !request().raw_input.empty() &&
+                             japanese::FirstRomajiSegment(request().raw_input).size() == request().raw_input.size() &&
+                             japanese::ConvertRomaji(request().raw_input).complete;
         state.query_text = state.should_query ? request().raw_input : std::string{};
         return state;
     }
@@ -1268,6 +1423,30 @@ bool InputSession::is_japanese() const
     return current_scheme_type() == SchemeType::JapaneseRomaji;
 }
 
+bool InputSession::zhuyin_list_open() const
+{
+    return engine_.zhuyin_list_open();
+}
+
+std::string InputSession::zhuyin_converted_text() const
+{
+    const auto *scheme = engine_.zhuyin_scheme();
+    return scheme ? scheme->converted_text() : std::string{};
+}
+
+std::string InputSession::take_zhuyin_committed()
+{
+    return engine_.take_zhuyin_committed();
+}
+
+bool InputSession::select_zhuyin_candidate(std::size_t index)
+{
+    if (!engine_.select_zhuyin_candidate(index))
+        return false;
+    update_mixed_candidates();
+    return true;
+}
+
 void InputSession::clear_pending_sequence()
 {
     pending_pinyin_sequence_.clear();
@@ -1297,6 +1476,9 @@ void InputSession::apply_pending_sequence()
         break;
     case SchemeType::JapaneseRomaji:
         engine_.replace_japanese_raw_input(raw_input, raw_input_with_cases);
+        break;
+    case SchemeType::Zhuyin:
+        engine_.replace_zhuyin_raw_input(raw_input, raw_input_with_cases);
         break;
     }
     clear_pending_sequence();

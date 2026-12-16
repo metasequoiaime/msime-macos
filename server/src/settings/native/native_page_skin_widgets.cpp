@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <iterator>
 
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace native_settings
 {
@@ -23,7 +23,7 @@ bool HitSelf(msimeui::Window *window, const msimeui::Visual &visual, const POINT
 }
 
 void DrawCentered(msimeui::DeviceResources &dr, const std::wstring &text, const TextStyle &style, const RectF &box,
-                  const D2D1_COLOR_F &color)
+                  const QUARTZ_COLOR_F &color)
 {
     TextLayout layout;
     layout.Set(text, style);
@@ -34,22 +34,22 @@ void DrawCentered(msimeui::DeviceResources &dr, const std::wstring &text, const 
 
 bool PushRoundedClipLayer(msimeui::DeviceResources &dr, const RectF &rect, float radius)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target)
         return false;
-    ComPtr<ID2D1Factory> factory;
+    AppleRef<QuartzFactory> factory;
     target->GetFactory(factory.GetAddressOf());
-    ComPtr<ID2D1RoundedRectangleGeometry> geometry;
-    ComPtr<ID2D1Layer> layer;
+    AppleRef<QuartzRoundedRectangleGeometry> geometry;
+    AppleRef<QuartzLayer> layer;
     if (!factory ||
-        FAILED(factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(ToD2D(rect), radius, radius),
+        FAILED(factory->CreateRoundedRectangleGeometry(Quartz::RoundedRect(ToD2D(rect), radius, radius),
                                                        geometry.GetAddressOf())) ||
         FAILED(target->CreateLayer(nullptr, layer.GetAddressOf())))
         return false;
     // A clip-only layer initialized from what is below keeps ClearType text working in it.
-    target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), geometry.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                            D2D1::IdentityMatrix(), 1.0f, nullptr,
-                                            D2D1_LAYER_OPTIONS_INITIALIZE_FOR_CLEARTYPE),
+    target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), geometry.Get(), QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                            Quartz::IdentityMatrix(), 1.0f, nullptr,
+                                            QUARTZ_LAYER_OPTIONS_INITIALIZE_FOR_CLEARTYPE),
                       layer.Get());
     return true;
 }
@@ -157,7 +157,7 @@ void ToolbarPreview::Arrange(const RectF &finalRect)
 
 void ToolbarPreview::Render(msimeui::DeviceResources &dr)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
+    QuartzRenderTarget *target = dr.GetRenderTarget();
     if (!target)
         return;
     if (look_.imageMode)
@@ -222,12 +222,12 @@ void ToolbarPreview::Render(msimeui::DeviceResources &dr)
 
 void ToolbarPreview::RenderImage(msimeui::DeviceResources &dr)
 {
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
-    ComPtr<ID2D1DeviceContext> context;
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    AppleRef<QuartzDeviceContext> context;
     target->QueryInterface(IID_PPV_ARGS(context.GetAddressOf()));
-    const auto draw = [&](ID2D1Bitmap *bitmap, const RectF &box) {
+    const auto draw = [&](QuartzBitmap *bitmap, const RectF &box) {
         if (context)
-            context->DrawBitmap(bitmap, ToD2D(box), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            context->DrawBitmap(bitmap, ToD2D(box), 1.0f, QUARTZ_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
         else
             target->DrawBitmap(bitmap, ToD2D(box));
     };
@@ -241,7 +241,7 @@ void ToolbarPreview::RenderImage(msimeui::DeviceResources &dr)
     const auto path = [&](const std::string &relative) {
         return (look_.directory / std::filesystem::u8path(relative)).lexically_normal().wstring();
     };
-    if (ID2D1Bitmap *background = PreviewFrame(dr, look_.image, look_.animated))
+    if (QuartzBitmap *background = PreviewFrame(dr, look_.image, look_.animated))
         draw(background, {x, y, look_.imageSize.width * s, look_.imageSize.height * s});
     for (const auto &slot : slots_)
     {
@@ -250,14 +250,14 @@ void ToolbarPreview::RenderImage(msimeui::DeviceResources &dr)
                            static_cast<float>(slot.widthDip) * s, static_cast<float>(slot.heightDip) * s};
         if (!slot.background.empty())
         {
-            if (ID2D1Bitmap *plate = PreviewFrame(dr, path(slot.background), look_.animated))
+            if (QuartzBitmap *plate = PreviewFrame(dr, path(slot.background), look_.animated))
                 draw(plate, box);
         }
         if (!slot.image.empty())
         {
             // Fitted into the box keeping its aspect, as the toolbar's Uniform stretch does.
-            D2D1_SIZE_F size{};
-            ID2D1Bitmap *bitmap = PreviewFrame(dr, path(slot.image), look_.animated, &size);
+            QUARTZ_SIZE_F size{};
+            QuartzBitmap *bitmap = PreviewFrame(dr, path(slot.image), look_.animated, &size);
             if (bitmap && size.width > 0.0f && size.height > 0.0f)
             {
                 const float fit = std::min(box.width / size.width, box.height / size.height);
@@ -286,7 +286,7 @@ void ToolbarPreview::RenderImage(msimeui::DeviceResources &dr)
 // ---------------------------------------------------------------------------------
 // CaretStatePreview
 // ---------------------------------------------------------------------------------
-void CaretStatePreview::Set(const CandidateLook &look, const std::string &position, D2D1_COLOR_F textOverride)
+void CaretStatePreview::Set(const CandidateLook &look, const std::string &position, QUARTZ_COLOR_F textOverride)
 {
     look_ = look;
     position_ = position.empty() ? "top-left" : position;
@@ -321,7 +321,7 @@ void CaretStatePreview::Render(msimeui::DeviceResources &dr)
     const bool right = position_ == "top-right" || position_ == "bottom-right";
     const bool bottom = position_.rfind("bottom", 0) == 0;
     const float caretLeft = middle ? 65.0f : right ? 15.0f : 109.0f;
-    const D2D1_COLOR_F text = textOverride_.a > 0.0f ? textOverride_ : look_.text;
+    const QUARTZ_COLOR_F text = textOverride_.a > 0.0f ? textOverride_ : look_.text;
     TextStyle badgeStyle;
     badgeStyle.family = L"Microsoft YaHei UI";
     badgeStyle.size = 20.0f;
@@ -444,17 +444,17 @@ Band::Band(VisualPtr child, Thickness padding) : msimeui::Container(std::move(ch
 {
 }
 
-void Band::SetBackground(std::function<D2D1_COLOR_F()> background)
+void Band::SetBackground(std::function<QUARTZ_COLOR_F()> background)
 {
     background_ = std::move(background);
 }
 
-void Band::SetTopRule(std::function<D2D1_COLOR_F()> color)
+void Band::SetTopRule(std::function<QUARTZ_COLOR_F()> color)
 {
     topRule_ = std::move(color);
 }
 
-void Band::SetBottomRule(std::function<D2D1_COLOR_F()> color)
+void Band::SetBottomRule(std::function<QUARTZ_COLOR_F()> color)
 {
     bottomRule_ = std::move(color);
 }
@@ -632,7 +632,7 @@ TextStyle AccentStyle()
     return style;
 }
 
-D2D1_COLOR_F Brightness(D2D1_COLOR_F color, float factor)
+QUARTZ_COLOR_F Brightness(QUARTZ_COLOR_F color, float factor)
 {
     color.r = std::min(color.r * factor, 1.0f);
     color.g = std::min(color.g * factor, 1.0f);
@@ -665,7 +665,7 @@ void AccentButton::Render(msimeui::DeviceResources &dr)
 {
     const Palette &p = CurrentPalette();
     RectF box = bounds_;
-    D2D1_COLOR_F fill = p.accent;
+    QUARTZ_COLOR_F fill = p.accent;
     if (pressed_ && hovered_)
     {
         box.y += 1.0f;
@@ -764,13 +764,13 @@ void PreviewImage::Render(msimeui::DeviceResources &dr)
     // box-shadow: 0 10px 28px
     const msimeui::ShadowPass pass = {14.0f, shadowAlpha_, 0.0f, 10.0f};
     shadow_.Render(dr.GetRenderTarget(), box, radius_, &pass, 1);
-    ID2D1Bitmap *bitmap = CachedBitmap(dr, path_);
+    QuartzBitmap *bitmap = CachedBitmap(dr, path_);
     if (!bitmap)
         return;
     const bool clipped = PushRoundedClipLayer(dr, box, radius_);
-    ComPtr<ID2D1DeviceContext> context;
+    AppleRef<QuartzDeviceContext> context;
     if (SUCCEEDED(dr.GetRenderTarget()->QueryInterface(IID_PPV_ARGS(context.GetAddressOf()))))
-        context->DrawBitmap(bitmap, ToD2D(box), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        context->DrawBitmap(bitmap, ToD2D(box), 1.0f, QUARTZ_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
     else
         dr.GetRenderTarget()->DrawBitmap(bitmap, ToD2D(box));
     if (clipped)

@@ -5,7 +5,10 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <vector>
 #include <windows.h>
+
+#include "platform/mac/string_convert.h"
 
 namespace
 {
@@ -63,4 +66,18 @@ int wmain(int argc, wchar_t **argv)
         std::cerr << "user dictionary replay failed with an unknown error\n";
         return 1;
     }
+}
+
+// macOS：没有 wmain。参数按 UTF-8 收进来，转成宽字符串后交给上面原样保留的 wmain。
+int main(int argc, char **argv)
+{
+    std::vector<std::wstring> storage;
+    storage.reserve(static_cast<size_t>(argc));
+    for (int i = 0; i < argc; ++i)
+        storage.push_back(msime::text::Utf8ToWide(argv[i] ? argv[i] : ""));
+    std::vector<wchar_t *> wide_argv;
+    for (auto &arg : storage)
+        wide_argv.push_back(arg.data());
+    wide_argv.push_back(nullptr);
+    return wmain(argc, wide_argv.data());
 }

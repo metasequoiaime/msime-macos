@@ -2,12 +2,13 @@
 #include "msimeui/ImageMask.h"
 
 #include "msimeui/AnimatedImage.h"
+#include "mac/HostInternal.h"
 
 #include <algorithm>
 #include <optional>
 #include <utility>
-#include <wincodec.h>
-#include <wrl/client.h>
+#include "msimeui/apple/ImageIODecoding.h"
+#include "msimeui/apple/AppleRef.h"
 
 namespace msimeui
 {
@@ -73,13 +74,13 @@ std::vector<RECT> AlphaMaskRects(const BYTE *pixels, UINT width, UINT height, UI
 
 HRGN CreateAlphaMaskRegion(const std::wstring &filePath, UINT width, UINT height, BYTE threshold)
 {
-    using Microsoft::WRL::ComPtr;
+    using msimeui::apple::AppleRef;
     if (filePath.empty() || width == 0 || height == 0)
     {
         return nullptr;
     }
-    ComPtr<IWICImagingFactory> factory;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+    AppleRef<ImageIOImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_ImageIOImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(factory.GetAddressOf()))))
     {
         return nullptr;
@@ -101,13 +102,13 @@ HRGN CreateAlphaMaskRegion(const std::wstring &filePath, UINT width, UINT height
             coverage[alpha] = (std::max)(coverage[alpha], pixels[alpha]);
         }
     }
-    ComPtr<IWICBitmap> source;
-    ComPtr<IWICBitmapScaler> scaler;
-    if (FAILED(factory->CreateBitmapFromMemory(image->Width(), image->Height(), GUID_WICPixelFormat32bppPBGRA,
+    AppleRef<ImageIOBitmap> source;
+    AppleRef<ImageIOBitmapScaler> scaler;
+    if (FAILED(factory->CreateBitmapFromMemory(image->Width(), image->Height(), ImageIOPixelFormat32bppPBGRA,
                                                sourceStride, static_cast<UINT>(coverage.size()), coverage.data(),
                                                source.GetAddressOf())) ||
         FAILED(factory->CreateBitmapScaler(scaler.GetAddressOf())) ||
-        FAILED(scaler->Initialize(source.Get(), width, height, WICBitmapInterpolationModeFant)))
+        FAILED(scaler->Initialize(source.Get(), width, height, ImageIOBitmapInterpolationModeFant)))
     {
         return nullptr;
     }
@@ -122,14 +123,7 @@ HRGN CreateAlphaMaskRegion(const std::wstring &filePath, UINT width, UINT height
     {
         return nullptr;
     }
-    std::vector<BYTE> buffer(sizeof(RGNDATAHEADER) + rects.size() * sizeof(RECT));
-    auto *data = reinterpret_cast<RGNDATA *>(buffer.data());
-    data->rdh.dwSize = sizeof(RGNDATAHEADER);
-    data->rdh.iType = RDH_RECTANGLES;
-    data->rdh.nCount = static_cast<DWORD>(rects.size());
-    data->rdh.nRgnSize = static_cast<DWORD>(rects.size() * sizeof(RECT));
-    data->rdh.rcBound = {0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
-    std::copy(rects.begin(), rects.end(), reinterpret_cast<RECT *>(data->Buffer));
-    return ExtCreateRegion(nullptr, static_cast<DWORD>(buffer.size()), data);
+    // Win32 用 ExtCreateRegion 从 RGNDATA 建区域；macOS 上是 msimeui 宿主窗口认的矩形集合区域。
+    return mac::CreateRegionFromRects(rects);
 }
 } // namespace msimeui

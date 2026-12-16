@@ -58,7 +58,7 @@ vendor/        opencc、cpp-pinyin（第三方，不改）
 third_party/   header-only 依赖：fmt、spdlog、toml++、nlohmann-json
 platform/winshim/  Win32 头替身（windows.h 等）。只给本仓自己的目标用
 platform/mac/      macOS 平台工具（ObjC++ 实现、C++ 接口）
-ui/            msimeui：参考实现 ui/ 的 macOS 版（D2D/DWrite/WIC 在 CoreGraphics/CoreText/ImageIO 上的实现）
+ui/            msimeui：参考实现 ui/ 的 macOS 版，绘图层在 CoreGraphics/CoreText/ImageIO 上（ui/include/msimeui/apple/）
 server/src/    参考实现 server/src 的移植，目录结构保持一致
 server/tests/  参考实现 server/tests 中可移植部分
 macos/         IMK 前端（参考实现 windows/src 的对应物）+ 输入法 app 入口、Info.plist、bundle 组装
@@ -84,7 +84,30 @@ scripts/       构建、安装、打包脚本
 
 **多人并行时**：每人只改自己负责的目录和 CMake 片段；需要别的模块配合的改动，写进 `docs/porting-log.md` 自己那一节（只追加），不要直接改别人的文件。公共头文件的签名尽量保持和参考实现一致；必须改签名时（比如去掉 `HWND` 参数）在 porting-log 里写清楚。每人用自己的构建目录 `build-<模块名>`，避免 ninja 锁冲突。
 
-## winshim 的边界
+## 命名：全仓 Mac 风格
+
+用户要求：除了业务逻辑里本来就有的名字，本仓**不出现 Windows / Win32 风格的名字**（类型、句柄、常量、头文件名）。下面的 winshim 是第一阶段的过渡层，第一阶段收尾时做一次全仓机械改名（`scripts/mac-naming-rename.py`），此后 winshim 目录与 `windows.h` 不再存在，第二阶段从参考实现复制的代码也先过这个脚本。在此之前新写的代码不要再新增 Win32 名字的替身，能直接写成 macOS 原生实现的就直接写。
+
+改名规则（脚本按此实现，最终表格以脚本为准）：
+
+| Win32 | Mac 风格 |
+|---|---|
+| `<windows.h>`、`<Windows.h>` | `"platform/mac/MacTypes+Compat.h"` 一类的本仓头（名字随脚本定） |
+| `BYTE/WORD/DWORD/UINT/INT/LONG/ULONG/DWORD64/UINT_PTR/LONG_PTR/SIZE_T` 等 | `std::uint8_t/std::uint16_t/std::uint32_t/unsigned/int/std::int32_t/…/std::uintptr_t/std::intptr_t/std::size_t` |
+| `BOOL/TRUE/FALSE` | `bool/true/false` |
+| `WCHAR/LPCWSTR/LPWSTR/PWSTR` | `wchar_t/const wchar_t */wchar_t *` |
+| `HWND` | `NativeWindowRef`（不透明的 NSWindow 引用） |
+| `POINT/SIZE/RECT` | `ScreenPoint/ScreenSize/ScreenRect`（整数，字段名不变：`x/y`、`cx/cy`、`left/top/right/bottom`） |
+| `WPARAM/LPARAM/LRESULT` | `EventParam/EventLParam/EventResult`（msimeui 事件参数） |
+| `HCURSOR` / `IDC_*` | `CursorKind` 枚举（映射到 NSCursor） |
+| `HRESULT/S_OK/S_FALSE/E_*`、`SUCCEEDED/FAILED` | `OSStatus/noErr/kMsimeStatusFalse/kMsimeErr*`、`MSIME_SUCCEEDED/MSIME_FAILED`（负数为失败，语义同 HRESULT） |
+| `VK_*` | `kKey*`（`KeyCode::kKeyReturn` 等；**数值保持参考实现的逻辑键值**，不是 Carbon `kVK_*`，前端入口负责把 `kVK_*` 翻译过来） |
+| `WM_*`、`MK_*` | msimeui 事件枚举 / `kMouseButton*` 标志 |
+| `MAX_PATH`、`ARRAYSIZE`、`LOWORD/HIWORD` 等宏 | 标准 C++ 写法（`std::size(...)`、位运算） |
+
+`FanyIme*` 协议结构、`event_listener` 等业务命名属于参考实现的业务逻辑，**不改**。
+
+## winshim 的边界（第一阶段过渡）
 
 `platform/winshim/windows.h` 按文件拆分：
 
@@ -94,7 +117,16 @@ scripts/       构建、安装、打包脚本
 
 只有当语义能**精确**对上时才在 winshim 里实现一个 Win32 函数（例如 `MultiByteToWideChar(CP_UTF8, …)`、`GetTickCount64`、`Sleep`）。语义对不上的（注册表、命名管道、`SendInput`、`CreateProcess`、DPAPI……）在调用点改写成 macOS 实现，并保留参考实现的注释说明原意。
 
-D2D / DWrite / WIC 例外：为了让 msimeui 与各个 presenter 的绘制和排版代码可以原样搬过来、细节完全对齐，`ui/compat/` 提供 `d2d1.h`、`dwrite.h`、`wincodec.h`、`wrl/client.h` 等头，**在 CoreGraphics / CoreText / ImageIO 上真正实现**参考实现用到的那部分接口（引用计数的 COM 风格对象，`Microsoft::WRL::ComPtr`）。
+图形层例外（方案 A）：为了让 msimeui 与各个 presenter 的绘制和排版代码可以逐行对照参考实现搬过来、细节完全对齐，`ui/include/msimeui/apple/` 提供一套**接口形状、方法名与参考实现所用的 2D 绘图/排版/图片解码接口一致**、但**名字全部是 Apple 图形栈**的 C++ 接口，底层真正由 CoreGraphics（Quartz 2D）、CoreText、ImageIO 实现：
+
+| 头文件 | 底层 | 类型命名 |
+|---|---|---|
+| `QuartzGraphics.h` | CoreGraphics | `QuartzRenderTarget`、`QuartzSolidColorBrush`、`QuartzPathGeometry`、`QUARTZ_COLOR_F`、`Quartz::ColorF` … |
+| `CoreTextLayout.h` | CoreText | `CoreTextFactory`、`CoreTextFormat`、`CoreTextLayout`、`CORETEXT_FONT_WEIGHT_NORMAL` … |
+| `ImageIODecoding.h` | ImageIO | `ImageIOImagingFactory`、`ImageIOBitmapDecoder` … |
+| `AppleRef.h` | 引用计数 | `msimeui::apple::AppleRef<T>` |
+
+本仓任何地方都不出现 D2D / DWrite / WIC / WRL 的名字和头文件名。从参考实现复制过来的绘制代码先用 `scripts/apple-graphics-rename.py` 机械改名（`ID2D1Xxx`→`QuartzXxx`、`D2D1_`→`QUARTZ_`、`D2D1::`→`Quartz::`、`IDWriteXxx`→`CoreTextXxx`、`DWRITE_`→`CORETEXT_`、`IWICXxx`/`WICXxx`→`ImageIOXxx`、`ComPtr`→`AppleRef`，以及对应的 include），再处理剩下的平台差异。
 
 ## macOS 平台约定
 

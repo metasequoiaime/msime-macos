@@ -697,7 +697,7 @@ bool Reader::ExtractStored(const Entry &entry, std::ostream *output, std::string
     std::array<char, kCopyBufferSize> buffer{};
     while (remaining > 0)
     {
-        const std::size_t amount = static_cast<std::size_t>((std::min)(remaining, kCopyBufferSize));
+        const std::size_t amount = static_cast<std::size_t>((std::min)(remaining, static_cast<std::uint64_t>(kCopyBufferSize)));
         if (!ReadAt(data_offset, buffer.data(), amount, error))
             return false;
         data_offset += amount;
@@ -757,7 +757,7 @@ bool Reader::ExtractDeflated(const Entry &entry, std::ostream *output, std::stri
                 error = "ZIP 压缩数据已截断";
                 return false;
             }
-            const std::size_t amount = static_cast<std::size_t>((std::min)(remaining, input.size()));
+            const std::size_t amount = static_cast<std::size_t>((std::min)(remaining, static_cast<std::uint64_t>(input.size())));
             if (!ReadAt(data_offset, input.data(), amount, error))
                 return false;
             data_offset += amount;

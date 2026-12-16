@@ -7,7 +7,11 @@
 #include <system_error>
 #include <vector>
 #include "defines/defines.h"
-#include "ipc/ipc.h"
+#include "platform/mac/aux_channel.h"
+#include "platform/mac/main_thread.h"
+
+#include <memory>
+#include <mutex>
 
 using namespace ime_config_detail;
 
@@ -78,69 +82,57 @@ bool WriteConfiguredValue(const std::string &section, const std::string &key, co
 
 namespace
 {
-HWND FindImeServerCandidateWindow()
+// macOS：参考实现先 FindWindowW 找候选窗、比对进程号决定走 PostMessage 还是 Aux 管道。这里
+// 「同进程」由是否注册了接收函数判断（只有输入法进程里的 window 模块会注册）。
+std::mutex g_sink_mutex;
+std::shared_ptr<std::function<void(UINT, WPARAM)>> g_sink;
+
+std::shared_ptr<std::function<void(UINT, WPARAM)>> CurrentSink()
 {
-    // Candidate, tray menu, and floating toolbar share the same class. FindWindow
-    // without a title often hits the toolbar, which does not apply config.
-    if (const HWND hwnd = FindWindowW(L"metasequoiaime_windows", L"metaseuqoiaimecandwnd"))
-    {
-        return hwnd;
-    }
-    return FindWindowW(L"metasequoiaime_windows", nullptr);
+    std::lock_guard<std::mutex> lock(g_sink_mutex);
+    return g_sink;
 }
 
 bool SendAuxConfigNotification(const wchar_t *message)
 {
     // 这条通知只是「尽快处理一下」的提示，不是配置本身的载体：配置已经落在 config.toml 里，
-    // 服务端的 300ms 轮询会独立地把它捡起来。所以这里拿不到管道就直接放弃，不做重试，
-    // 让瞬时被占用的情况自然收敛到下一次轮询，而不是在客户端堆阻塞逻辑。
-    HANDLE pipe = CreateFileW(FANY_IME_AUX_NAMED_PIPE, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY &&
-        WaitNamedPipeW(FANY_IME_AUX_NAMED_PIPE, 200))
-    {
-        pipe = CreateFileW(FANY_IME_AUX_NAMED_PIPE, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    }
-    if (pipe == INVALID_HANDLE_VALUE)
-    {
-        return false;
-    }
-
-    DWORD bytesWritten = 0;
-    const DWORD byteCount = static_cast<DWORD>(wcslen(message) * sizeof(wchar_t));
-    const bool sent = WriteFile(pipe, message, byteCount, &bytesWritten, nullptr) != FALSE && bytesWritten == byteCount;
-    CloseHandle(pipe);
-    return sent;
+    // 服务端的 300ms 轮询会独立地把它捡起来。所以这里送不到就直接放弃，不做重试。
+    // 参考实现的 WaitNamedPipe(200ms) 对应这里 200ms 的发送超时。
+    return msime::mac::SendAuxMessage(message, 0.2);
 }
 } // namespace
+
+void SetImeServerWindowMessageSink(std::function<void(UINT message, WPARAM wParam)> sink)
+{
+    std::lock_guard<std::mutex> lock(g_sink_mutex);
+    if (sink)
+        g_sink = std::make_shared<std::function<void(UINT, WPARAM)>>(std::move(sink));
+    else
+        g_sink.reset();
+}
+
+bool PostImeServerWindowMessage(UINT message, WPARAM wParam)
+{
+    auto sink = CurrentSink();
+    if (!sink)
+        return false;
+    // PostMessage 的对应物：异步、在主线程（原来窗口过程所在的 UI 线程）上执行。
+    msime::mac::PostToMainThread([sink, message, wParam] { (*sink)(message, wParam); });
+    return true;
+}
 
 namespace ime_config_detail
 {
 void NotifyImeServer(UINT windowMessage, const wchar_t *auxMessage, WPARAM wParam)
 {
-    const HWND hwnd = FindImeServerCandidateWindow();
-    DWORD serverProcessId = 0;
-    if (hwnd)
+    if (PostImeServerWindowMessage(windowMessage, wParam))
     {
-        GetWindowThreadProcessId(hwnd, &serverProcessId);
-    }
-
-    if (serverProcessId == GetCurrentProcessId())
-    {
-        PostMessageW(hwnd, windowMessage, wParam, 0);
         return;
     }
 
-    // MetasequoiaImeServer runs with uiAccess while the standalone Settings
-    // process does not. Cross-process WM_USER delivery can therefore be
-    // rejected by UIPI. The session-less Aux pipe is already the supported
-    // cross-integrity control path; use it for config invalidation as well.
-    if (!SendAuxConfigNotification(auxMessage) && hwnd)
-    {
-        // Retain the old route as a best-effort fallback. The Server's periodic
-        // file watcher remains the final recovery path if both transports are
-        // temporarily unavailable during startup.
-        PostMessageW(hwnd, windowMessage, wParam, 0);
-    }
+    // 设置 app 是独立进程：经 Aux 通道（CFMessagePort）把同样的文本通知发给输入法进程。
+    // 送不到时没有别的后备，输入法进程的配置文件轮询是最终的收敛路径。
+    (void)SendAuxConfigNotification(auxMessage);
 }
 } // namespace ime_config_detail
 
@@ -161,8 +153,8 @@ void NotifyImeServerInputSchemeChanged()
 
 bool NotifyImeServerRestart()
 {
-    // No window message carries a restart, so there is no PostMessage fallback
-    // here: if the Aux pipe is unavailable the Server is not running anyway, and
+    // No window message carries a restart, so there is no in-process fallback
+    // here: if the Aux channel is unavailable the Server is not running anyway, and
     // the caller reports that instead of silently doing nothing.
     return SendAuxConfigNotification(L"RestartServer");
 }
@@ -170,7 +162,7 @@ bool NotifyImeServerRestart()
 bool NotifyImeServerStopForBackup()
 {
     // Same transport as RestartServer. Unlike a restart this is not recoverable by
-    // polling: if the pipe is unavailable the caller decides whether the Server is
+    // polling: if the channel is unavailable the caller decides whether the Server is
     // already gone or the import has to fail without writing anything.
     return SendAuxConfigNotification(L"StopServerForBackup");
 }

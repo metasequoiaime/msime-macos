@@ -1,8 +1,9 @@
 #include "tests/includes/test_framework.h"
+#include "tests/includes/mac_test_support.h"
 
 #include "src/tsf/TextLayout.h"
 
-#include <wrl/client.h>
+#include "msimeui/apple/AppleRef.h"
 
 namespace
 {
@@ -11,7 +12,7 @@ class LayoutFixture
   public:
     LayoutFixture()
     {
-        REQUIRE(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+        REQUIRE(SUCCEEDED(CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
                                               reinterpret_cast<IUnknown **>(factory.GetAddressOf()))));
         REQUIRE(layout.Initialize(factory.Get()));
     }
@@ -20,7 +21,7 @@ class LayoutFixture
     {
         LOGFONT font = {};
         font.lfHeight = -18;
-        wcscpy_s(font.lfFaceName, L"Microsoft YaHei");
+        std::wcscpy(font.lfFaceName, L"Microsoft YaHei");
         REQUIRE(layout.Layout(text, static_cast<UINT>(wcslen(text)), &font, 400.0f, 200.0f, 96.0f, 96.0f, 10.0f, 6.0f,
                               10.0f, 6.0f, FALSE));
     }
@@ -32,7 +33,7 @@ class LayoutFixture
         return rc;
     }
 
-    Microsoft::WRL::ComPtr<IDWriteFactory> factory;
+    msimeui::apple::AppleRef<CoreTextFactory> factory;
     CTextLayout layout;
 };
 } // namespace

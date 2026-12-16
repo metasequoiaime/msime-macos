@@ -1,15 +1,12 @@
 #include "event_listener.h"
 #include "engine/contracts/temporary_japanese_input.h"
 #include <Windows.h>
-#include <debugapi.h>
-#include <ioapiset.h>
 #include <string>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <utility>
 #include <unordered_map>
-#include "Ipc.h"
 #include "ipc/ai_context_policy.h"
 #include "ipc/candidate_text_policy.h"
 #include "ipc/traditional_variant_expansion_policy.h"

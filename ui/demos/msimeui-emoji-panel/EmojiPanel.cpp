@@ -1,5 +1,7 @@
 #include "EmojiPanel.h"
 
+#include "msimeui/mac/HostWindow.h"
+
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Window.h"
 
@@ -38,7 +40,7 @@ RectF CategoryRect(const RectF &bounds, size_t category)
     return {x, bounds.y + kCategoryTop, kCategoryWidths[category], kCategoryHeight};
 }
 
-void FillRect(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color, float radius = 0.0f)
+void FillRect(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color, float radius = 0.0f)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
@@ -46,48 +48,48 @@ void FillRect(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F 
     {
         return;
     }
-    const auto d2dRect = D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    const auto quartzRect = Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
     if (radius > 0.0f)
     {
-        target->FillRoundedRectangle(D2D1::RoundedRect(d2dRect, radius, radius), brush);
+        target->FillRoundedRectangle(Quartz::RoundedRect(quartzRect, radius, radius), brush);
     }
     else
     {
-        target->FillRectangle(d2dRect, brush);
+        target->FillRectangle(quartzRect, brush);
     }
 }
 
-void StrokeRect(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color, float radius, float width)
+void StrokeRect(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color, float radius, float width)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
     if (target && brush)
     {
         target->DrawRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), radius, radius),
+            Quartz::RoundedRect(Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), radius, radius),
             brush, width);
     }
 }
 
 void DrawText(DeviceResources &resources, const std::wstring &text, const RectF &rect, float size,
-              const D2D1_COLOR_F &color, const wchar_t *font = L"Segoe UI",
-              DWRITE_TEXT_ALIGNMENT alignment = DWRITE_TEXT_ALIGNMENT_LEADING,
-              DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL)
+              const QUARTZ_COLOR_F &color, const wchar_t *font = L"Segoe UI",
+              CORETEXT_TEXT_ALIGNMENT alignment = CORETEXT_TEXT_ALIGNMENT_LEADING,
+              CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL)
 {
     auto *target = resources.GetRenderTarget();
-    auto *format = resources.GetTextFormat(font, size, weight, alignment, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                                           DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *format = resources.GetTextFormat(font, size, weight, alignment, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+                                           CORETEXT_WORD_WRAPPING_NO_WRAP);
     auto *brush = resources.GetSolidColorBrush(color);
     if (target && format && brush)
     {
         target->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), format,
-                          D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush,
-                          static_cast<D2D1_DRAW_TEXT_OPTIONS>(D2D1_DRAW_TEXT_OPTIONS_CLIP |
-                                                              D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT));
+                          Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush,
+                          static_cast<QUARTZ_DRAW_TEXT_OPTIONS>(QUARTZ_DRAW_TEXT_OPTIONS_CLIP |
+                                                              QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT));
     }
 }
 
-void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color)
+void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
@@ -100,10 +102,10 @@ void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const D2D1_COL
     const float centerY = rect.y + rect.height * 0.5f;
     const float halfLength = std::min(rect.width, rect.height) * 0.19f;
     const float strokeWidth = std::max(std::min(rect.width, rect.height) * 0.055f, 1.0f);
-    target->DrawLine(D2D1::Point2F(centerX - halfLength, centerY - halfLength),
-                     D2D1::Point2F(centerX + halfLength, centerY + halfLength), brush, strokeWidth);
-    target->DrawLine(D2D1::Point2F(centerX + halfLength, centerY - halfLength),
-                     D2D1::Point2F(centerX - halfLength, centerY + halfLength), brush, strokeWidth);
+    target->DrawLine(Quartz::Point2F(centerX - halfLength, centerY - halfLength),
+                     Quartz::Point2F(centerX + halfLength, centerY + halfLength), brush, strokeWidth);
+    target->DrawLine(Quartz::Point2F(centerX + halfLength, centerY - halfLength),
+                     Quartz::Point2F(centerX - halfLength, centerY + halfLength), brush, strokeWidth);
 }
 
 std::wstring Lower(std::wstring value)
@@ -114,35 +116,9 @@ std::wstring Lower(std::wstring value)
 
 bool CopyToClipboard(HWND hwnd, const std::wstring &text)
 {
-    if (!OpenClipboard(hwnd))
-    {
-        return false;
-    }
-    EmptyClipboard();
-    const SIZE_T bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!memory)
-    {
-        CloseClipboard();
-        return false;
-    }
-    void *destination = GlobalLock(memory);
-    if (!destination)
-    {
-        GlobalFree(memory);
-        CloseClipboard();
-        return false;
-    }
-    memcpy(destination, text.c_str(), bytes);
-    GlobalUnlock(memory);
-    if (!SetClipboardData(CF_UNICODETEXT, memory))
-    {
-        GlobalFree(memory);
-        CloseClipboard();
-        return false;
-    }
-    CloseClipboard();
-    return true;
+    // macOS：NSPasteboard（参考实现是 OpenClipboard + CF_UNICODETEXT）。
+    (void)hwnd;
+    return mac::CopyTextToPasteboard(text);
 }
 } // namespace
 
@@ -431,20 +407,20 @@ void EmojiPanel::Render(DeviceResources &resources)
     {
         return;
     }
-    D2D1_MATRIX_3X2_F oldTransform = {};
+    QUARTZ_MATRIX_3X2_F oldTransform = {};
     target->GetTransform(&oldTransform);
-    target->SetTransform(D2D1::Matrix3x2F::Scale(kPanelScale, kPanelScale) * oldTransform);
+    target->SetTransform(Quartz::Matrix3x2F::Scale(kPanelScale, kPanelScale) * oldTransform);
 
-    FillRect(resources, bounds_, D2D1::ColorF(0x202027));
+    FillRect(resources, bounds_, Quartz::ColorF(0x202027));
     DrawText(resources, L"Emoji and more", {bounds_.x + 24.0f, bounds_.y, 240.0f, kHeaderHeight}, 18.0f,
-             D2D1::ColorF(0xF7F7FA), L"Segoe UI", DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+             Quartz::ColorF(0xF7F7FA), L"Segoe UI", CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
 
     const RectF close = CloseRect();
     if (closeHovered_ || closePressed_)
     {
-        FillRect(resources, close, closePressed_ ? D2D1::ColorF(0x4B4B55) : D2D1::ColorF(0x36363F), 7.0f);
+        FillRect(resources, close, closePressed_ ? Quartz::ColorF(0x4B4B55) : Quartz::ColorF(0x36363F), 7.0f);
     }
-    DrawCloseIcon(resources, close, D2D1::ColorF(0xF4F4F7));
+    DrawCloseIcon(resources, close, Quartz::ColorF(0xF4F4F7));
 
     const wchar_t *categories[] = {L"\u2665", L"\u263A", L"GIF", L";-)", L"\u2605", L"\u25A3"};
     for (size_t index = 0; index < 6; ++index)
@@ -452,27 +428,27 @@ void EmojiPanel::Render(DeviceResources &resources)
         const RectF rect = CategoryRect(bounds_, index);
         if (hoveredCategory_ == index && activeCategory_ != index)
         {
-            FillRect(resources, rect, D2D1::ColorF(0x303038), 6.0f);
+            FillRect(resources, rect, Quartz::ColorF(0x303038), 6.0f);
         }
-        DrawText(resources, categories[index], rect, index == 2 ? 14.0f : 25.0f, D2D1::ColorF(0xF5F5F8),
-                 L"Segoe UI Symbol", DWRITE_TEXT_ALIGNMENT_CENTER,
-                 index == 2 ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+        DrawText(resources, categories[index], rect, index == 2 ? 14.0f : 25.0f, Quartz::ColorF(0xF5F5F8),
+                 L"Segoe UI Symbol", CORETEXT_TEXT_ALIGNMENT_CENTER,
+                 index == 2 ? CORETEXT_FONT_WEIGHT_SEMI_BOLD : CORETEXT_FONT_WEIGHT_NORMAL);
     }
     const RectF activeRect = CategoryRect(bounds_, activeCategory_);
     FillRect(resources, {activeRect.x + (activeRect.width - 29.0f) * 0.5f, bounds_.y + 121.0f, 29.0f, 4.0f},
-             D2D1::ColorF(0xD88BDE), 2.0f);
+             Quartz::ColorF(0xD88BDE), 2.0f);
 
     const RectF viewport = {bounds_.x, bounds_.y + kContentTop, bounds_.width, bounds_.height - kContentTop};
     target->PushAxisAlignedClip(
-        D2D1::RectF(viewport.x, viewport.y, viewport.x + viewport.width, viewport.y + viewport.height),
-        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        Quartz::RectF(viewport.x, viewport.y, viewport.x + viewport.width, viewport.y + viewport.height),
+        QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE);
     const auto groups = BuildDisplayGroups();
     float y = bounds_.y + kContentTop - scrollOffset_;
     size_t flatIndex = 0;
     for (const auto &group : groups)
     {
         DrawText(resources, group.title, {bounds_.x + 24.0f, y, bounds_.width - 48.0f, 42.0f}, 19.0f,
-                 D2D1::ColorF(0xF4F4F7), L"Segoe UI", DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                 Quartz::ColorF(0xF4F4F7), L"Segoe UI", CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
         y += 42.0f;
         for (size_t index = 0; index < group.items.size(); ++index, ++flatIndex)
         {
@@ -481,16 +457,16 @@ void EmojiPanel::Render(DeviceResources &resources)
                                 kCellSize - 8.0f};
             if (flatIndex == selectedItem_ || flatIndex == hoveredItem_ || flatIndex == pressedItem_)
             {
-                FillRect(resources, cell, flatIndex == pressedItem_ ? D2D1::ColorF(0x555560) : D2D1::ColorF(0x3B3B44),
+                FillRect(resources, cell, flatIndex == pressedItem_ ? Quartz::ColorF(0x555560) : Quartz::ColorF(0x3B3B44),
                          6.0f);
                 if (flatIndex == selectedItem_)
                 {
-                    StrokeRect(resources, cell, D2D1::ColorF(0xF0F0F4), 6.0f, 2.0f);
+                    StrokeRect(resources, cell, Quartz::ColorF(0xF0F0F4), 6.0f, 2.0f);
                 }
             }
             const bool longText = group.items[index]->text.size() > 4;
-            DrawText(resources, group.items[index]->text, cell, longText ? 15.0f : 30.0f, D2D1::ColorF(0xFFFFFF),
-                     longText ? L"Segoe UI" : L"Segoe UI Emoji", DWRITE_TEXT_ALIGNMENT_CENTER);
+            DrawText(resources, group.items[index]->text, cell, longText ? 15.0f : 30.0f, Quartz::ColorF(0xFFFFFF),
+                     longText ? L"Segoe UI" : L"Segoe UI Emoji", CORETEXT_TEXT_ALIGNMENT_CENTER);
         }
         y += static_cast<float>((group.items.size() + kColumns - 1) / kColumns) * kCellSize + 22.0f;
     }
@@ -506,20 +482,20 @@ void EmojiPanel::Render(DeviceResources &resources)
             emptyText = L"Clipboard history can be connected here";
         DrawText(resources, emptyText,
                  {bounds_.x + 30.0f, bounds_.y + kContentTop + 50.0f, bounds_.width - 60.0f, 60.0f}, 20.0f,
-                 D2D1::ColorF(0xAFAFB7), L"Segoe UI", DWRITE_TEXT_ALIGNMENT_CENTER);
+                 Quartz::ColorF(0xAFAFB7), L"Segoe UI", CORETEXT_TEXT_ALIGNMENT_CENTER);
     }
     if (!statusText_.empty())
     {
         DrawText(resources, statusText_,
                  {bounds_.x + 24.0f, bounds_.y + bounds_.height - 38.0f, bounds_.width - 48.0f, 30.0f}, 13.0f,
-                 D2D1::ColorF(0xD88BDE), L"Segoe UI", DWRITE_TEXT_ALIGNMENT_CENTER);
+                 Quartz::ColorF(0xD88BDE), L"Segoe UI", CORETEXT_TEXT_ALIGNMENT_CENTER);
     }
     target->PopAxisAlignedClip();
 
     const RectF scrollbarThumb = ScrollbarThumbRect();
     if (scrollbarThumb.height > 0.0f)
     {
-        FillRect(resources, scrollbarThumb, D2D1::ColorF(0xB8B8C0), 3.0f);
+        FillRect(resources, scrollbarThumb, Quartz::ColorF(0xB8B8C0), 3.0f);
     }
 
     target->SetTransform(oldTransform);

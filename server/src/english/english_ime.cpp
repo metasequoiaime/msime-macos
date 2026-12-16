@@ -1,6 +1,10 @@
 #include "english_ime.h"
 
 #include "engine/english/english_dictionary.h"
+#include "engine/english/english_spelling.h"
+#include "english/english_candidate_text_policy.h"
+#include "platform/mac/main_thread.h"
+#include "platform/mac/spelling.h"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -54,11 +58,10 @@ std::string NormalizeInput(const std::string &input)
     return normalized;
 }
 
-void WorkerLoop()
+void WorkerLoop(uint64_t observed_generation, uint64_t observed_translation_generation)
 {
     EnglishDictionary dictionary(g_db_path);
-    uint64_t observed_generation = g_generation.load();
-    uint64_t observed_translation_generation = g_translation_generation.load();
+    std::unique_ptr<metasequoia::english::PhonexIndex> index;
 
     while (g_running)
     {
@@ -126,6 +129,39 @@ void WorkerLoop()
 
         auto candidates = dedicated_mode ? dictionary.query_prefix(prefix, kDedicatedCandidateLimit)
                                          : dictionary.query_mixed_prefix(prefix);
+        if (dedicated_mode && g_running && g_generation.load() == observed_generation)
+        {
+            candidates = EnglishIme::MergeEnglishPhrases(prefix, std::move(candidates),
+                                                         dictionary.query_phrase_prefix(prefix, kDedicatedCandidateLimit));
+            if (candidates.empty() && g_apply_callback)
+            {
+                if (!index)
+                {
+                    index = std::make_unique<metasequoia::english::PhonexIndex>();
+                    for (const auto &word : dictionary.query_distinct_words())
+                        index->add(word.pinyin, word.word, word.weight);
+                }
+                std::vector<EnglishIme::SpellingCandidate> phonetic;
+                for (auto &suggestion : index->suggest(prefix, 4))
+                    phonetic.push_back({std::move(suggestion.word), std::move(suggestion.display)});
+                // Never wait for AppKit here. Stop() joins this worker on the main thread.
+                msime::mac::PostToMainThread([input, prefix, observed_generation, apply = g_apply_callback,
+                                               phonetic = std::move(phonetic)] {
+                    if (!EnglishIme::IsCurrent(input, observed_generation, true))
+                        return;
+                    const auto system = msime::mac::EnglishSpellingSuggestions(prefix, 8);
+                    std::vector<WordItem> corrections;
+                    for (auto &candidate : EnglishIme::MergeSpellingCandidates(prefix, phonetic, system, 4, 8))
+                    {
+                        corrections.emplace_back("", std::move(candidate.display), 0, CandidateSource::Generated);
+                        corrections.back().corrected_from = input;
+                    }
+                    if (EnglishIme::IsCurrent(input, observed_generation, true))
+                        apply(std::move(corrections), input, observed_generation);
+                });
+                continue;
+            }
+        }
         if (!g_running || g_generation.load() != observed_generation)
         {
             continue;
@@ -150,8 +186,10 @@ void Start(const std::string &db_path, ApplyCallback apply_callback, Translation
     g_db_path = db_path;
     g_apply_callback = std::move(apply_callback);
     g_translation_callback = std::move(translation_callback);
+    // Capture before publishing availability, so the first keystroke cannot be missed.
+    std::lock_guard lock(g_mutex);
     g_running = true;
-    g_worker = std::thread(WorkerLoop);
+    g_worker = std::thread(WorkerLoop, g_generation.load(), g_translation_generation.load());
 }
 
 void Stop()
@@ -160,7 +198,12 @@ void Stop()
     {
         return;
     }
-    g_running = false;
+    {
+        std::lock_guard lock(g_mutex);
+        g_running = false;
+        ++g_generation;
+        ++g_translation_generation;
+    }
     g_cv.notify_all();
     if (g_worker.joinable())
     {

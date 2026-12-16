@@ -15,8 +15,9 @@ inline WCHAR lpWindowNameFtb[] = L"metaseuqoiaimeftbwnd";
 inline WCHAR lpWindowNameCaretState[] = L"metasequoiaimecaretstatewnd";
 
 LRESULT RegisterCandidateWindowMessage();
-LRESULT RegisterIMEWindowsClass(WNDCLASSEX &, HINSTANCE);
-int CreateCandidateWindow(HINSTANCE);
+// macOS：参考实现的 RegisterIMEWindowsClass + CreateCandidateWindow（后者同时跑消息循环）改为
+// window/window_bridge_mac.h 的 CreateImeWindows / DestroyImeWindows：只建宿主窗口、装定时器与观察者，随即返回，
+// 消息循环属于 NSApplication。
 LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 LRESULT CALLBACK WndProcMenuWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);

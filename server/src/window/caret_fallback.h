@@ -2,6 +2,7 @@
 
 // TSF 拿不到组字位置时的兜底（#618）：Firefox 地址栏文字溢出后，GetTextExt 对仍然可见的组字区域
 // 返回全零矩形，DLL 只能送来 (0, INVALID_Y)。这里改从宿主的系统光标、MSAA 光标对象或 UIA
+// （macOS：辅助功能 API，见 caret_fallback.cpp）
 // 文本模式读光标位置。这些调用都跨进程、可能被宿主卡住，所以跑在独立线程上，结果投递回调用方窗口。
 #include <windows.h>
 #include <cstdint>

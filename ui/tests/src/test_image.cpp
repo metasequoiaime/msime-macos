@@ -1,4 +1,5 @@
 #include "tests/includes/test_framework.h"
+#include "tests/includes/mac_test_support.h"
 
 #include "msimeui/Controls.h"
 #include "msimeui/DeviceResources.h"
@@ -9,9 +10,9 @@
 #include <cstdio>
 #include <string>
 #include <vector>
-#include <wincodec.h>
+#include "msimeui/apple/ImageIODecoding.h"
 
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace
 {
@@ -24,7 +25,7 @@ class ComApartment
   public:
     ComApartment() : hr_(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))
     {
-        // WIC and D2D work in either apartment; only a real failure matters.
+        // ImageIO and Quartz work in either apartment; only a real failure matters.
         REQUIRE(SUCCEEDED(hr_) || hr_ == RPC_E_CHANGED_MODE);
     }
 
@@ -44,8 +45,7 @@ class TestWindow
 {
   public:
     TestWindow()
-        : hwnd(CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, L"STATIC", L"Image pixel test", WS_POPUP, 0, 0, 320, 256,
-                               nullptr, nullptr, GetModuleHandleW(nullptr), nullptr))
+        : hwnd(test::CreateHiddenHostWindow(320, 256, L"Image pixel test"))
     {
         REQUIRE(hwnd != nullptr);
     }
@@ -63,15 +63,13 @@ class TempFile
   public:
     TempFile()
     {
-        wchar_t directory[MAX_PATH] = {};
-        REQUIRE(GetTempPathW(MAX_PATH, directory) != 0);
-        path = std::wstring(directory) + L"msimeui-image-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+        path = test::TempDirectory() + L"msimeui-image-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
                std::to_wstring(GetTickCount64()) + L".png";
     }
 
     ~TempFile()
     {
-        DeleteFileW(path.c_str());
+        test::DeleteWholeFile(path);
     }
 
     std::wstring path;
@@ -82,23 +80,23 @@ class ImageFixture
   public:
     ImageFixture()
     {
-        ComPtr<IWICImagingFactory> factory;
-        ComPtr<IWICStream> stream;
-        ComPtr<IWICBitmapEncoder> encoder;
-        ComPtr<IWICBitmapFrameEncode> frame;
-        REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+        AppleRef<ImageIOImagingFactory> factory;
+        AppleRef<ImageIOStream> stream;
+        AppleRef<ImageIOBitmapEncoder> encoder;
+        AppleRef<ImageIOBitmapFrameEncode> frame;
+        REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_ImageIOImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                            IID_PPV_ARGS(factory.GetAddressOf()))));
         REQUIRE(SUCCEEDED(factory->CreateStream(stream.GetAddressOf())));
         REQUIRE(SUCCEEDED(stream->InitializeFromFilename(file.path.c_str(), GENERIC_WRITE)));
-        REQUIRE(SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.GetAddressOf())));
-        REQUIRE(SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)));
+        REQUIRE(SUCCEEDED(factory->CreateEncoder(ImageIOContainerFormatPng, nullptr, encoder.GetAddressOf())));
+        REQUIRE(SUCCEEDED(encoder->Initialize(stream.Get(), ImageIOBitmapEncoderNoCache)));
         REQUIRE(SUCCEEDED(encoder->CreateNewFrame(frame.GetAddressOf(), nullptr)));
         REQUIRE(SUCCEEDED(frame->Initialize(nullptr)));
         REQUIRE(SUCCEEDED(frame->SetSize(kImageWidth, kImageHeight)));
         REQUIRE(SUCCEEDED(frame->SetResolution(96.0, 96.0)));
-        WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+        ImageIOPixelFormatGUID format = ImageIOPixelFormat32bppBGRA;
         REQUIRE(SUCCEEDED(frame->SetPixelFormat(&format)));
-        REQUIRE(IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA));
+        REQUIRE(IsEqualGUID(format, ImageIOPixelFormat32bppBGRA));
         // Opaque out to the edges so a clip that shaves the outermost pixels shows up
         std::vector<uint8_t> pixels(kImageWidth * kImageHeight * 4, 0);
         for (UINT y = 0; y < kImageHeight; ++y)
@@ -127,32 +125,32 @@ class ImageFixture
 class Canvas
 {
   public:
-    Canvas(ID2D1DeviceContext *dc, float dpi) : dc_(dc)
+    Canvas(QuartzDeviceContext *dc, float dpi) : dc_(dc)
     {
-        const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
-        REQUIRE(SUCCEEDED(dc->CreateBitmap(D2D1::SizeU(320, 256), nullptr, 0,
-                                           D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, format, dpi, dpi),
+        const auto format = Quartz::PixelFormat(QUARTZ_FORMAT_B8G8R8A8_UNORM, QUARTZ_ALPHA_MODE_PREMULTIPLIED);
+        REQUIRE(SUCCEEDED(dc->CreateBitmap(Quartz::SizeU(320, 256), nullptr, 0,
+                                           Quartz::BitmapProperties1(QUARTZ_BITMAP_OPTIONS_TARGET, format, dpi, dpi),
                                            target_.GetAddressOf())));
         REQUIRE(SUCCEEDED(dc->CreateBitmap(
-            D2D1::SizeU(320, 256), nullptr, 0,
-            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, format, dpi, dpi),
+            Quartz::SizeU(320, 256), nullptr, 0,
+            Quartz::BitmapProperties1(QUARTZ_BITMAP_OPTIONS_CPU_READ | QUARTZ_BITMAP_OPTIONS_CANNOT_DRAW, format, dpi, dpi),
             readback_.GetAddressOf())));
     }
 
     template <typename Draw> std::vector<uint8_t> Render(Draw &&draw)
     {
-        ComPtr<ID2D1Image> previous;
+        AppleRef<QuartzImage> previous;
         dc_->GetTarget(previous.GetAddressOf());
         dc_->SetTarget(target_.Get());
         dc_->BeginDraw();
-        dc_->Clear(D2D1::ColorF(0, 0.0f));
+        dc_->Clear(Quartz::ColorF(0, 0.0f));
         draw();
-        dc_->SetTransform(D2D1::Matrix3x2F::Identity());
+        dc_->SetTransform(Quartz::Matrix3x2F::Identity());
         REQUIRE(SUCCEEDED(dc_->EndDraw()));
         dc_->SetTarget(previous.Get());
         REQUIRE(SUCCEEDED(readback_->CopyFromBitmap(nullptr, target_.Get(), nullptr)));
-        D2D1_MAPPED_RECT mapped{};
-        REQUIRE(SUCCEEDED(readback_->Map(D2D1_MAP_OPTIONS_READ, &mapped)));
+        QUARTZ_MAPPED_RECT mapped{};
+        REQUIRE(SUCCEEDED(readback_->Map(QUARTZ_MAP_OPTIONS_READ, &mapped)));
         std::vector<uint8_t> pixels(320 * 256 * 4);
         for (UINT row = 0; row < 256; ++row)
         {
@@ -164,9 +162,9 @@ class Canvas
     }
 
   private:
-    ID2D1DeviceContext *dc_;
-    ComPtr<ID2D1Bitmap1> target_;
-    ComPtr<ID2D1Bitmap1> readback_;
+    QuartzDeviceContext *dc_;
+    AppleRef<QuartzBitmap1> target_;
+    AppleRef<QuartzBitmap1> readback_;
 };
 
 struct Scenario
@@ -174,9 +172,9 @@ struct Scenario
     msimeui::ImageStretch stretch = msimeui::ImageStretch::Uniform;
     std::vector<float> dpis;
     // Bounds size in device pixels, before the scene transform.
-    std::vector<D2D1_SIZE_F> boundsPixels;
+    std::vector<QUARTZ_SIZE_F> boundsPixels;
     // Axis-aligned scene transform in DIPs, applied the way TextBox, Menu and EmojiPanel nest their content.
-    std::vector<D2D1_MATRIX_3X2_F> transforms;
+    std::vector<QUARTZ_MATRIX_3X2_F> transforms;
 };
 
 int CheckImagePixels(const Scenario &scenario)
@@ -184,8 +182,8 @@ int CheckImagePixels(const Scenario &scenario)
     ImageFixture fixture;
     msimeui::DeviceResources resources;
     REQUIRE(resources.EnsureForComposition(fixture.window.hwnd));
-    ID2D1DeviceContext *dc = resources.GetDeviceContext();
-    ID2D1Bitmap *bitmap = resources.GetBitmapFromFile(fixture.file.path);
+    QuartzDeviceContext *dc = resources.GetDeviceContext();
+    QuartzBitmap *bitmap = resources.GetBitmapFromFile(fixture.file.path);
     REQUIRE(bitmap != nullptr);
     REQUIRE(bitmap->GetPixelSize().width == kImageWidth);
     REQUIRE(bitmap->GetPixelSize().height == kImageHeight);
@@ -243,20 +241,20 @@ int CheckImagePixels(const Scenario &scenario)
                         y = std::round(y);
                     }
                     const auto expected = canvas.Render([&]() {
-                        ID2D1RenderTarget *target = resources.GetRenderTarget();
+                        QuartzRenderTarget *target = resources.GetRenderTarget();
                         const bool clip = scenario.stretch != msimeui::ImageStretch::Uniform;
                         if (clip)
                         {
-                            target->PushAxisAlignedClip(D2D1::RectF(x / pixelsPerDip, y / pixelsPerDip,
+                            target->PushAxisAlignedClip(Quartz::RectF(x / pixelsPerDip, y / pixelsPerDip,
                                                                     (x + visibleWidth) / pixelsPerDip,
                                                                     (y + visibleHeight) / pixelsPerDip),
-                                                        D2D1_ANTIALIAS_MODE_ALIASED);
+                                                        QUARTZ_ANTIALIAS_MODE_ALIASED);
                         }
                         target->DrawBitmap(bitmap,
-                                           D2D1::RectF(x / pixelsPerDip, y / pixelsPerDip,
+                                           Quartz::RectF(x / pixelsPerDip, y / pixelsPerDip,
                                                        (x + imageWidth) / pixelsPerDip,
                                                        (y + imageHeight) / pixelsPerDip),
-                                           1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                                           1.0f, QUARTZ_BITMAP_INTERPOLATION_MODE_LINEAR);
                         if (clip)
                         {
                             target->PopAxisAlignedClip();
@@ -282,7 +280,7 @@ int CheckImagePixels(const Scenario &scenario)
     return worst;
 }
 
-const D2D1_SIZE_F kNativePixels = {static_cast<float>(kImageWidth), static_cast<float>(kImageHeight)};
+const QUARTZ_SIZE_F kNativePixels = {static_cast<float>(kImageWidth), static_cast<float>(kImageHeight)};
 } // namespace
 
 TEST_CASE(native_size_image_keeps_pixel_detail_at_fractional_origins_and_dpi_changes)
@@ -290,7 +288,7 @@ TEST_CASE(native_size_image_keeps_pixel_detail_at_fractional_origins_and_dpi_cha
     Scenario scenario;
     scenario.dpis = {96.0f, 120.0f, 144.0f, 192.0f, 96.0f};
     scenario.boundsPixels = {kNativePixels};
-    scenario.transforms = {D2D1::Matrix3x2F::Identity()};
+    scenario.transforms = {Quartz::Matrix3x2F::Identity()};
     const int worst = CheckImagePixels(scenario);
     std::printf("native image worst channel difference %d/255\n", worst);
     REQUIRE(worst <= 1);
@@ -301,8 +299,8 @@ TEST_CASE(native_size_image_snaps_in_device_space_under_translation_and_scale)
     Scenario scenario;
     scenario.dpis = {96.0f, 144.0f};
     scenario.boundsPixels = {kNativePixels};
-    scenario.transforms = {D2D1::Matrix3x2F::Translation(0.3f, 0.6f), D2D1::Matrix3x2F::Scale(1.25f, 1.25f),
-                           D2D1::Matrix3x2F::Scale(1.25f, 1.25f) * D2D1::Matrix3x2F::Translation(0.3f, 0.6f)};
+    scenario.transforms = {Quartz::Matrix3x2F::Translation(0.3f, 0.6f), Quartz::Matrix3x2F::Scale(1.25f, 1.25f),
+                           Quartz::Matrix3x2F::Scale(1.25f, 1.25f) * Quartz::Matrix3x2F::Translation(0.3f, 0.6f)};
     const int worst = CheckImagePixels(scenario);
     std::printf("transformed native image worst channel difference %d/255\n", worst);
     REQUIRE(worst <= 1);
@@ -316,7 +314,7 @@ TEST_CASE(scaled_image_preserves_linear_interpolation)
     {
         scenario.boundsPixels.push_back({kImageWidth * resize, kImageHeight * resize});
     }
-    scenario.transforms = {D2D1::Matrix3x2F::Identity()};
+    scenario.transforms = {Quartz::Matrix3x2F::Identity()};
     const int worst = CheckImagePixels(scenario);
     std::printf("scaled image worst channel difference %d/255\n", worst);
     REQUIRE(worst <= 1);
@@ -331,7 +329,7 @@ TEST_CASE(clipped_native_size_image_keeps_its_edges_after_snapping)
         scenario.stretch = stretch;
         scenario.dpis = {96.0f};
         scenario.boundsPixels = {kNativePixels};
-        scenario.transforms = {D2D1::Matrix3x2F::Identity()};
+        scenario.transforms = {Quartz::Matrix3x2F::Identity()};
         const int worst = CheckImagePixels(scenario);
         std::printf("clipped native image worst channel difference %d/255\n", worst);
         REQUIRE(worst <= 1);
@@ -344,7 +342,7 @@ TEST_CASE(unstretched_image_crops_instead_of_squeezing_into_smaller_bounds)
     scenario.stretch = msimeui::ImageStretch::None;
     scenario.dpis = {96.0f};
     scenario.boundsPixels = {{100.0f, 80.0f}};
-    scenario.transforms = {D2D1::Matrix3x2F::Identity()};
+    scenario.transforms = {Quartz::Matrix3x2F::Identity()};
     const int worst = CheckImagePixels(scenario);
     std::printf("cropped image worst channel difference %d/255\n", worst);
     REQUIRE(worst <= 1);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 // 进程内统一的屏幕坐标：主屏左上角为原点、Y 向下、单位 point（见 docs/PORTING.md）。
 // 只在和 AppKit 交接时用下面这几个函数翻转。实现在 screen_coords.mm。
 namespace msime::mac
@@ -24,4 +26,13 @@ ScreenRect WorkAreaForPoint(double x, double y);
 ScreenRect MonitorAreaForPoint(double x, double y);
 // 该点所在屏幕的 backing scale（1、2 或 3）。
 double BackingScaleForPoint(double x, double y);
+
+// 以下由 server-core 追加（参考实现 window_utils 里 EnumDisplayMonitors / GetCursorPos 的对应物）。
+// 全部屏幕的区域（work_area 为 true 时取可见区域），左上原点坐标，主屏在第一个。
+std::vector<ScreenRect> AllScreenRects(bool work_area);
+// 鼠标指针的全局位置（左上原点、point）。
+bool CursorPosition(double &x, double &y);
+// 前台 app（NSWorkspace.frontmostApplication）是否有一个普通层级的窗口铺满了它所在的整块屏幕
+// （全屏空间里的 app、无边框全屏的游戏 / 播放器）。参考实现 CheckFullscreen 的对应物。
+bool IsFrontmostApplicationFullscreen();
 } // namespace msime::mac

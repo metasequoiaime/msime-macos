@@ -11,6 +11,7 @@
 #include "ipc/async_request_origin.h"
 #include "ipc/candidate_ui_owner.h"
 #include "ipc/input_key_policy.h"
+#include "ipc/inproc_transport.h"
 #include "defines/defines.h"
 #include "defines/globals.h"
 #include "utils/common_utils.h"
@@ -25,7 +26,7 @@
 #include "config/ime_config.h"
 #include "conversion/chinese_converter.h"
 #include "ipc/traditional_variant_expansion_policy.h"
-#include "window/window_hook.h"
+#include "window/window_bridge_mac.h"
 #include "session/input_cadence.h"
 #include "session/session_factory.h"
 #include "log/candidate_diag_log.h"
@@ -334,6 +335,11 @@ void WorkerThread()
             if (task.type == TaskType::RefreshWithEnrichment)
                 refreshEnrichmentQueued = false;
         }
+        // macOS 进程内传输：这个任务结束（含被判过期丢弃）时告诉前端它的 request_id 不会再有回复，
+        // 代替参考实现 TSF 侧的回复超时（见 ipc/inproc_transport.h）。
+        const FanyImeInproc::ScopedRequestSettlement request_settlement(
+            task.type == TaskType::ImeKeyEvent ? task.client_id : 0,
+            task.type == TaskType::ImeKeyEvent ? task.pipe_data.request_id : 0);
         LatchCandidateUiInteraction();
 
         if (task.type == TaskType::ClientDeactivated || task.type == TaskType::ClientSuspended)

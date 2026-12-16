@@ -47,6 +47,8 @@ set(METASEQUOIA_IME_ENGINE_SOURCES
     direct_helpcode/direct_resolver.cpp
     direct_helpcode/spelling_graph.cpp
     english/english_dictionary.cpp
+    english/english_spelling.cpp
+    japanese/japanese_completion.cpp
     japanese/japanese_matrix_search.cpp
     japanese/japanese_sentence_decoder.cpp
     japanese/romaji_converter.cpp
@@ -66,6 +68,9 @@ set(METASEQUOIA_IME_ENGINE_SOURCES
     providers/pinyin_candidate_provider.cpp
     providers/provider_registry.cpp
     providers/wubi_candidate_provider.cpp
+    providers/zhuyin_candidate_provider.cpp
+    zhuyin/zhuyin_conversion.cpp
+    zhuyin/zhuyin_dictionary.cpp
     quanpin/engine.cpp
     quanpin/latin_words.cpp
     quanpin/prefix_completion.cpp
@@ -78,6 +83,7 @@ set(METASEQUOIA_IME_ENGINE_SOURCES
     schemes/quanpin_scheme.cpp
     schemes/shuangpin_scheme.cpp
     schemes/wubi_scheme.cpp
+    schemes/zhuyin_scheme.cpp
     shuangpin/engine.cpp
     shuangpin/shuangpin_custom_profile.cpp
     shuangpin/shuangpin_dictionary.cpp
@@ -312,6 +318,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_japanese_candidates PRIVATE MetasequoiaIme::Engine)
     add_test(NAME japanese_candidates COMMAND test_japanese_candidates)
 
+    foreach(test_name neural_model_format zhuyin_provider zhuyin_scheme)
+        add_executable(test_${test_name} tests/src/test_${test_name}.cpp)
+        target_link_libraries(test_${test_name} PRIVATE MetasequoiaIme::Engine)
+        add_test(NAME ${test_name} COMMAND test_${test_name})
+    endforeach()
+
     add_executable(test_local_modes tests/src/test_local_modes.cpp)
     target_link_libraries(test_local_modes PRIVATE MetasequoiaIme::Engine)
     add_test(NAME local_modes COMMAND test_local_modes)
@@ -328,6 +340,7 @@ if(BUILD_TESTING)
     if(MSVC)
         target_compile_options(test_prefix_completion PRIVATE /utf-8)
     endif()
+    target_compile_definitions(test_prefix_completion PRIVATE METASEQUOIA_TEST_PINYIN_MODEL="${CMAKE_CURRENT_SOURCE_DIR}/googlepinyinime-rev/data/dict_pinyin.dat")
     target_link_libraries(test_prefix_completion PRIVATE MetasequoiaIme::Engine)
     add_test(NAME prefix_completion COMMAND test_prefix_completion)
 

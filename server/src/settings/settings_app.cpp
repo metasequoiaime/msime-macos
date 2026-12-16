@@ -13,6 +13,9 @@
 #include "settings/input_method_install.h"
 #include "settings/dictionary_manager.h"
 #include "settings/native/native_settings_window.h"
+#include "settings/native/native_settings_pages.h"
+#include "platform/mac/main_thread.h"
+#include "platform/mac/aux_channel.h"
 #include "settings/user_data_backup.h"
 
 #include "msimeui/DeviceResources.h"
@@ -33,11 +36,17 @@
 #include "voice-input/voice_providers.h"
 
 #include <boost/json.hpp>
-#include <dwmapi.h>
 #include <nlohmann/json.hpp>
 #include <windows.h>
-#include <windowsx.h>
-#include <shellapi.h>
+
+#include "msimeui/mac/HostWindow.h"
+#include "settings/mac/settings_app_mac.h"
+#include "settings/mac/settings_dialogs_mac.h"
+
+#include <mach/mach_time.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
 
 #include <algorithm>
 #include <array>
@@ -48,15 +57,12 @@
 #include <string>
 #include <string_view>
 
-#pragma comment(lib, "dwmapi.lib")
-#pragma comment(lib, "shell32.lib")
 
 namespace json = boost::json;
 
 namespace
 {
-constexpr wchar_t kWindowClass[] = L"MetasequoiaImeSettingsWindow";
-constexpr wchar_t kWindowTitle[] = L"Metasequoia IME Settings";
+constexpr wchar_t kWindowTitle[] = L"水杉输入法设置";
 constexpr wchar_t kSingleInstanceMutex[] = L"Local\\MetasequoiaImeSettings.SingleInstance";
 constexpr UINT kActivateExistingWindow = WM_APP + 1;
 constexpr UINT kOpenAboutSection = WM_APP + 2;
@@ -66,6 +72,13 @@ constexpr UINT kWorkerCompleted = WM_APP + 4;
 constexpr UINT kQuitSettings = WM_APP + 5;
 // 模型更新探测线程完成：UI 线程重新取一份快照，探测线程不碰 g_worker。
 constexpr UINT kModelUpdateChecked = WM_APP + 6;
+// macOS：系统深浅色变化（参考实现是 WM_SETTINGCHANGE "ImmersiveColorSet"）。
+constexpr UINT kSystemThemeChanged = WM_APP + 7;
+// WM_SYSCOMMAND 的 SC_* 取值（与 Win32 相同；只在本文件里解释 WM_SYSCOMMAND）。
+constexpr WPARAM kSysCommandMinimize = 0xF020;
+constexpr WPARAM kSysCommandMaximize = 0xF030;
+constexpr WPARAM kSysCommandClose = 0xF060;
+constexpr WPARAM kSysCommandRestore = 0xF120;
 // Timer 1 is msimeui's caret blink in the Direct2D window, so ours start elsewhere.
 constexpr UINT_PTR kConfigReloadTimer = 0x5301;
 constexpr UINT_PTR kLingerTimer = 0x5302;
@@ -137,31 +150,29 @@ void PostRestartServerDone(bool ok)
 // %TEMP%\metasequoia-settings-startup.log。UI 线程和 worker 都会调用。
 void TraceStartup(const char *stage)
 {
+    // macOS：%TEMP% → $TMPDIR，进程启动时刻取 sysctl(KERN_PROC) 太重，改为距本函数第一次调用（main 开头）。
     static const bool enabled = [] {
-        wchar_t value[8]{};
-        return GetEnvironmentVariableW(L"METASEQUOIA_IME_SETTINGS_TRACE", value, 8) > 0 && value[0] == L'1';
+        const char *value = std::getenv("METASEQUOIA_IME_SETTINGS_TRACE");
+        return value && value[0] == '1';
     }();
     if (!enabled)
         return;
-    static const LONGLONG start = [] {
-        FILETIME creation{}, exit{}, kernel{}, user{};
-        GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user);
-        return static_cast<LONGLONG>((static_cast<ULONGLONG>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime);
+    static const uint64_t start = mach_continuous_time();
+    static const double ticks_to_ms = [] {
+        mach_timebase_info_data_t info{};
+        mach_timebase_info(&info);
+        return static_cast<double>(info.numer) / static_cast<double>(info.denom) / 1e6;
     }();
-    FILETIME now_ft{};
-    GetSystemTimePreciseAsFileTime(&now_ft);
-    const LONGLONG now =
-        static_cast<LONGLONG>((static_cast<ULONGLONG>(now_ft.dwHighDateTime) << 32) | now_ft.dwLowDateTime);
+    const uint64_t now = mach_continuous_time();
     static std::mutex mutex;
     std::lock_guard lock(mutex);
-    wchar_t temp[MAX_PATH]{};
-    GetTempPathW(MAX_PATH, temp);
-    const std::filesystem::path path = std::filesystem::path(temp) / L"metasequoia-settings-startup.log";
-    FILE *file = nullptr;
-    if (_wfopen_s(&file, path.c_str(), L"a") == 0 && file)
+    std::error_code ec;
+    const std::filesystem::path path = std::filesystem::temp_directory_path(ec) / "metasequoia-settings-startup.log";
+    if (FILE *file = std::fopen(path.c_str(), "a"))
     {
-        fprintf(file, "%lu %8.1f ms  %s\n", GetCurrentProcessId(), static_cast<double>(now - start) / 10000.0, stage);
-        fclose(file);
+        std::fprintf(file, "%d %8.1f ms  %s\n", static_cast<int>(getpid()), static_cast<double>(now - start) * ticks_to_ms,
+                     stage);
+        std::fclose(file);
     }
 }
 
@@ -177,11 +188,9 @@ void ApplySettingsChromeTheme(HWND hwnd = nullptr)
 {
     const HWND target = hwnd ? hwnd : g_settings_hwnd;
     const bool light = g_settings_light;
+    // macOS：DWMWA_USE_IMMERSIVE_DARK_MODE → 窗口的 NSAppearance（系统画的对话框、颜色面板跟着走）。
     if (target)
-    {
-        BOOL dark = light ? FALSE : TRUE;
-        DwmSetWindowAttribute(target, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-    }
+        settings_mac::SetWindowDarkAppearance(target, !light);
 }
 
 void ResetTitlebarHoverAfterVisibilityChange()
@@ -547,7 +556,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"candidate_skin_scan_issues", std::move(skin_issues)},
             {"candidate_skin_catalog_scanned", g_candidate_skin_catalog.has_value()},
             {"candidate_skin_catalog_revision", g_candidate_skin_catalog_revision},
-            {"candidate_skin_directory", skins_root.u8string()}}},
+            {"candidate_skin_directory", skins_root.string()}}},
           {"voice_input",
            {{"enabled", voice.enabled},
             {"hotkey_ralt", voice.hotkey_ralt},
@@ -1099,39 +1108,10 @@ bool ApplyConfigUpdate(const json::object &data)
     return false;
 }
 
-bool CopyTextToClipboard(HWND hwnd, const std::wstring &text)
+// macOS：Win32 剪贴板 → NSPasteboard（msimeui::mac::CopyTextToPasteboard）。
+bool CopyTextToClipboard(HWND, const std::wstring &text)
 {
-    if (!OpenClipboard(hwnd))
-        return false;
-    EmptyClipboard();
-
-    const SIZE_T bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!memory)
-    {
-        CloseClipboard();
-        return false;
-    }
-
-    void *destination = GlobalLock(memory);
-    if (!destination)
-    {
-        GlobalFree(memory);
-        CloseClipboard();
-        return false;
-    }
-
-    memcpy(destination, text.c_str(), bytes);
-    GlobalUnlock(memory);
-    if (!SetClipboardData(CF_UNICODETEXT, memory))
-    {
-        GlobalFree(memory);
-        CloseClipboard();
-        return false;
-    }
-
-    CloseClipboard();
-    return true;
+    return msimeui::mac::CopyTextToPasteboard(text);
 }
 
 std::filesystem::path StatisticsDatabasePath()
@@ -1244,7 +1224,7 @@ json::object HandleStatsRequest(const json::object &data, HWND hwnd)
         const std::filesystem::path directory = StatisticsDatabasePath().parent_path();
         std::error_code error_code;
         std::filesystem::create_directories(directory, error_code);
-        ShellExecuteW(hwnd, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        settings_mac::OpenPath(directory);
         response["message"] = "已打开数据目录";
         return response;
     }
@@ -1354,7 +1334,7 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
             std::error_code ec;
             std::filesystem::create_directories(skins, ec);
             if (!ec)
-                ShellExecuteW(hwnd, L"open", skins.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                settings_mac::OpenPath(skins);
         }
         else if (type == "openLogDirectory")
         {
@@ -1364,7 +1344,7 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
             std::error_code ec;
             std::filesystem::create_directories(logs, ec);
             if (!ec)
-                ShellExecuteW(hwnd, L"open", logs.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                settings_mac::OpenPath(logs);
         }
         else if (type == "openHelpcodeDirectory")
         {
@@ -1372,7 +1352,7 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
             std::error_code ec;
             std::filesystem::create_directories(directory, ec);
             if (!ec)
-                ShellExecuteW(hwnd, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                settings_mac::OpenPath(directory);
         }
         else if (type == "openShuangpinDirectory")
         {
@@ -1380,7 +1360,7 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
             std::error_code ec;
             std::filesystem::create_directories(directory, ec);
             if (!ec)
-                ShellExecuteW(hwnd, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                settings_mac::OpenPath(directory);
         }
         else if (type == "collocationModelDownload")
         {
@@ -1466,7 +1446,8 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
                 return [saved, completion = std::move(completion)] {
                     completion();
                     if (!saved)
-                        MessageBoxW(g_settings_hwnd, L"设置保存失败，请重试。", L"水杉输入法", MB_OK | MB_ICONWARNING);
+                        settings_mac::ShowAlert(g_settings_hwnd, L"设置保存失败，请重试。", L"水杉输入法",
+                                                settings_mac::AlertButtons::Ok, settings_mac::AlertStyle::Warning);
                 };
             });
         }
@@ -1569,13 +1550,12 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
                 return [message] { PostToPage(message); };
             });
         }
-        else if (type == "openKeyboardPanel")
+        else if (type == "openKeyboardPanel" || type == "openHandwritingPanel")
         {
-            OpenKeyboardPanelApplication();
-        }
-        else if (type == "openHandwritingPanel")
-        {
-            OpenHandwritingPanelApplication();
+            // Panels belong to the IMK process, which owns the active text client.
+            if (!msime::mac::SendAuxMessage(type == "openKeyboardPanel" ? L"OpenKeyboardPanel" : L"OpenHandwritingPanel"))
+                settings_mac::ShowAlert(hwnd, L"请先在菜单栏选中水杉输入法，然后重试。", L"水杉输入法",
+                                        settings_mac::AlertButtons::Ok, settings_mac::AlertStyle::Warning);
         }
         else if (type == "restartServer")
         {
@@ -1585,8 +1565,8 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
             const bool ok = NotifyImeServerRestart();
             if (!ok)
             {
-                MessageBoxW(g_settings_hwnd, L"未能重启输入法进程，请稍后重试。", L"水杉输入法",
-                            MB_OK | MB_ICONWARNING);
+                settings_mac::ShowAlert(g_settings_hwnd, L"未能重启输入法进程，请稍后重试。", L"水杉输入法",
+                                        settings_mac::AlertButtons::Ok, settings_mac::AlertStyle::Warning);
             }
             else
             {
@@ -1675,7 +1655,7 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
         {
             const std::string url = json::value_to<std::string>(value.at("data"));
             if (url.rfind("https://", 0) == 0)
-                ShellExecuteW(hwnd, L"open", string_to_wstring(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                settings_mac::OpenUrl(string_to_wstring(url));
         }
         else if (type == "copyText")
         {
@@ -1714,15 +1694,18 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
             const std::string action = json::value_to<std::string>(data.at("action"));
             if (action == "openSystemSettings")
                 default_input_method::OpenSystemSettings(hwnd);
-            // 设为默认会调用 input.dll 并复核注册表，放到工作线程，避免卡住设置窗口。
-            g_worker->Submit([request_id, action]() -> SerialTaskQueue::Completion {
+            // Carbon TIS requires the main queue. Defer until the initiating control
+            // returns, so the response cannot re-enter the page during construction.
+            msime::mac::PostToMainThread([request_id, action] {
+                if (!g_native || g_closing)
+                    return;
                 bool ok = true;
                 std::string message;
                 if (action == "setDefault")
                 {
                     ok = default_input_method::SetAsDefault(message);
                     if (ok)
-                        message = "已设为默认输入法，水杉输入法在中文（简体）中排第一位。";
+                        message = "已启用并选中水杉输入法。";
                 }
                 const default_input_method::Status status = default_input_method::QueryStatus();
                 json::value response = {{"type", "defaultImeResponse"},
@@ -1733,10 +1716,8 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
                                         {"enabled", status.enabled},
                                         {"isDefault", status.is_default},
                                         {"protocolVersion", metasequoia::webview::Version}};
-                if (!metasequoia::webview::Validate(response, "server"))
-                    throw std::runtime_error("Invalid default IME response");
-                auto serialized = string_to_wstring(json::serialize(response));
-                return [serialized = std::move(serialized)] { PostToPage(serialized); };
+                if (metasequoia::webview::Validate(response, "server"))
+                    PostToPage(string_to_wstring(json::serialize(response)));
             });
         }
         else if (type == "gameCompatRequest")
@@ -1814,18 +1795,6 @@ void ReleaseMouseCapture(HWND hwnd)
         ReleaseCapture();
 }
 
-int TopNonClientInset(HWND hwnd)
-{
-    const UINT dpi = GetDpiForWindow(hwnd);
-    const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-    const DWORD ex_style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-    RECT caption{}, no_caption{};
-    AdjustWindowRectExForDpi(&caption, style, FALSE, ex_style, dpi);
-    AdjustWindowRectExForDpi(&no_caption, style & ~WS_CAPTION, FALSE, ex_style, dpi);
-    return no_caption.top - caption.top + GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) +
-           GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-}
-
 // 重新露面：取消延迟退出，恢复渲染与配置轮询。
 void CancelLinger(HWND hwnd)
 {
@@ -1841,11 +1810,8 @@ void ActivateWindow(HWND hwnd)
     if (g_closing)
         return;
     CancelLinger(hwnd);
-    if (IsIconic(hwnd))
-        ShowWindow(hwnd, SW_RESTORE);
-    else
-        ShowWindow(hwnd, SW_SHOW);
-    SetForegroundWindow(hwnd);
+    // macOS：SW_RESTORE / SW_SHOW + SetForegroundWindow → 反最小化、显示并激活本 app。
+    settings_mac::ActivateWindow(hwnd);
     SetFocus(hwnd);
 }
 
@@ -1936,9 +1902,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_pa
     case kScanSkinCatalog:
         PostConfig(true);
         return 0;
-    case WM_SETTINGCHANGE:
-        if (l_param && lstrcmpiW(reinterpret_cast<LPCWSTR>(l_param), L"ImmersiveColorSet") == 0 && g_worker &&
-            !g_closing && !g_theme_refresh_pending)
+    // macOS：系统深浅色切换不是 WM_SETTINGCHANGE("ImmersiveColorSet")，而是分布式通知
+    // AppleInterfaceThemeChangedNotification（settings_app_mac.mm 转成这条消息）。
+    case kSystemThemeChanged:
+        if (g_worker && !g_closing && !g_theme_refresh_pending)
         {
             // 系统主题变化不会修改 config.toml，必须主动重算主题并在 UI 线程应用。
             // 快照里只有 theme_* 原始值，跟随系统时切换前后内容相同，必须强制推给页面才会重算预览。
@@ -1961,32 +1928,26 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_pa
             });
         }
         break;
-    case WM_NCCALCSIZE:
-        if (w_param)
+    // macOS：WM_NCCALCSIZE / WM_ERASEBKGND / WM_GETMINMAXINFO 没有对应物：窗口无边框、背景由 msimeui 填充、
+    // 最小尺寸在 settings_mac::ConfigureSettingsWindow 里设成 contentMinSize。
+    case WM_SYSCOMMAND:
+        // 参考实现交给 DefWindowProc；宿主不处理 WM_SYSCOMMAND，这里落到 AppKit。
+        switch (w_param & 0xFFF0)
         {
-            auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(l_param);
-            const LRESULT result = DefWindowProcW(hwnd, message, w_param, l_param);
-            params->rgrc[0].top -= IsZoomed(hwnd) ? GetSystemMetrics(SM_CYCAPTION) : TopNonClientInset(hwnd);
-            return result;
+        case kSysCommandMinimize:
+            settings_mac::MinimizeWindow(hwnd);
+            return 0;
+        case kSysCommandMaximize:
+        case kSysCommandRestore:
+            settings_mac::ToggleZoomWindow(hwnd);
+            return 0;
+        case kSysCommandClose:
+            HideSettings(hwnd);
+            return 0;
         }
         break;
-    case WM_ERASEBKGND: {
-        RECT client{};
-        GetClientRect(hwnd, &client);
-        const bool light = g_settings_light;
-        HBRUSH brush = CreateSolidBrush(light ? RGB(243, 243, 243) : RGB(32, 32, 32));
-        FillRect(reinterpret_cast<HDC>(w_param), &client, brush);
-        DeleteObject(brush);
-        return 1;
-    }
-    case WM_GETMINMAXINFO: {
-        auto *info = reinterpret_cast<MINMAXINFO *>(l_param);
-        const UINT dpi = GetDpiForWindow(hwnd);
-        info->ptMinTrackSize = {MulDiv(600, dpi, 96), MulDiv(400, dpi, 96)};
-        return 0;
-    }
     case WM_SIZE: {
-        const bool minimized = w_param == SIZE_MINIMIZED;
+        const bool minimized = settings_mac::IsWindowMinimized(hwnd);
         if (minimized || g_window_minimized)
             ResetTitlebarHoverAfterVisibilityChange();
         g_window_minimized = minimized;
@@ -2051,7 +2012,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_pa
             if (g_closing && g_worker->Stopped())
             {
                 // The settings window leaves without destroying its window: see the
-                // end of wWinMain for why the process must skip the TSF teardown.
+                // end of main for why the process must skip the teardown.
                 PostQuitMessage(0);
             }
         }
@@ -2082,26 +2043,52 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_pa
 }
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int show_command)
+// macOS：wWinMain → main。命令行是 UTF-8 的 argv；窗口是 msimeui 的宿主窗口（无边框 NSWindow，页面自绘标题栏），
+// 消息循环是 msimeui::mac::RunMessageLoop（NSApp run）。
+// Render the real settings pages one at a time, after the main loop has laid
+// out their controls. This reads only our own view and needs no screen access.
+static void SnapshotSettingsPage(HWND hwnd, const std::filesystem::path &folder, size_t index)
 {
-    TraceStartup("wWinMain");
-    // Per-user keyboard list entry, started by the installer as the original user; no window, no single-instance
-    // check. Must come before the elevated half below: that one writes HKLM and must not touch HKCU.
-    if (const int profile_result = input_method_install::RunRegisterProfileIfRequested(command_line);
+    if (!g_native || g_closing)
+        return;
+    const auto &pages = native_settings::Pages();
+    if (index == pages.size())
+    {
+        PostMessageW(hwnd, kQuitSettings, 0, 0);
+        return;
+    }
+    const std::string id = pages[index].id;
+    g_native->ShowPage(id);
+    msime::mac::PostToMainThreadAfter(450, [hwnd, folder, index, id] {
+        if (!g_native || g_closing)
+            return;
+        const auto path = folder / (id + ".png");
+        if (!msimeui::mac::SnapshotHostWindow(hwnd, path.c_str()))
+        {
+            std::fprintf(stderr, "Unable to render %s\n", path.c_str());
+            PostMessageW(hwnd, kQuitSettings, 0, 0);
+            return;
+        }
+        SnapshotSettingsPage(hwnd, folder, index + 1);
+    });
+}
+
+int main(int argc, char **argv)
+{
+    TraceStartup("main");
+    // Per-user keyboard list entry (input source registration); no window, no single-instance check.
+    if (const int profile_result = input_method_install::RunRegisterProfileIfRequested(argc, argv);
         profile_result >= 0)
         return profile_result;
-    // The elevated half of the game-compat switch: write HKLM and exit, no window, no single-instance check.
-    if (const int elevated_result = game_compat_name::RunElevatedApplyIfRequested(command_line); elevated_result >= 0)
-        return elevated_result;
-    const std::wstring arguments = command_line ? command_line : L"";
-    g_open_about_on_ready = arguments.find(L"--about") != std::wstring::npos;
+    // The game-compat switch has no macOS counterpart (game_compat_name.h); its elevated half never runs here.
+    for (int i = 1; i < argc; ++i)
+    {
+        if (argv[i] && std::string_view(argv[i]) == "--about")
+            g_open_about_on_ready = true;
+    }
     // Older shortcuts may still pass --d2d / --webview2, which used to pick the renderer
     // for one run. There is only the Direct2D window now; both are ignored.
-    // The Direct2D window's first frame spends ~200ms bringing up the GPU driver. Start
-    // that now, alongside the config load and the page build; the window takes the
-    // device when it first paints.
     msimeui::DeviceResources::PrewarmComposition();
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const HRESULT com_result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(com_result))
         return 1;
@@ -2109,47 +2096,55 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int show_
     // METASEQUOIA_IME_SETTINGS_INSTANCE gives a development build its own instance slot,
     // so it can run next to an installed copy that is open at the same time.
     std::wstring mutex_name = kSingleInstanceMutex;
-    if (wchar_t suffix[64]{}; GetEnvironmentVariableW(L"METASEQUOIA_IME_SETTINGS_INSTANCE", suffix, 64) > 0)
-        mutex_name += std::wstring(L".") + suffix;
+    if (const char *suffix = std::getenv("METASEQUOIA_IME_SETTINGS_INSTANCE"); suffix && *suffix)
+        mutex_name += std::wstring(L".") + string_to_wstring(suffix);
     CommonUtils::SingleInstanceGuard single_instance(mutex_name.c_str());
     if (!single_instance.is_valid())
         return 1;
     if (single_instance.already_running())
     {
-        HWND existing = FindWindowW(kWindowClass, nullptr);
-        if (existing)
-        {
-            PostMessageW(existing, g_open_about_on_ready ? kOpenAboutSection : kActivateExistingWindow, 0, 0);
-            SetForegroundWindow(existing);
-        }
+        // macOS：FindWindowW + PostMessage → 分布式通知（与 settings_launcher.cpp 同一套）+ 激活那个进程。
+        settings_mac::ActivateExistingInstance(g_open_about_on_ready);
         return 0;
     }
 
-    WNDCLASSEXW window_class{sizeof(window_class)};
-    window_class.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
-    window_class.lpfnWndProc = WindowProc;
-    window_class.hInstance = instance;
-    window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_IME_ICON));
-    window_class.hIconSm = LoadIconW(instance, MAKEINTRESOURCEW(IDI_SETTINGS_ICON));
-    window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-    window_class.lpszClassName = kWindowClass;
-    if (!RegisterClassExW(&window_class))
-        return 1;
+    HWND hwnd_holder = nullptr;
+    settings_mac::AppCallbacks app_callbacks;
+    app_callbacks.quit = [&hwnd_holder] {
+        if (hwnd_holder)
+            PostMessageW(hwnd_holder, kQuitSettings, 0, 0);
+    };
+    app_callbacks.reopen = [&hwnd_holder] {
+        if (hwnd_holder)
+            PostMessageW(hwnd_holder, kActivateExistingWindow, 0, 0);
+    };
+    app_callbacks.systemThemeChanged = [&hwnd_holder] {
+        if (hwnd_holder)
+            PostMessageW(hwnd_holder, kSystemThemeChanged, 0, 0);
+    };
+    settings_mac::InitializeApplication(app_callbacks);
 
-    const UINT dpi = GetDpiForSystem();
-    const int width = MulDiv(900, dpi, 96);
-    const int height = MulDiv(710, dpi, 96);
-    const int x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
-    const int y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
-    HWND hwnd = CreateWindowExW(0, kWindowClass, kWindowTitle, WS_OVERLAPPEDWINDOW, x, y, width, height, nullptr,
-                                nullptr, instance, nullptr);
+    const int width = 900;
+    const int height = 710;
+    // CW_USEDEFAULT：宿主居中于主屏（参考实现按 SM_CXSCREEN / SM_CYSCREEN 居中）。
+    HWND hwnd = msimeui::mac::CreateHostWindow(0, kWindowTitle,
+                                               WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
+                                               CW_USEDEFAULT, CW_USEDEFAULT, width, height, nullptr, WindowProc,
+                                               nullptr);
     if (!hwnd)
         return 1;
     g_settings_hwnd = hwnd;
+    hwnd_holder = hwnd;
+    settings_mac::ConfigureSettingsWindow(hwnd, 600, 400);
+    settings_mac::ObserveLauncherNotifications(
+        [hwnd] { PostMessageW(hwnd, kActivateExistingWindow, 0, 0); },
+        [hwnd] { PostMessageW(hwnd, kOpenAboutSection, 0, 0); }, [hwnd] { PostMessageW(hwnd, kQuitSettings, 0, 0); });
     g_worker = std::make_unique<SerialTaskQueue>(
         [hwnd] { PostMessageW(hwnd, kWorkerCompleted, 0, 0); },
-        [] { MessageBoxW(g_settings_hwnd, L"设置操作失败，请重试。", L"水杉输入法", MB_OK | MB_ICONWARNING); },
+        [] {
+            settings_mac::ShowAlert(g_settings_hwnd, L"设置操作失败，请重试。", L"水杉输入法",
+                                    settings_mac::AlertButtons::Ok, settings_mac::AlertStyle::Warning);
+        },
         [] {
             if (g_worker_com_initialized)
                 CoUninitialize();
@@ -2182,18 +2177,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int show_
         }
     }
 
-    DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
-    DWM_SYSTEMBACKDROP_TYPE backdrop = DWMSBT_NONE;
     ApplySettingsChromeTheme(hwnd);
-    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
-    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
-    MARGINS margins{};
-    DwmExtendFrameIntoClientArea(hwnd, &margins);
-
-    // CreateWindow sends the initial WM_NCCALCSIZE before the DWM/custom-frame
-    // attributes above are installed. Force a second frame calculation now;
-    // otherwise the native caption remains until the first minimize/restore.
-    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
     SetTimer(hwnd, kConfigReloadTimer, 300, nullptr);
     // The Direct2D window draws its first frame at once, so there is no splash.
@@ -2205,32 +2189,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int show_
     g_native->SetLaunchAnimation(launch_animation);
     TraceStartup("ui: native window built");
     g_open_about_on_ready = false;
-    // Cloaked until the first frame is drawn, so the compositor never shows the
-    // surface before it is painted (white, whatever the theme).
-    BOOL cloak = TRUE;
-    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
-    ShowWindow(hwnd, show_command == SW_HIDE ? SW_SHOWNORMAL : show_command);
+    ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
-    cloak = FALSE;
-    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
+    settings_mac::ActivateWindow(hwnd);
     TraceStartup("ui: native window shown");
 
-    MSG message{};
-    while (GetMessageW(&message, nullptr, 0, 0) > 0)
+    if (argc == 3 && std::string_view(argv[1]) == "--snapshot-pages")
     {
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
+        const std::filesystem::path folder(argv[2]);
+        msime::mac::PostToMainThreadAfter(1800, [hwnd, folder] { SnapshotSettingsPage(hwnd, folder, 0); });
     }
+    const int exit_code = msimeui::mac::RunMessageLoop();
     g_worker.reset(); // Drain accepted writes even if the window was destroyed externally.
-    // The Direct2D window is a focused Win32 window, so this thread is an ordinary
-    // input client of the IME. Destroying the window or uninitializing COM lets TSF
-    // deactivate the text service here, which reports a terminal deactivation, and
-    // the Server hides the floating toolbar as if the user had switched input
-    // methods. The window the user returns to may not re-activate, so the toolbar
-    // stayed hidden until they clicked elsewhere. Every write has been drained
-    // above; end the process without that teardown (no DestroyWindow, no
-    // CoUninitialize), so the Server only sees the pipes close (a route suspension,
-    // which leaves the toolbar alone).
-    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(message.wParam));
-    return static_cast<int>(message.wParam);
+    // The reference skips the TSF teardown with TerminateProcess (the Server would read a
+    // destroyed focused window as a terminal deactivation). Every write has been drained
+    // above; leave the same way, without tearing down the window and COM.
+    std::fflush(nullptr);
+    _exit(exit_code);
 }

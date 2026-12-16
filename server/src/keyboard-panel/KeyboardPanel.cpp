@@ -2,6 +2,7 @@
 
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Window.h"
+#include "panels/panel_host_mac.h"
 
 #include <algorithm>
 #include <array>
@@ -15,7 +16,6 @@ constexpr float kHeaderHeight = 28.0f;
 constexpr float kOuterPadding = 7.0f;
 constexpr float kGap = 4.0f;
 constexpr size_t kInvalidIndex = static_cast<size_t>(-1);
-constexpr size_t kMaxKeyStrokeInputs = 16;
 static_assert(VK_SPACE != 0, "VK_SPACE must not be treated as an invalid virtual key");
 
 bool IsImeCommitKey(WORD virtualKey)
@@ -33,34 +33,34 @@ bool Contains(const RectF &rect, const PointF &point)
     return point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
 }
 
-void FillRounded(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color, float radius)
+void FillRounded(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color, float radius)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
     if (target && brush)
     {
         target->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), radius, radius),
+            Quartz::RoundedRect(Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), radius, radius),
             brush);
     }
 }
 
 void DrawLabel(DeviceResources &resources, const std::wstring &text, const RectF &rect, float size,
-               const D2D1_COLOR_F &color, DWRITE_TEXT_ALIGNMENT alignment = DWRITE_TEXT_ALIGNMENT_CENTER)
+               const QUARTZ_COLOR_F &color, CORETEXT_TEXT_ALIGNMENT alignment = CORETEXT_TEXT_ALIGNMENT_CENTER)
 {
     auto *target = resources.GetRenderTarget();
-    auto *format = resources.GetTextFormat(L"Segoe UI", size, DWRITE_FONT_WEIGHT_NORMAL, alignment,
-                                           DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *format = resources.GetTextFormat(L"Segoe UI", size, CORETEXT_FONT_WEIGHT_NORMAL, alignment,
+                                           CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
     auto *brush = resources.GetSolidColorBrush(color);
     if (target && format && brush)
     {
         target->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), format,
-                          D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush,
-                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                          Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush,
+                          QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
     }
 }
 
-void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color)
+void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
@@ -74,64 +74,28 @@ void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const D2D1_COL
     const float shortSide = std::min(rect.width, rect.height);
     const float halfLength = shortSide * 0.22f;
     const float strokeWidth = std::max(shortSide * 0.075f, 1.0f);
-    target->DrawLine(D2D1::Point2F(centerX - halfLength, centerY - halfLength),
-                     D2D1::Point2F(centerX + halfLength, centerY + halfLength), brush, strokeWidth);
-    target->DrawLine(D2D1::Point2F(centerX + halfLength, centerY - halfLength),
-                     D2D1::Point2F(centerX - halfLength, centerY + halfLength), brush, strokeWidth);
+    target->DrawLine(Quartz::Point2F(centerX - halfLength, centerY - halfLength),
+                     Quartz::Point2F(centerX + halfLength, centerY + halfLength), brush, strokeWidth);
+    target->DrawLine(Quartz::Point2F(centerX + halfLength, centerY - halfLength),
+                     Quartz::Point2F(centerX - halfLength, centerY + halfLength), brush, strokeWidth);
 }
 
-bool IsExtendedVirtualKey(WORD virtualKey)
-{
-    switch (virtualKey)
-    {
-    case VK_DELETE:
-    case VK_LWIN:
-    case VK_RWIN:
-    case VK_RMENU:
-    case VK_RCONTROL:
-    case VK_INSERT:
-    case VK_HOME:
-    case VK_END:
-    case VK_PRIOR:
-    case VK_NEXT:
-    case VK_LEFT:
-    case VK_RIGHT:
-    case VK_UP:
-    case VK_DOWN:
-    case VK_NUMLOCK:
-    case VK_DIVIDE:
-    case VK_APPS:
-        return true;
-    default:
-        return false;
-    }
-}
+// macOS：参考实现的 IsExtendedVirtualKey / KeyboardEventFlags / PushKeyboardInput 组装 SendInput 的
+// INPUT 数组（扩展键标志、扫描码、dwExtraInfo）。CGEvent 不需要这些，按键注入在
+// msime::panels::PostKeyStroke 里（panels/panel_host_mac.mm）。
 
-DWORD KeyboardEventFlags(WORD virtualKey, bool keyUp)
+// 没有「辅助功能」权限、发不了按键事件时的退路：能直接对应成文字的键（字母、数字、符号、空格）
+// 经输入法的活动客户端上屏；功能键（退格、回车、方向键……）没有对应的文字，什么都不做。
+std::wstring KeyText(const std::wstring &normal, const std::wstring &shifted, WORD virtualKey, bool useShift)
 {
-    DWORD flags = keyUp ? KEYEVENTF_KEYUP : 0;
-    if (IsExtendedVirtualKey(virtualKey))
-    {
-        flags |= KEYEVENTF_EXTENDEDKEY;
-    }
-    return flags;
-}
-
-void PushKeyboardInput(std::array<INPUT, kMaxKeyStrokeInputs> &inputs, size_t &count, WORD virtualKey, DWORD flags,
-                       ULONG_PTR extraInfo)
-{
-    if (count >= inputs.size())
-    {
-        return;
-    }
-
-    INPUT &input = inputs[count++];
-    input = {};
-    input.type = INPUT_KEYBOARD;
-    input.ki.wVk = virtualKey;
-    input.ki.wScan = static_cast<WORD>(MapVirtualKeyW(virtualKey, MAPVK_VK_TO_VSC));
-    input.ki.dwFlags = flags;
-    input.ki.dwExtraInfo = extraInfo;
+    if (virtualKey == VK_SPACE)
+        return L" ";
+    if (normal.size() != 1)
+        return {};
+    if (std::iswalpha(normal[0]))
+        return std::wstring(1, useShift ? static_cast<wchar_t>(std::towupper(normal[0]))
+                                        : static_cast<wchar_t>(std::towlower(normal[0])));
+    return useShift && !shifted.empty() ? shifted : normal;
 }
 } // namespace
 
@@ -192,11 +156,11 @@ KeyboardPanel::KeyboardPanel(bool lightTheme) : lightTheme_(lightTheme)
          {L"/", L"?", 1.0f, VK_OEM_2},
          {L"Shift", L"", 2.15f, VK_SHIFT, {}, true}},
         {{L"Ctrl", L"", 1.25f, VK_CONTROL, {}, true},
-         {L"Win", L"", 1.25f, VK_LWIN, {}, true},
-         {L"Alt", L"", 1.25f, VK_MENU, {}, true},
-         {L"Space", L" ", 6.7f, VK_SPACE},
-         {L"Alt", L"", 1.25f, VK_MENU, {}, true},
-         {L"Win", L"", 1.25f, VK_LWIN, {}, true},
+         {L"⌥", L"", 1.25f, VK_MENU, {}, true},
+         {L"⌘", L"", 1.25f, VK_LWIN, {}, true},
+         {L"空格", L" ", 6.7f, VK_SPACE},
+         {L"⌘", L"", 1.25f, VK_LWIN, {}, true},
+         {L"⌥", L"", 1.25f, VK_MENU, {}, true},
          {L"Del", L"", 1.25f, VK_DELETE},
          {L"Ctrl", L"", 1.25f, VK_CONTROL, {}, true}},
     };
@@ -240,16 +204,16 @@ void KeyboardPanel::RebuildLayout()
 
 void KeyboardPanel::Render(DeviceResources &resources)
 {
-    const D2D1_COLOR_F background = D2D1::ColorF(lightTheme_ ? 0xECEEF2 : 0x17181D);
-    const D2D1_COLOR_F text = D2D1::ColorF(lightTheme_ ? 0x202124 : 0xF1F1F3);
-    const D2D1_COLOR_F headerText = D2D1::ColorF(lightTheme_ ? 0x555861 : 0xD7D8DD);
-    const D2D1_COLOR_F keyFill = D2D1::ColorF(lightTheme_ ? 0xFFFFFF : 0x2B2D34);
-    const D2D1_COLOR_F keyHover = D2D1::ColorF(lightTheme_ ? 0xE1E4EA : 0x41434D);
-    const D2D1_COLOR_F keyActive = D2D1::ColorF(lightTheme_ ? 0xD7D0E0 : 0x535866);
-    const D2D1_COLOR_F keyPressed = D2D1::ColorF(lightTheme_ ? 0xC7C9D0 : 0x666A77);
+    const QUARTZ_COLOR_F background = Quartz::ColorF(lightTheme_ ? 0xECEEF2 : 0x17181D);
+    const QUARTZ_COLOR_F text = Quartz::ColorF(lightTheme_ ? 0x202124 : 0xF1F1F3);
+    const QUARTZ_COLOR_F headerText = Quartz::ColorF(lightTheme_ ? 0x555861 : 0xD7D8DD);
+    const QUARTZ_COLOR_F keyFill = Quartz::ColorF(lightTheme_ ? 0xFFFFFF : 0x2B2D34);
+    const QUARTZ_COLOR_F keyHover = Quartz::ColorF(lightTheme_ ? 0xE1E4EA : 0x41434D);
+    const QUARTZ_COLOR_F keyActive = Quartz::ColorF(lightTheme_ ? 0xD7D0E0 : 0x535866);
+    const QUARTZ_COLOR_F keyPressed = Quartz::ColorF(lightTheme_ ? 0xC7C9D0 : 0x666A77);
     FillRounded(resources, bounds_, background, 8.0f);
-    DrawLabel(resources, L"Touch keyboard", {bounds_.x + 10.0f, bounds_.y, 160.0f, kHeaderHeight}, 12.0f, headerText,
-              DWRITE_TEXT_ALIGNMENT_LEADING);
+    DrawLabel(resources, L"屏幕键盘", {bounds_.x + 10.0f, bounds_.y, 160.0f, kHeaderHeight}, 12.0f, headerText,
+              CORETEXT_TEXT_ALIGNMENT_LEADING);
     if (closeHovered_ || closePressed_)
         FillRounded(resources, closeRect_, keyHover, 4.0f);
     DrawCloseIcon(resources, closeRect_, text);
@@ -262,7 +226,7 @@ void KeyboardPanel::Render(DeviceResources &resources)
             const bool active = IsKeyActive(key);
             const bool hovered = flatIndex == hoveredKey_;
             const bool pressed = flatIndex == pressedKey_;
-            const D2D1_COLOR_F fill = pressed ? keyPressed : (active ? keyActive : (hovered ? keyHover : keyFill));
+            const QUARTZ_COLOR_F fill = pressed ? keyPressed : (active ? keyActive : (hovered ? keyHover : keyFill));
             FillRounded(resources, key.rect, fill, 5.0f);
             const bool characterKey = key.normal.size() == 1 && key.normal != L" ";
             const std::wstring label = characterKey && shiftActive_ && !key.shifted.empty() ? key.shifted : key.normal;
@@ -366,29 +330,14 @@ bool KeyboardPanel::CanSendToForeground() const
         return false;
     }
 
-    const HWND keyboard = window_->GetHandle();
-    const HWND foreground = GetForegroundWindow();
-    if (foreground && foreground != keyboard && IsWindow(foreground))
-    {
-        return true;
-    }
-
-    return inputTargetHwnd_ && inputTargetHwnd_ != keyboard && IsWindow(inputTargetHwnd_);
+    // macOS：面板是输入法进程里的非激活 NSPanel，点击不会改变前台应用；只要前台不是输入法进程自己
+    // （例如设置窗口），按键就发得出去。参考实现记录的 inputTargetHwnd_ 在这里用不上。
+    return msime::panels::ForegroundIsAnotherApplication();
 }
 
 void KeyboardPanel::RememberInputTargetWindow()
 {
-    if (!window_)
-    {
-        return;
-    }
-
-    const HWND keyboard = window_->GetHandle();
-    const HWND foreground = GetForegroundWindow();
-    if (foreground && foreground != keyboard && IsWindow(foreground))
-    {
-        inputTargetHwnd_ = foreground;
-    }
+    // macOS：面板不抢焦点，前台窗口始终是用户的文本框所在应用，不需要记住它（见 CanSendToForeground）。
 }
 
 void KeyboardPanel::ActivateKey(size_t target)
@@ -425,7 +374,15 @@ void KeyboardPanel::ActivateKey(size_t target)
                     shiftActive_ && key.normal.size() == 1 && !key.shifted.empty() && key.shifted != key.normal;
                 const bool useShift = shiftedLabel || (letterKey && (capsActive_ != shiftActive_));
                 const bool includeStickyModifiers = !IsImeCommitKey(key.virtualKey);
-                SendKeyStroke(key.virtualKey, useShift && includeStickyModifiers, includeStickyModifiers);
+                if (!msime::panels::CanPostKeyEvents(true))
+                {
+                    // 没有辅助功能权限：文字键直接上屏（粘滞的 Ctrl / Alt / Win 组合键无法表达，忽略）。
+                    const std::wstring text = KeyText(key.normal, key.shifted, key.virtualKey, useShift);
+                    if (!text.empty() && !(includeStickyModifiers && (ctrlActive_ || altActive_ || winActive_)))
+                        msime::panels::CommitTextToActiveClient(text);
+                }
+                else
+                    SendKeyStroke(key.virtualKey, useShift && includeStickyModifiers, includeStickyModifiers);
                 if (shiftActive_)
                     shiftActive_ = false;
             }
@@ -442,35 +399,15 @@ void KeyboardPanel::SendKeyStroke(WORD virtualKey, bool withShift, bool includeS
         return;
     }
 
-    std::array<INPUT, kMaxKeyStrokeInputs> inputs{};
-    size_t count = 0;
-    const ULONG_PTR extraInfo = GetMessageExtraInfo();
-
-    if (includeStickyModifiers && ctrlActive_)
-        PushKeyboardInput(inputs, count, VK_CONTROL, 0, extraInfo);
-    if (includeStickyModifiers && altActive_)
-        PushKeyboardInput(inputs, count, VK_MENU, 0, extraInfo);
-    if (includeStickyModifiers && winActive_)
-        PushKeyboardInput(inputs, count, VK_LWIN, 0, extraInfo);
-    if (withShift)
-        PushKeyboardInput(inputs, count, VK_SHIFT, 0, extraInfo);
-
-    PushKeyboardInput(inputs, count, virtualKey, KeyboardEventFlags(virtualKey, false), extraInfo);
-    PushKeyboardInput(inputs, count, virtualKey, KeyboardEventFlags(virtualKey, true), extraInfo);
-
-    if (withShift)
-        PushKeyboardInput(inputs, count, VK_SHIFT, KEYEVENTF_KEYUP, extraInfo);
-    if (includeStickyModifiers && winActive_)
-        PushKeyboardInput(inputs, count, VK_LWIN, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY, extraInfo);
-    if (includeStickyModifiers && altActive_)
-        PushKeyboardInput(inputs, count, VK_MENU, KEYEVENTF_KEYUP, extraInfo);
-    if (includeStickyModifiers && ctrlActive_)
-        PushKeyboardInput(inputs, count, VK_CONTROL, KEYEVENTF_KEYUP, extraInfo);
-
-    if (count > 0)
-    {
-        SendInput(static_cast<UINT>(count), inputs.data(), sizeof(INPUT));
-    }
+    // macOS：SendInput 换成 CGEventPost。粘滞修饰键按参考实现的顺序包住这次按键；Ctrl 对应 Command
+    // （msimeui 的 GetKeyState 同样把 Command 报告成 VK_CONTROL，参考实现的 Ctrl+C/V 在 macOS 上是
+    // Command+C/V），Alt 对应 Option，Win 对应 Control。
+    msime::panels::KeyStrokeModifiers modifiers;
+    modifiers.shift = withShift;
+    modifiers.command = includeStickyModifiers && ctrlActive_;
+    modifiers.option = includeStickyModifiers && altActive_;
+    modifiers.control = includeStickyModifiers && winActive_;
+    msime::panels::PostKeyStroke(virtualKey, modifiers);
 }
 
 HCURSOR KeyboardPanel::GetCursor() const

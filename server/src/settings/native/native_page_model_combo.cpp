@@ -51,8 +51,8 @@ void ModelList::Arrange(const RectF &finalRect)
 void ModelList::Render(msimeui::DeviceResources &dr)
 {
     const Palette &p = CurrentPalette();
-    ID2D1RenderTarget *target = dr.GetRenderTarget();
-    target->PushAxisAlignedClip(ToD2D(bounds_), D2D1_ANTIALIAS_MODE_ALIASED);
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    target->PushAxisAlignedClip(ToD2D(bounds_), QUARTZ_ANTIALIAS_MODE_ALIASED);
     for (size_t i = 0; i < items_.size(); ++i)
     {
         const RectF item = ItemRect(i);
@@ -65,19 +65,19 @@ void ModelList::Render(msimeui::DeviceResources &dr)
         TextStyle style = BodyStyle();
         text.Set(items_[i], style);
         const float width = item.width - 16.0f;
-        IDWriteTextLayout *layout = text.Get(width);
+        CoreTextLayout *layout = text.Get(width);
         if (layout)
         {
             layout->SetMaxWidth(width);
-            DWRITE_TRIMMING trimming = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-            Microsoft::WRL::ComPtr<IDWriteInlineObject> ellipsis;
+            CORETEXT_TRIMMING trimming = {CORETEXT_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            msimeui::apple::AppleRef<CoreTextInlineObject> ellipsis;
             DWriteFactory()->CreateEllipsisTrimmingSign(layout, ellipsis.GetAddressOf());
             layout->SetTrimming(&trimming, ellipsis.Get());
-            DWRITE_TEXT_METRICS metrics{};
+            CORETEXT_TEXT_METRICS metrics{};
             layout->GetMetrics(&metrics);
-            if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(i == hovered_ ? p.text : p.dropdownItem))
-                target->DrawTextLayout(D2D1::Point2F(item.x + 8.0f, item.y + (item.height - metrics.height) * 0.5f),
-                                       layout, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(i == hovered_ ? p.text : p.dropdownItem))
+                target->DrawTextLayout(Quartz::Point2F(item.x + 8.0f, item.y + (item.height - metrics.height) * 0.5f),
+                                       layout, brush, QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     target->PopAxisAlignedClip();
@@ -192,7 +192,7 @@ ModelPopup::ModelPopup(const std::shared_ptr<ModelList> &list) : msimeui::Popup(
 
 void ModelPopup::Render(msimeui::DeviceResources &dr)
 {
-    ScopedTextAntialias grayscale(dr, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    ScopedTextAntialias grayscale(dr, QUARTZ_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     msimeui::Popup::Render(dr);
 }
 

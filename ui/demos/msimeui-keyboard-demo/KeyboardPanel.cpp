@@ -1,5 +1,10 @@
 #include "KeyboardPanel.h"
 
+#include "msimeui/mac/HostWindow.h"
+#include "string_convert.h"
+
+#include <ApplicationServices/ApplicationServices.h>
+
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Window.h"
 
@@ -20,34 +25,34 @@ bool Contains(const RectF &rect, const PointF &point)
     return point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
 }
 
-void FillRounded(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color, float radius)
+void FillRounded(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color, float radius)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
     if (target && brush)
     {
         target->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), radius, radius),
+            Quartz::RoundedRect(Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), radius, radius),
             brush);
     }
 }
 
 void DrawLabel(DeviceResources &resources, const std::wstring &text, const RectF &rect, float size,
-               const D2D1_COLOR_F &color, DWRITE_TEXT_ALIGNMENT alignment = DWRITE_TEXT_ALIGNMENT_CENTER)
+               const QUARTZ_COLOR_F &color, CORETEXT_TEXT_ALIGNMENT alignment = CORETEXT_TEXT_ALIGNMENT_CENTER)
 {
     auto *target = resources.GetRenderTarget();
-    auto *format = resources.GetTextFormat(L"Segoe UI", size, DWRITE_FONT_WEIGHT_NORMAL, alignment,
-                                           DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *format = resources.GetTextFormat(L"Segoe UI", size, CORETEXT_FONT_WEIGHT_NORMAL, alignment,
+                                           CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
     auto *brush = resources.GetSolidColorBrush(color);
     if (target && format && brush)
     {
         target->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), format,
-                          D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush,
-                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                          Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush,
+                          QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
     }
 }
 
-void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const D2D1_COLOR_F &color)
+void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const QUARTZ_COLOR_F &color)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
@@ -61,10 +66,10 @@ void DrawCloseIcon(DeviceResources &resources, const RectF &rect, const D2D1_COL
     const float shortSide = std::min(rect.width, rect.height);
     const float halfLength = shortSide * 0.22f;
     const float strokeWidth = std::max(shortSide * 0.075f, 1.0f);
-    target->DrawLine(D2D1::Point2F(centerX - halfLength, centerY - halfLength),
-                     D2D1::Point2F(centerX + halfLength, centerY + halfLength), brush, strokeWidth);
-    target->DrawLine(D2D1::Point2F(centerX + halfLength, centerY - halfLength),
-                     D2D1::Point2F(centerX - halfLength, centerY + halfLength), brush, strokeWidth);
+    target->DrawLine(Quartz::Point2F(centerX - halfLength, centerY - halfLength),
+                     Quartz::Point2F(centerX + halfLength, centerY + halfLength), brush, strokeWidth);
+    target->DrawLine(Quartz::Point2F(centerX + halfLength, centerY - halfLength),
+                     Quartz::Point2F(centerX - halfLength, centerY + halfLength), brush, strokeWidth);
 }
 } // namespace
 
@@ -173,12 +178,12 @@ void KeyboardPanel::RebuildLayout()
 
 void KeyboardPanel::Render(DeviceResources &resources)
 {
-    FillRounded(resources, bounds_, D2D1::ColorF(0x17181D), 8.0f);
+    FillRounded(resources, bounds_, Quartz::ColorF(0x17181D), 8.0f);
     DrawLabel(resources, L"Touch keyboard", {bounds_.x + 10.0f, bounds_.y, 160.0f, kHeaderHeight}, 12.0f,
-              D2D1::ColorF(0xD7D8DD), DWRITE_TEXT_ALIGNMENT_LEADING);
+              Quartz::ColorF(0xD7D8DD), CORETEXT_TEXT_ALIGNMENT_LEADING);
     if (closeHovered_ || closePressed_)
-        FillRounded(resources, closeRect_, D2D1::ColorF(0x3B3D46), 4.0f);
-    DrawCloseIcon(resources, closeRect_, D2D1::ColorF(0xF5F5F7));
+        FillRounded(resources, closeRect_, Quartz::ColorF(0x3B3D46), 4.0f);
+    DrawCloseIcon(resources, closeRect_, Quartz::ColorF(0xF5F5F7));
 
     size_t flatIndex = 0;
     for (const auto &row : rows_)
@@ -188,13 +193,13 @@ void KeyboardPanel::Render(DeviceResources &resources)
             const bool active = IsKeyActive(key);
             const bool hovered = flatIndex == hoveredKey_;
             const bool pressed = flatIndex == pressedKey_;
-            const D2D1_COLOR_F fill = pressed ? D2D1::ColorF(0x666A77)
-                                              : (active ? D2D1::ColorF(0x535866)
-                                                        : (hovered ? D2D1::ColorF(0x41434D) : D2D1::ColorF(0x2B2D34)));
+            const QUARTZ_COLOR_F fill = pressed ? Quartz::ColorF(0x666A77)
+                                              : (active ? Quartz::ColorF(0x535866)
+                                                        : (hovered ? Quartz::ColorF(0x41434D) : Quartz::ColorF(0x2B2D34)));
             FillRounded(resources, key.rect, fill, 5.0f);
             const bool characterKey = key.normal.size() == 1 && key.normal != L" ";
             const std::wstring label = characterKey && shiftActive_ && !key.shifted.empty() ? key.shifted : key.normal;
-            DrawLabel(resources, label, key.rect, characterKey ? 15.0f : 12.0f, D2D1::ColorF(0xF1F1F3));
+            DrawLabel(resources, label, key.rect, characterKey ? 15.0f : 12.0f, Quartz::ColorF(0xF1F1F3));
             ++flatIndex;
         }
     }
@@ -321,27 +326,37 @@ void KeyboardPanel::ActivateKey(size_t target)
     }
 }
 
+// macOS：参考实现用 SendInput 往前台窗口注入按键；这里用 CGEvent 发到系统事件流（需要辅助功能权限）。
 void KeyboardPanel::SendVirtualKey(WORD virtualKey)
 {
-    INPUT inputs[2] = {};
-    inputs[0].type = INPUT_KEYBOARD;
-    inputs[0].ki.wVk = virtualKey;
-    inputs[1] = inputs[0];
-    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(2, inputs, sizeof(INPUT));
+    const int keyCode = mac::MacKeyCodeFromVirtualKey(virtualKey);
+    if (keyCode < 0)
+        return;
+    for (const bool down : {true, false})
+    {
+        if (CGEventRef event = CGEventCreateKeyboardEvent(nullptr, static_cast<CGKeyCode>(keyCode), down))
+        {
+            CGEventPost(kCGHIDEventTap, event);
+            CFRelease(event);
+        }
+    }
 }
 
 void KeyboardPanel::SendText(const std::wstring &text)
 {
-    for (wchar_t ch : text)
+    const std::u16string utf16 = msime::text::WideToUtf16(text);
+    for (const char16_t ch : utf16)
     {
-        INPUT inputs[2] = {};
-        inputs[0].type = INPUT_KEYBOARD;
-        inputs[0].ki.wScan = ch;
-        inputs[0].ki.dwFlags = KEYEVENTF_UNICODE;
-        inputs[1] = inputs[0];
-        inputs[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-        SendInput(2, inputs, sizeof(INPUT));
+        const UniChar unit = static_cast<UniChar>(ch);
+        for (const bool down : {true, false})
+        {
+            if (CGEventRef event = CGEventCreateKeyboardEvent(nullptr, 0, down))
+            {
+                CGEventKeyboardSetUnicodeString(event, 1, &unit);
+                CGEventPost(kCGHIDEventTap, event);
+                CFRelease(event);
+            }
+        }
     }
 }
 

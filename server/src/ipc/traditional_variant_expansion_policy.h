@@ -278,15 +278,26 @@ std::optional<size_t> QuickPhraseBypassRank(const std::vector<WordItem> &items, 
                                              [&](const WordItem &item) { return counts_toward_slot(item); }));
 }
 
+inline bool IsAsciiCaseVariant(const std::string &word, const std::string &output_text)
+{
+    if (output_text.empty() || output_text.size() != word.size() || output_text == word)
+        return false;
+    const auto lower = [](unsigned char ch) { return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch; };
+    for (size_t i = 0; i < word.size(); ++i)
+        if (lower(word[i]) != lower(output_text[i]))
+            return false;
+    return true;
+}
+
 /**
- * 候选显示与上屏的文字。convert 为假（不做简转繁）时是 word；为真时取展开填的写法，
+ * 英文候选的大小写跟随用户输入，简体模式也保留。繁体模式取展开的写法，
  * 没有展开的候选由 to_output(word) 转换。
  */
 template <typename ToOutput>
 std::string CandidateOutputTextFor(const WordItem &item, bool convert, ToOutput &&to_output)
 {
     if (!convert)
-        return item.word;
+        return IsAsciiCaseVariant(item.word, item.output_text) ? item.output_text : item.word;
     if (!item.output_text.empty())
         return item.output_text;
     return to_output(item.word);

@@ -1,12 +1,8 @@
 #pragma once
 
-#include <d2d1.h>
-#include <d2d1_1.h>
-#include <d3d11.h>
-#include <dcomp.h>
-#include <dxgi1_2.h>
-#include <dwrite.h>
-#include <wincodec.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/apple/ImageIODecoding.h"
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -14,7 +10,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <wrl/client.h>
+#include "msimeui/apple/AppleRef.h"
 
 #include "AnimatedImage.h"
 #include "Types.h"
@@ -37,7 +33,7 @@ struct BackdropMaterial
     };
     Source source = Source::WindowsBehind;
     // Only the RGB channels are used; the two opacities say how much of it shows.
-    D2D1_COLOR_F tint = {0.0f, 0.0f, 0.0f, 1.0f};
+    QUARTZ_COLOR_F tint = {0.0f, 0.0f, 0.0f, 1.0f};
     float tintOpacity = 0.0f;
     float luminosityOpacity = 0.0f;
 
@@ -70,7 +66,7 @@ class DeviceResources
 
     // Axis-aligned clip that also feeds IsVisible(), so containers can skip children
     // that cannot reach the screen. Pair every PushClip with a PopClip.
-    void PushClip(const RectF &rect, D2D1_ANTIALIAS_MODE mode = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    void PushClip(const RectF &rect, QUARTZ_ANTIALIAS_MODE mode = QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE);
     void PopClip();
     // False only when `rect` is entirely outside the current clip.
     bool IsVisible(const RectF &rect) const;
@@ -83,7 +79,7 @@ class DeviceResources
     // the GPU driver takes a few hundred milliseconds, so a window that calls this early
     // gets that time back on its first frame.
     static void PrewarmComposition();
-    // An opaque composition surface ignores alpha, which lets Direct2D draw ClearType
+    // An opaque composition surface ignores alpha, which lets Quartz draw ClearType
     // text. Takes effect when the composition surface is next created.
     void SetCompositionOpaque(bool opaque);
     // Composes through Windows.UI.Composition instead of a DirectComposition swap chain:
@@ -105,7 +101,7 @@ class DeviceResources
     void SetBackdropMaterial(const BackdropMaterial &material);
     // Opens and closes a frame on the current target. In backdrop composition the device
     // context only exists between the two, so fetch GetRenderTarget() after BeginDraw.
-    // EndDraw returns D2DERR_RECREATE_TARGET when the device has to be recreated.
+    // EndDraw returns QUARTZERR_RECREATE_TARGET when the device has to be recreated.
     bool BeginDraw();
     HRESULT EndDraw();
     void Resize(UINT width, UINT height);
@@ -121,19 +117,19 @@ class DeviceResources
     /// on the same scale; a live render target is re-DPI'd immediately
     /// because target recreation can be skipped for same-size compositions.
     void SetDpiOverride(FLOAT dpi);
-    ID2D1RenderTarget *GetRenderTarget() const;
-    ID2D1DeviceContext *GetDeviceContext() const;
-    IDWriteFactory *GetDWriteFactory() const;
-    ID2D1SolidColorBrush *GetSolidColorBrush(const D2D1_COLOR_F &color);
-    IDWriteTextFormat *GetTextFormat(const std::wstring &fontFamily, float fontSize, DWRITE_FONT_WEIGHT fontWeight,
-                                     DWRITE_TEXT_ALIGNMENT textAlignment, DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment,
-                                     DWRITE_WORD_WRAPPING wordWrapping);
-    ID2D1Bitmap *GetBitmapFromFile(const std::wstring &filePath, D2D1_SIZE_F *size = nullptr);
+    QuartzRenderTarget *GetRenderTarget() const;
+    QuartzDeviceContext *GetDeviceContext() const;
+    CoreTextFactory *GetCoreTextFactory() const;
+    QuartzSolidColorBrush *GetSolidColorBrush(const QUARTZ_COLOR_F &color);
+    CoreTextFormat *GetTextFormat(const std::wstring &fontFamily, float fontSize, CORETEXT_FONT_WEIGHT fontWeight,
+                                     CORETEXT_TEXT_ALIGNMENT textAlignment, CORETEXT_PARAGRAPH_ALIGNMENT paragraphAlignment,
+                                     CORETEXT_WORD_WRAPPING wordWrapping);
+    QuartzBitmap *GetBitmapFromFile(const std::wstring &filePath, QUARTZ_SIZE_F *size = nullptr);
     // Like GetBitmapFromFile, but an animated image (APNG, animated GIF, multi-frame WebP)
     // returns the frame for the current animation time and moves GetNextAnimationDeadline()
     // to the moment that frame changes. Still images take the GetBitmapFromFile path. Sizes
     // are in DIPs at 96 DPI, one DIP per image pixel, the same as GetBitmapFromFile.
-    ID2D1Bitmap *GetImageFrame(const std::wstring &filePath, D2D1_SIZE_F *size = nullptr);
+    QuartzBitmap *GetImageFrame(const std::wstring &filePath, QUARTZ_SIZE_F *size = nullptr);
     // Drops every decoded image, still and animated, so files changed on disk are read again.
     void ClearImageCaches();
     // Off: images are drawn still, as GetBitmapFromFile decodes them (the APNG default image,
@@ -154,14 +150,14 @@ class DeviceResources
     void SetAnimatedBitmapBudget(size_t bytes);
     size_t GetAnimatedBitmapBytes() const;
     // Rasterizes an SVG document (UTF-8 markup) at `sizeDips` for the current DPI and
-    // caches the bitmap. Needs ID2D1DeviceContext5 (Windows 10 1703+); null otherwise.
-    ID2D1Bitmap *GetSvgBitmap(const std::string &markup, const SizeF &sizeDips);
+    // caches the bitmap. Needs QuartzDeviceContext5 (Windows 10 1703+); null otherwise.
+    QuartzBitmap *GetSvgBitmap(const std::string &markup, const SizeF &sizeDips);
     bool UsesComposition() const;
 
   private:
     struct BrushCacheEntry
     {
-        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+        msimeui::apple::AppleRef<QuartzSolidColorBrush> brush;
         uint64_t lastFrame = 0;
     };
 
@@ -171,32 +167,32 @@ class DeviceResources
         std::string markup;
         SizeF size = {};
         float dpi = 0.0f;
-        Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+        msimeui::apple::AppleRef<QuartzBitmap> bitmap;
     };
 
     struct TextFormatCacheEntry
     {
         std::wstring fontFamily;
         float fontSize = 0.0f;
-        DWRITE_FONT_WEIGHT fontWeight = DWRITE_FONT_WEIGHT_NORMAL;
-        DWRITE_TEXT_ALIGNMENT textAlignment = DWRITE_TEXT_ALIGNMENT_LEADING;
-        DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment = DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
-        DWRITE_WORD_WRAPPING wordWrapping = DWRITE_WORD_WRAPPING_WRAP;
-        Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+        CORETEXT_FONT_WEIGHT fontWeight = CORETEXT_FONT_WEIGHT_NORMAL;
+        CORETEXT_TEXT_ALIGNMENT textAlignment = CORETEXT_TEXT_ALIGNMENT_LEADING;
+        CORETEXT_PARAGRAPH_ALIGNMENT paragraphAlignment = CORETEXT_PARAGRAPH_ALIGNMENT_NEAR;
+        CORETEXT_WORD_WRAPPING wordWrapping = CORETEXT_WORD_WRAPPING_WRAP;
+        msimeui::apple::AppleRef<CoreTextFormat> format;
     };
 
     struct BitmapCacheEntry
     {
         std::wstring filePath;
-        D2D1_SIZE_F size = {};
-        Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+        QUARTZ_SIZE_F size = {};
+        msimeui::apple::AppleRef<QuartzBitmap> bitmap;
     };
 
     struct AnimatedBitmapEntry
     {
         std::wstring filePath;
-        D2D1_SIZE_F size = {};
-        std::vector<Microsoft::WRL::ComPtr<ID2D1Bitmap>> frames;
+        QUARTZ_SIZE_F size = {};
+        std::vector<msimeui::apple::AppleRef<QuartzBitmap>> frames;
         AnimationTimeline timeline;
         size_t bytes = 0;
         uint64_t lastFrame = 0;
@@ -214,46 +210,26 @@ class DeviceResources
     // over from earlier frames are dropped.
     static constexpr size_t kBrushCacheSoftLimit = 256;
 
-    static uint64_t ColorKey(const D2D1_COLOR_F &color);
+    static uint64_t ColorKey(const QUARTZ_COLOR_F &color);
     void TrimBrushCache();
-    bool BindCompositionSurface();
-    bool CreateCompositionDevice();
-    bool EnsureSurfaceComposition(UINT width, UINT height);
-    bool GrowDrawingSurface(UINT width, UINT height);
-    bool ApplyBackdropMaterial();
+    // macOS：窗口渲染目标的 DPI = 96 × backing scale（DPI 覆盖值按它相对 96 的比例再乘上去）。
     FLOAT DpiForHwnd() const;
 
     FLOAT dpiOverride_ = 0.0f;
 
     HWND hwnd_ = nullptr;
-    UINT pixelWidth_ = 1;
-    UINT pixelHeight_ = 1;
     bool composition_ = false;
     bool compositionOpaque_ = false;
     bool backdropComposition_ = false;
     BackdropMaterial backdropMaterial_;
 
-    // Windows.UI.Composition objects of backdrop composition; kept out of this header so
-    // users of msimeui do not pull in the WinRT headers.
-    struct SurfaceComposition;
-    std::unique_ptr<SurfaceComposition> surface_;
-    // The drawing surface's device context, set only between BeginDraw and EndDraw.
-    Microsoft::WRL::ComPtr<ID2D1DeviceContext> drawContext_;
-
-    Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory_;
-    Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory1_;
-    Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory_;
-    Microsoft::WRL::ComPtr<IWICImagingFactory> wicFactory_;
-    Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwndRenderTarget_;
-    Microsoft::WRL::ComPtr<ID3D11Device> d3dDevice_;
-    Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice_;
-    Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain_;
-    Microsoft::WRL::ComPtr<ID2D1Device> d2dDevice_;
-    Microsoft::WRL::ComPtr<ID2D1DeviceContext> deviceContext_;
-    Microsoft::WRL::ComPtr<ID2D1Bitmap1> dxgiBitmap_;
-    Microsoft::WRL::ComPtr<IDCompositionDevice> dcompDevice_;
-    Microsoft::WRL::ComPtr<IDCompositionTarget> dcompTarget_;
-    Microsoft::WRL::ComPtr<IDCompositionVisual> dcompVisual_;
+    msimeui::apple::AppleRef<QuartzFactory> quartzFactory_;
+    msimeui::apple::AppleRef<QuartzFactory1> quartzFactory1_;
+    msimeui::apple::AppleRef<CoreTextFactory> coreTextFactory_;
+    msimeui::apple::AppleRef<ImageIOImagingFactory> imageIOFactory_;
+    // 宿主窗口上的渲染目标；它同时也是设备上下文（QuartzDeviceContext5）。
+    msimeui::apple::AppleRef<QuartzHwndRenderTarget> hwndRenderTarget_;
+    msimeui::apple::AppleRef<QuartzDeviceContext> deviceContext_;
     std::unordered_map<uint64_t, BrushCacheEntry> brushCache_;
     uint64_t frame_ = 0;
     std::vector<TextFormatCacheEntry> textFormatCache_;

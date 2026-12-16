@@ -8,7 +8,7 @@ namespace
 {
 void ApplyColors(const CandidateSkinCatalog::CandidateColors &colors, CandSkinTokens &tokens)
 {
-    const auto apply = [](const std::string &value, D2D1_COLOR_F &out) {
+    const auto apply = [](const std::string &value, QUARTZ_COLOR_F &out) {
         if (!value.empty())
             out = ParseCandidateCssColor(value, out);
     };
@@ -19,8 +19,8 @@ void ApplyColors(const CandidateSkinCatalog::CandidateColors &colors, CandSkinTo
     // 换了翻译色就不再用下层（基底）的词性/分隔符配色：普通行回到与翻译同色，选中行跟随 selected_translation。
     if (!colors.translation.empty())
     {
-        tokens.translationPos = D2D1::ColorF(0, 0.0f);
-        tokens.translationSeparator = D2D1::ColorF(0, 0.0f);
+        tokens.translationPos = Quartz::ColorF(0, 0.0f);
+        tokens.translationSeparator = Quartz::ColorF(0, 0.0f);
     }
     if (!colors.selectedTranslation.empty())
     {

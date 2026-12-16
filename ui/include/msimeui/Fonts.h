@@ -1,6 +1,6 @@
 #pragma once
 
-#include <dwrite.h>
+#include "msimeui/apple/CoreTextLayout.h"
 #include <string>
 #include <vector>
 
@@ -8,7 +8,7 @@ namespace msimeui
 {
 const wchar_t *UiFontFamily();
 const wchar_t *UiFontFallbackFamily();
-void ApplyUiFontFallback(IDWriteFactory *factory, IDWriteTextFormat *format);
+void ApplyUiFontFallback(CoreTextFactory *factory, CoreTextFormat *format);
 
 // Resolved icon font/codepoint pair. `family` is null when no installed icon
 // font can actually render the requested glyph, in which case the caller must
@@ -26,5 +26,5 @@ struct IconGlyph
 IconGlyph ResolveIconGlyph(wchar_t fluentCodepoint, wchar_t mdl2Codepoint = 0);
 
 // Ordered, per-format fallback for missing glyphs, followed by the system mappings.
-void ApplyFontFallback(IDWriteFactory *factory, IDWriteTextFormat *format, const std::vector<std::wstring> &families);
+void ApplyFontFallback(CoreTextFactory *factory, CoreTextFormat *format, const std::vector<std::wstring> &families);
 } // namespace msimeui

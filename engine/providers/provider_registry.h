@@ -3,6 +3,7 @@
 #include "pinyin_candidate_provider.h"
 #include "wubi_candidate_provider.h"
 #include "japanese_candidate_provider.h"
+#include "zhuyin_candidate_provider.h"
 #include "../core/scheme_type.h"
 #include <string>
 
@@ -39,13 +40,30 @@ class ProviderRegistry
     int cache_dynamic_candidate_for_request(const QueryRequest &request, const std::string &word,
                                             CandidateSource source);
 
+    void set_wubi_profile(metasequoia::WubiProfile profile)
+    {
+        wubi_provider_.set_profile(profile);
+    }
+
+    // 按词反查五笔全码（候选注解用），表跟当前 profile 走。
+    std::optional<std::string> wubi_full_code_for_word(const std::string &word)
+    {
+        return wubi_provider_.full_code_for_word(word);
+    }
+
     void set_helpcode_keymap(HelpcodeUtils::SharedKeymap table)
     {
         pinyin_provider_.set_helpcode_keymap(std::move(table));
+    }
+
+    ZhuyinCandidateProvider &zhuyin_provider() noexcept
+    {
+        return zhuyin_provider_;
     }
 
   private:
     PinyinCandidateProvider pinyin_provider_;
     WubiCandidateProvider wubi_provider_;
     JapaneseCandidateProvider japanese_provider_;
+    ZhuyinCandidateProvider zhuyin_provider_;
 };

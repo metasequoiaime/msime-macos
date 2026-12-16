@@ -1,4 +1,5 @@
 #include "tests/includes/test_framework.h"
+#include "tests/includes/mac_test_support.h"
 
 #include "msimeui/DeviceResources.h"
 
@@ -13,8 +14,7 @@ class HiddenWindow
     HiddenWindow()
     {
         REQUIRE(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)));
-        hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, L"STATIC", L"DPI resource test", WS_POPUP, 0, 0, 256, 128,
-                               nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        hwnd = test::CreateHiddenHostWindow(256, 128, L"DPI resource test");
         REQUIRE(hwnd != nullptr);
     }
 
@@ -35,9 +35,9 @@ void CheckReusedTargetDpi(bool composition)
         return composition ? resources.EnsureForComposition(window.hwnd) : resources.EnsureForWindow(window.hwnd);
     };
     REQUIRE(ensure());
-    ID2D1RenderTarget *const target = resources.GetRenderTarget();
+    QuartzRenderTarget *const target = resources.GetRenderTarget();
     REQUIRE(target != nullptr);
-    const float windowDpi = static_cast<float>(GetDpiForWindow(window.hwnd));
+    const float windowDpi = test::WindowDeviceDpi(window.hwnd);
 
     // Reproduce the retained render target from the previous monitor DPI without
     // changing the user's display settings. Reuse must refresh DPI, not recreate it.
@@ -53,8 +53,8 @@ void CheckReusedTargetDpi(bool composition)
                     previousDpi, windowDpi, dpiX, dpiY);
         REQUIRE_NEAR(dpiX, windowDpi);
         REQUIRE_NEAR(dpiY, windowDpi);
-        const D2D1_SIZE_F size = target->GetSize();
-        const D2D1_SIZE_U pixels = target->GetPixelSize();
+        const QUARTZ_SIZE_F size = target->GetSize();
+        const QUARTZ_SIZE_U pixels = target->GetPixelSize();
         REQUIRE_NEAR(size.width, pixels.width * 96.0f / windowDpi);
         REQUIRE_NEAR(size.height, pixels.height * 96.0f / windowDpi);
     }
@@ -92,7 +92,7 @@ TEST_CASE(backdrop_composition_draws_through_a_drawing_surface)
     resources.SetBackdropComposition(true);
     REQUIRE(resources.EnsureForComposition(window.hwnd));
     REQUIRE(resources.UsesComposition());
-    const float windowDpi = static_cast<float>(GetDpiForWindow(window.hwnd));
+    const float windowDpi = test::WindowDeviceDpi(window.hwnd);
 
     for (const int width : {256, 600})
     {
@@ -100,22 +100,24 @@ TEST_CASE(backdrop_composition_draws_through_a_drawing_surface)
         REQUIRE(resources.EnsureForComposition(window.hwnd));
         resources.Resize(static_cast<UINT>(width), 128);
         REQUIRE(resources.BeginDraw());
-        ID2D1RenderTarget *target = resources.GetRenderTarget();
+        QuartzRenderTarget *target = resources.GetRenderTarget();
         REQUIRE(target != nullptr);
         float dpiX = 0.0f;
         float dpiY = 0.0f;
         target->GetDpi(&dpiX, &dpiY);
         REQUIRE_NEAR(dpiX, windowDpi);
-        target->Clear(D2D1::ColorF(0, 0.0f));
-        ID2D1SolidColorBrush *brush = resources.GetSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Red));
+        target->Clear(Quartz::ColorF(0, 0.0f));
+        QuartzSolidColorBrush *brush = resources.GetSolidColorBrush(Quartz::ColorF(Quartz::ColorF::Red));
         REQUIRE(brush != nullptr);
-        target->FillRectangle(D2D1::RectF(0.0f, 0.0f, 10.0f, 10.0f), brush);
+        target->FillRectangle(Quartz::RectF(0.0f, 0.0f, 10.0f, 10.0f), brush);
         resources.SetBackdrop({4.0f, 4.0f, static_cast<float>(width) / 2.0f, 50.0f}, 8.0f);
         REQUIRE(SUCCEEDED(resources.EndDraw()));
         REQUIRE(SUCCEEDED(resources.Present()));
-        // Between frames resources are still created on the device's own context.
+        // Between frames resources are still created on the device's own context. On macOS the
+        // window target is one object that draws into AppKit's context only during WM_PAINT, so
+        // the same target serves both inside and between frames.
         REQUIRE(resources.GetRenderTarget() != nullptr);
-        REQUIRE(resources.GetRenderTarget() != target);
+        REQUIRE(resources.GetRenderTarget() == target);
     }
 
     // Materials build their effect graph on the live surface; a bad graph would drop the surface.
@@ -124,13 +126,13 @@ TEST_CASE(backdrop_composition_draws_through_a_drawing_surface)
     {
         msimeui::BackdropMaterial material;
         material.source = source;
-        material.tint = D2D1::ColorF(0x202020);
+        material.tint = Quartz::ColorF(0x202020);
         material.tintOpacity = 0.8f;
         material.luminosityOpacity = 1.0f;
         resources.SetBackdropMaterial(material);
         REQUIRE(resources.EnsureForComposition(window.hwnd));
         REQUIRE(resources.BeginDraw());
-        resources.GetRenderTarget()->Clear(D2D1::ColorF(0, 0.0f));
+        resources.GetRenderTarget()->Clear(Quartz::ColorF(0, 0.0f));
         resources.SetBackdrop({4.0f, 4.0f, 120.0f, 50.0f}, 8.0f);
         REQUIRE(SUCCEEDED(resources.EndDraw()));
     }
@@ -138,7 +140,7 @@ TEST_CASE(backdrop_composition_draws_through_a_drawing_surface)
     resources.SetBackdropComposition(false);
     REQUIRE(resources.EnsureForComposition(window.hwnd));
     REQUIRE(resources.BeginDraw());
-    resources.GetRenderTarget()->Clear(D2D1::ColorF(0, 0.0f));
+    resources.GetRenderTarget()->Clear(Quartz::ColorF(0, 0.0f));
     REQUIRE(SUCCEEDED(resources.EndDraw()));
     REQUIRE(SUCCEEDED(resources.Present()));
 }

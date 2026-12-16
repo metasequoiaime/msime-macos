@@ -1,0 +1,134 @@
+// msime_window_smoke：在一个独立的 NSApplication 里建出 server 的四个小窗口，喂一页候选，走真实的窗口过程
+// （WM_SHOW_MAIN_WINDOW → CandidatePresenter → drawRect:），检查「已绘制回声」，并把候选窗、悬浮工具栏、
+// 托盘菜单与光标状态提示渲染成 PNG（msimeui::mac::SnapshotHostWindow，不需要屏幕录制权限）。
+//
+//   msime_window_smoke <输出目录> [停留秒数]
+//
+// 建议用 METASEQUOIA_IME_CONFIG_DIR 指向临时目录，免得动到真实配置。
+#define BOOL MSIME_WIN_BOOL
+#include <windows.h>
+#undef BOOL
+
+#import <AppKit/AppKit.h>
+
+#define BOOL MSIME_WIN_BOOL
+#include "config/ime_config.h"
+#include "defines/defines.h"
+#include "defines/globals.h"
+#include "global/globals.h"
+#include "ipc/ipc.h"
+#include "ipc/inproc_transport.h"
+#include "utils/common_utils.h"
+#include "utils/window_utils.h"
+#include "msimeui/mac/HostWindow.h"
+#include "window/caret_state_indicator.h"
+#include "window/window_bridge_mac.h"
+#undef BOOL
+
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+
+namespace
+{
+void Pump(double seconds)
+{
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+bool Snapshot(HWND hwnd, const std::string &path)
+{
+    const bool ok = hwnd && msimeui::mac::SnapshotHostWindow(hwnd, path.c_str());
+    RECT rect{};
+    GetWindowRect(hwnd, &rect);
+    std::printf("%s %s rect=(%d,%d %dx%d) visible=%d\n", ok ? "wrote" : "FAILED", path.c_str(), rect.left, rect.top,
+                rect.right - rect.left, rect.bottom - rect.top, IsWindowVisible(hwnd) ? 1 : 0);
+    return ok;
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    @autoreleasepool
+    {
+        const std::string out = argc > 1 ? argv[1] : "/tmp";
+        const double linger = argc > 2 ? std::atof(argv[2]) : 0.5;
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [NSApp finishLaunching];
+
+        InitImeConfig();
+        if (!CreateImeWindows())
+        {
+            std::printf("CreateImeWindows failed\n");
+            return 1;
+        }
+        Pump(0.3);
+
+        auto page = std::make_shared<Global::CandidatePageSnapshot>();
+        const char *words[] = {"你好", "拟好", "你号", "泥壕", "倪浩", "你", "尼", "妮"};
+        for (const char *word : words)
+        {
+            CandidateViewItem view;
+            view.text = word;
+            page->page_views.push_back(view);
+            page->page_words.push_back(string_to_wstring(word));
+        }
+        page->page_count = 3;
+        page->page_item_count = static_cast<int>(page->page_views.size());
+        page->has_next_page = true;
+        page->generation = 42;
+        Global::PublishCandidatePageSnapshot(page);
+        Global::Point[0] = 400;
+        Global::Point[1] = 300;
+
+        // 与 ipc 一样经接缝投递（任意线程可调），在主线程上执行。
+        ImeWindowPostMessage(::global_hwnd, WM_SHOW_MAIN_WINDOW, 0, 0);
+        Pump(0.3);
+        const std::uint64_t echoed = Global::rendered_candidate_page_generation.load();
+        std::printf("candidate shown=%d rendered_generation=%llu (expected 42)\n", ::is_global_wnd_cand_shown ? 1 : 0,
+                    static_cast<unsigned long long>(echoed));
+        bool ok = echoed == 42 && ::is_global_wnd_cand_shown;
+        ok &= Snapshot(::global_hwnd, out + "/candidate.png");
+
+        // The toolbar also checks whether the foreground IMK client is connected.
+        constexpr std::uint64_t client = 1;
+        const auto registration = RegisterMainPipeClient(client);
+        FanyImeInproc::SetForegroundClient(client);
+        ok &= registration != 0 && IsForegroundInputThreadConnectedPipeClient();
+        ImeWindowPostMessage(::global_hwnd, WM_IMEACTIVATE, 0, 0);
+        Pump(0.5);
+        ok &= Snapshot(::global_hwnd_ftb, out + "/toolbar.png");
+        if (GetConfiguredFloatingToolbarEnabled() && !CheckFullscreen(nullptr))
+            ok &= IsWindowVisible(::global_hwnd_ftb) != FALSE;
+
+        // 托盘菜单：语言栏右键（图标矩形随消息转交）。
+        auto *icon = new RECT{900, 600, 920, 620};
+        ImeWindowPostMessage(::global_hwnd_menu, WM_LANGBAR_RIGHTCLICK, 0, reinterpret_cast<LPARAM>(icon));
+        Pump(0.3);
+        ok &= Snapshot(::global_hwnd_menu, out + "/menu.png");
+
+        // 光标状态提示。
+        auto *request = new CaretStateIndicator::ShowRequest{};
+        request->badge.text = L"中";
+        request->caret = POINT{400, 500};
+        ImeWindowPostMessage(::global_hwnd_caret_state, WM_SHOW_CARET_STATE, 0, reinterpret_cast<LPARAM>(request));
+        Pump(0.2);
+        Snapshot(::global_hwnd_caret_state, out + "/caret_state.png");
+
+        Pump(linger);
+        ImeWindowPostMessage(::global_hwnd, WM_HIDE_MAIN_WINDOW, 0, 0);
+        Pump(0.1);
+        std::printf("candidate hidden=%d\n", ::is_global_wnd_cand_shown ? 0 : 1);
+        ok &= !::is_global_wnd_cand_shown;
+        FanyImeInproc::SetForegroundClient(0);
+        UnregisterPipeClientHandle(client, FanyImePipeRole::Main, registration);
+        ImeWindowPostMessage(::global_hwnd, WM_IMEDEACTIVATE, 0, 0);
+        Pump(0.2);
+        ok &= !IsWindowVisible(::global_hwnd_ftb);
+        DestroyImeWindows();
+        std::printf("%s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 1;
+    }
+}

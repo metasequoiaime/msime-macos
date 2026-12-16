@@ -1,0 +1,97 @@
+#include "voice_platform_mac.h"
+#include "voice-input/voice_input_service.h"
+
+#include <ApplicationServices/ApplicationServices.h>
+
+// Optional global keyboard path (≈ the reference's WH_KEYBOARD_LL hook). A session event tap
+// that may swallow events needs Accessibility trust; it is only installed when the process is
+// already trusted, so the IME never prompts for it. All functions run on the main thread; the
+// tap's run-loop source is attached to the main run loop.
+namespace VoiceInput::Platform
+{
+namespace
+{
+CFMachPortRef g_tap = nullptr;
+CFRunLoopSourceRef g_source = nullptr;
+KeyTapHandler g_handler;
+
+CGEventRef TapCallback(CGEventTapProxy, CGEventType type, CGEventRef event, void *)
+{
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput)
+    {
+        if (g_tap)
+            CGEventTapEnable(g_tap, true);
+        return event;
+    }
+    if (!g_handler || CGEventGetIntegerValueField(event, kCGEventSourceUserData) == kSyntheticEventTag)
+        return event;
+    int kind = 0;
+    switch (type)
+    {
+    case kCGEventFlagsChanged:
+        kind = 0;
+        break;
+    case kCGEventKeyDown:
+        kind = 1;
+        break;
+    case kCGEventKeyUp:
+        kind = 2;
+        break;
+    default:
+        return event;
+    }
+    const auto key_code = static_cast<std::uint16_t>(CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode));
+    const auto flags = static_cast<std::uint64_t>(CGEventGetFlags(event));
+    const bool repeat = CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0;
+    return g_handler(kind, key_code, flags, repeat) ? nullptr : event;
+}
+} // namespace
+
+bool InstallGlobalKeyTap(KeyTapHandler handler)
+{
+    RemoveGlobalKeyTap();
+    if (!AXIsProcessTrusted())
+        return false;
+    const CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
+                             CGEventMaskBit(kCGEventFlagsChanged);
+    g_tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask, TapCallback,
+                             nullptr);
+    if (!g_tap)
+        return false;
+    g_source = CFMachPortCreateRunLoopSource(nullptr, g_tap, 0);
+    if (!g_source)
+    {
+        CFRelease(g_tap);
+        g_tap = nullptr;
+        return false;
+    }
+    g_handler = std::move(handler);
+    CFRunLoopAddSource(CFRunLoopGetMain(), g_source, kCFRunLoopCommonModes);
+    CGEventTapEnable(g_tap, true);
+    return true;
+}
+
+void RemoveGlobalKeyTap()
+{
+    if (g_tap)
+        CGEventTapEnable(g_tap, false);
+    if (g_source)
+    {
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), g_source, kCFRunLoopCommonModes);
+        CFRelease(g_source);
+        g_source = nullptr;
+    }
+    if (g_tap)
+    {
+        CFMachPortInvalidate(g_tap);
+        CFRelease(g_tap);
+        g_tap = nullptr;
+    }
+    g_handler = {};
+}
+
+bool IsGlobalKeyTapInstalled()
+{
+    return g_tap != nullptr;
+}
+} // namespace VoiceInput::Platform

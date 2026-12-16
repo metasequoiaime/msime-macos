@@ -2,13 +2,14 @@
 #include "settings/native/native_settings_pages.h"
 
 #include "config/ai_provider.h"
+#include "config/ime_config.h"
 
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Fonts.h"
 #include "msimeui/Window.h"
 
-#include <dwrite.h>
-#include <wrl/client.h>
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msimeui/apple/AppleRef.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,7 +22,7 @@ namespace native_settings
 {
 namespace
 {
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 constexpr float kUnbounded = 100000.0f;
 
@@ -95,9 +96,9 @@ struct Span
 {
     std::wstring text;
     float size = kFontCaption;
-    std::function<D2D1_COLOR_F()> color;
+    std::function<QUARTZ_COLOR_F()> color;
     std::wstring family;
-    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+    CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL;
     std::function<void()> onClick;
     float marginLeft = 0.0f;
 };
@@ -105,7 +106,7 @@ struct Span
 class RichText : public msimeui::Visual
 {
   public:
-    RichText(float baseSize, float lineHeight, DWRITE_WORD_WRAPPING wrapping)
+    RichText(float baseSize, float lineHeight, CORETEXT_WORD_WRAPPING wrapping)
         : baseSize_(baseSize), lineHeight_(lineHeight), wrapping_(wrapping)
     {
     }
@@ -120,10 +121,10 @@ class RichText : public msimeui::Visual
 
     SizeF Measure(const SizeF &availableSize) override
     {
-        IDWriteTextLayout *layout = Layout(availableSize.width);
+        CoreTextLayout *layout = Layout(availableSize.width);
         if (!layout)
             return {};
-        DWRITE_TEXT_METRICS metrics{};
+        CORETEXT_TEXT_METRICS metrics{};
         layout->GetMetrics(&metrics);
         return {std::min(std::ceil(metrics.widthIncludingTrailingWhitespace), availableSize.width), metrics.height};
     }
@@ -135,23 +136,23 @@ class RichText : public msimeui::Visual
 
     void Render(msimeui::DeviceResources &dr) override
     {
-        ID2D1RenderTarget *target = dr.GetRenderTarget();
-        IDWriteTextLayout *layout = Layout(bounds_.width);
+        QuartzRenderTarget *target = dr.GetRenderTarget();
+        CoreTextLayout *layout = Layout(bounds_.width);
         if (!target || !layout)
             return;
         UINT32 start = 0;
         for (size_t i = 0; i < spans_.size(); ++i)
         {
             const UINT32 length = static_cast<UINT32>(Text(i).size());
-            const D2D1_COLOR_F color = spans_[i].color ? spans_[i].color() : CurrentPalette().text;
-            if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(color))
+            const QUARTZ_COLOR_F color = spans_[i].color ? spans_[i].color() : CurrentPalette().text;
+            if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color))
                 layout->SetDrawingEffect(brush, {start, length});
             layout->SetUnderline(static_cast<int>(i) == hovered_ && spans_[i].onClick, {start, length});
             start += length;
         }
-        if (ID2D1SolidColorBrush *brush = dr.GetSolidColorBrush(CurrentPalette().text))
-            target->DrawTextLayout(D2D1::Point2F(bounds_.x, bounds_.y), layout, brush,
-                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(CurrentPalette().text))
+            target->DrawTextLayout(Quartz::Point2F(bounds_.x, bounds_.y), layout, brush,
+                                   QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
 
     bool OnMouseMove(const POINT &point, WPARAM) override
@@ -209,7 +210,7 @@ class RichText : public msimeui::Visual
         const PointF dip = window_->ClientPixelsToDips(point);
         BOOL trailing = FALSE;
         BOOL inside = FALSE;
-        DWRITE_HIT_TEST_METRICS metrics{};
+        CORETEXT_HIT_TEST_METRICS metrics{};
         layout_->HitTestPoint(dip.x - bounds_.x, dip.y - bounds_.y, &trailing, &inside, &metrics);
         if (!inside)
             return -1;
@@ -224,22 +225,22 @@ class RichText : public msimeui::Visual
         return -1;
     }
 
-    IDWriteTextLayout *Layout(float maxWidth)
+    CoreTextLayout *Layout(float maxWidth)
     {
-        const float width = wrapping_ == DWRITE_WORD_WRAPPING_NO_WRAP ? kUnbounded : std::max(maxWidth, 1.0f);
+        const float width = wrapping_ == CORETEXT_WORD_WRAPPING_NO_WRAP ? kUnbounded : std::max(maxWidth, 1.0f);
         if (layout_ && width_ == width)
             return layout_.Get();
         layout_.Reset();
         width_ = width;
-        IDWriteFactory *factory = DWriteFactory();
+        CoreTextFactory *factory = DWriteFactory();
         if (!factory)
             return nullptr;
         std::wstring text;
         for (size_t i = 0; i < spans_.size(); ++i)
             text += Text(i);
-        ComPtr<IDWriteTextFormat> format;
-        if (FAILED(factory->CreateTextFormat(UiFontFamily().c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                             DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, baseSize_, L"zh-cn",
+        AppleRef<CoreTextFormat> format;
+        if (FAILED(factory->CreateTextFormat(UiFontFamily().c_str(), nullptr, CORETEXT_FONT_WEIGHT_NORMAL,
+                                             CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, baseSize_, L"zh-cn",
                                              format.GetAddressOf())))
             return nullptr;
         msimeui::ApplyUiFontFallback(factory, format.Get());
@@ -250,7 +251,7 @@ class RichText : public msimeui::Visual
         UINT32 start = 0;
         for (size_t i = 0; i < spans_.size(); ++i)
         {
-            const DWRITE_TEXT_RANGE range = {start, static_cast<UINT32>(Text(i).size())};
+            const CORETEXT_TEXT_RANGE range = {start, static_cast<UINT32>(Text(i).size())};
             layout_->SetFontSize(spans_[i].size, range);
             layout_->SetFontWeight(spans_[i].weight, range);
             if (!spans_[i].family.empty())
@@ -259,13 +260,13 @@ class RichText : public msimeui::Visual
         }
         if (lineHeight_ > 0.0f)
         {
-            DWRITE_LINE_METRICS line{};
+            CORETEXT_LINE_METRICS line{};
             UINT32 count = 0;
             layout_->GetLineMetrics(&line, 1, &count);
             if (count > 0)
             {
                 const float spacing = baseSize_ * lineHeight_;
-                layout_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, spacing,
+                layout_->SetLineSpacing(CORETEXT_LINE_SPACING_METHOD_UNIFORM, spacing,
                                         line.baseline + (spacing - line.height) * 0.5f);
             }
         }
@@ -274,15 +275,15 @@ class RichText : public msimeui::Visual
 
     float baseSize_ = kFontCaption;
     float lineHeight_ = 0.0f;
-    DWRITE_WORD_WRAPPING wrapping_ = DWRITE_WORD_WRAPPING_WRAP;
+    CORETEXT_WORD_WRAPPING wrapping_ = CORETEXT_WORD_WRAPPING_WRAP;
     std::vector<Span> spans_;
     float width_ = -1.0f;
-    ComPtr<IDWriteTextLayout> layout_;
+    AppleRef<CoreTextLayout> layout_;
     int hovered_ = -1;
     int pressed_ = -1;
 };
 
-std::function<D2D1_COLOR_F()> Muted()
+std::function<QUARTZ_COLOR_F()> Muted()
 {
     return [] { return CurrentPalette().textMuted; };
 }
@@ -675,9 +676,9 @@ class BareRadio : public msimeui::Visual
     {
         const bool light = CurrentPalette().light;
         // Chrome's form-control palette: accent #0075ff (light) / #99c8ff (dark).
-        const D2D1_COLOR_F accent = light ? Hex(0x0075FF) : Hex(0x99C8FF);
-        const D2D1_COLOR_F ring = light ? Hex(0x767676) : Hex(0x858585);
-        const D2D1_COLOR_F fill = light ? Hex(0xFFFFFF) : Hex(0x3B3B3B);
+        const QUARTZ_COLOR_F accent = light ? Hex(0x0075FF) : Hex(0x99C8FF);
+        const QUARTZ_COLOR_F ring = light ? Hex(0x767676) : Hex(0x858585);
+        const QUARTZ_COLOR_F fill = light ? Hex(0xFFFFFF) : Hex(0x3B3B3B);
         if (disabled_)
             PushOpacity(dr, 0.5f);
         const RectF box = {bounds_.x + 5.0f, bounds_.y + (bounds_.height - 16.0f) * 0.5f + 3.0f, 13.0f, 13.0f};
@@ -736,7 +737,7 @@ class ApiField : public msimeui::Panel
     {
         TextStyle labelStyle;
         labelStyle.size = kFontCaption;
-        labelStyle.weight = DWRITE_FONT_WEIGHT_MEDIUM;
+        labelStyle.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
         label_ = std::make_shared<Label>(std::move(label), labelStyle, TextRole::Secondary);
         AddChild(label_);
         if (!readOnly_)
@@ -829,7 +830,7 @@ class ApiField : public msimeui::Panel
             const RectF eye = EyeRect();
             if (eyeHot_)
                 FillRounded(dr, eye, 5.0f, WithAlpha(p.text, 0.08f));
-            const D2D1_COLOR_F color = eyeHot_ ? p.text : p.textMuted;
+            const QUARTZ_COLOR_F color = eyeHot_ ? p.text : p.textMuted;
             const std::string markup = TintSvg(revealed_ ? kEyeHide : kEyeShow, color);
             DrawSvg(dr, markup, {eye.x + 7.0f, eye.y + 7.0f, 18.0f, 18.0f});
         }
@@ -1220,7 +1221,7 @@ std::vector<Span> NameSpans(const std::wstring &name, const std::wstring &meta, 
                          kFontCaption,
                          [] { return CurrentPalette().accentStrong; },
                          {},
-                         DWRITE_FONT_WEIGHT_NORMAL,
+                         CORETEXT_FONT_WEIGHT_NORMAL,
                          std::move(onLink)});
     return spans;
 }
@@ -1233,7 +1234,7 @@ ModelRow MakeModelRow(PageContext &context, const std::string &id, const std::ws
     row.id = id;
     row.url = url;
     SettingsModel *model = &context.model;
-    row.name = std::make_shared<RichText>(13.0f, 0.0f, DWRITE_WORD_WRAPPING_WRAP);
+    row.name = std::make_shared<RichText>(13.0f, 0.0f, CORETEXT_WORD_WRAPPING_WRAP);
     const std::string link = url;
     row.name->SetSpans(NameSpans(name, meta, !link.empty(), [model, link]() { model->Post("openExternalUrl", link); }));
     auto info = std::make_shared<Column>(0.0f);
@@ -1593,6 +1594,11 @@ VisualPtr BuildInputPage(PageContext &context)
         auto options = Col({quanpin, std::make_shared<Divider>(Divider::Kind::Option), shuangpin,
                             std::make_shared<Divider>(Divider::Kind::Option), wubi},
                            8.0f);
+        if (IsZhuyinDictionaryAvailable())
+        {
+            options->Add(std::make_shared<Divider>(Divider::Kind::Option));
+            options->Add(s->schemeGroup->Add(L"注音（大千标准键盘）", "zhuyin"));
+        }
         options->SetMargin({0.0f, 12.0f, 0.0f, 0.0f});
         s->chineseSections.push_back(AddHideableSection(page, Col({MakeTitle(L"输入方案"), options})));
     }
@@ -1610,7 +1616,7 @@ VisualPtr BuildInputPage(PageContext &context)
     // ---- 自定义双拼 ----
     {
         // The NSimSun runs make each line box taller than 1.6 x 12px (31 device px at 150%).
-        auto description = std::make_shared<RichText>(kFontCaption, 20.67f / kFontCaption, DWRITE_WORD_WRAPPING_WRAP);
+        auto description = std::make_shared<RichText>(kFontCaption, 20.67f / kFontCaption, CORETEXT_WORD_WRAPPING_WRAP);
         description->SetSpans(
             {Plain(L"把 UTF-8 编码的 "), Code(L".toml"),
              Plain(L" 双拼方案文件放进下面的文件夹，点击“刷新方案”后即可在上方双拼方案中选择。 文件里用 "),
@@ -2105,7 +2111,7 @@ VisualPtr BuildInputPage(PageContext &context)
         s->modeGroup->SetValue(mode);
         s->SyncMode(mode);
         const std::string schema = model->GetString("input.schema");
-        if (schema == "quanpin" || schema == "shuangpin" || schema == "wubi")
+        if (schema == "quanpin" || schema == "shuangpin" || schema == "wubi" || schema == "zhuyin")
             s->schemeGroup->SetValue(schema);
         s->japaneseGroup->SetValue("romaji");
 

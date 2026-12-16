@@ -1,67 +1,40 @@
 #include "common_utils.h"
-#include <boost/locale.hpp>
+
+#include "platform/mac/string_convert.h"
+
+#include <CoreFoundation/CoreFoundation.h>
+#include <pwd.h>
+#include <unistd.h>
+
+#include <cstdlib>
 #include <memory>
 
 using namespace std;
 
-void ShowErrorMessage(HWND hWnd, const std::wstring &message)
+void ShowErrorMessage(HWND /*hWnd*/, const std::wstring &message)
 {
-    MessageBox(hWnd, message.c_str(), L"Error", MB_OK);
+    // MessageBox(hWnd, message, L"Error", MB_OK) 的对应物：CFUserNotification 不需要 NSApp，
+    // 在任何线程都能弹，并且和 MessageBox 一样阻塞到用户点「好」。
+    const std::string utf8 = msime::text::WideToUtf8(message);
+    CFStringRef text = CFStringCreateWithBytes(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(utf8.data()),
+                                               static_cast<CFIndex>(utf8.size()), kCFStringEncodingUTF8, false);
+    CFOptionFlags response = 0;
+    CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, nullptr, nullptr, nullptr, CFSTR("Error"),
+                                   text, nullptr, nullptr, nullptr, &response);
+    if (text)
+        CFRelease(text);
 }
 
+// 参考实现用 boost::locale::conv::utf_to_utf；Boost.Locale 是编译库，这里换成同样「非法序列
+// 替换、不抛异常」的 platform/mac/string_convert.h。
 std::string wstring_to_string(const std::wstring &wstr)
 {
-    return boost::locale::conv::utf_to_utf<std::string::value_type>(wstr);
+    return msime::text::WideToUtf8(wstr);
 }
 
 std::wstring string_to_wstring(const std::string &str)
 {
-    return boost::locale::conv::utf_to_utf<std::wstring::value_type>(str);
-}
-
-void SendUnicode(const wchar_t data)
-{
-    INPUT input[4];
-
-    input[0].type = INPUT_KEYBOARD;
-    input[0].ki.wVk = 0;
-    input[0].ki.wScan = data;
-    input[0].ki.dwFlags = KEYEVENTF_UNICODE;
-    input[0].ki.time = 0;
-    input[0].ki.dwExtraInfo = GetMessageExtraInfo();
-    SendInput(1, &input[0], sizeof(INPUT));
-
-    input[1].type = INPUT_KEYBOARD;
-    input[1].ki.wVk = 0;
-    input[1].ki.wScan = data;
-    input[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-    input[1].ki.time = 0;
-    input[1].ki.dwExtraInfo = GetMessageExtraInfo();
-    SendInput(1, &input[1], sizeof(INPUT));
-}
-
-//
-// In telegram, SendUnicode when words are en chars will trigger tsf, so we need to send char directly
-//
-void SendCharToForeground(wchar_t ch)
-{
-    HWND hwnd = GetForegroundWindow();
-    PostMessage(hwnd, WM_CHAR, ch, 0);
-}
-
-void SendImeInputs(std::wstring words)
-{
-    for (wchar_t ch : words)
-    {
-        if ((ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z'))
-        {
-            SendCharToForeground(ch);
-        }
-        else
-        {
-            SendUnicode(ch);
-        }
-    }
+    return msime::text::Utf8ToWide(str);
 }
 
 namespace CommonUtils
@@ -78,15 +51,12 @@ string get_ime_data_path()
 
 string get_username()
 {
-    char *localAppDataDir = nullptr;
-    std::string localAppDataDirStr;
-    errno_t err = _dupenv_s(&localAppDataDir, nullptr, "USERNAME");
-    if (err == 0 && localAppDataDir != nullptr)
-    {
-        localAppDataDirStr = std::string(localAppDataDir);
-    }
-    std::unique_ptr<char, decltype(&free)> dirPtr(localAppDataDir, free);
-    return localAppDataDirStr.empty() ? "" : localAppDataDirStr;
+    // 参考实现读 USERNAME 环境变量；macOS 上对应的是 USER，取不到时问 getpwuid。
+    if (const char *user = std::getenv("USER"); user != nullptr && user[0] != '\0')
+        return std::string(user);
+    if (const passwd *entry = getpwuid(getuid()); entry != nullptr && entry->pw_name != nullptr)
+        return std::string(entry->pw_name);
+    return "";
 }
 
 std::vector<std::wstring> cvt_str_to_vector(std::wstring text)

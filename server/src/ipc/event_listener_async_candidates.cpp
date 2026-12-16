@@ -20,6 +20,7 @@
 #include "ai/ai_assistant.h"
 #include "ai/jev_candidate_policy.h"
 #include "english/english_ime.h"
+#include "english/english_candidate_text_policy.h"
 #include "config/ime_config.h"
 #include "mixed/mixed_candidates.h"
 
@@ -297,11 +298,20 @@ void ApplyEnglishCandidates(std::vector<WordItem> candidates, const std::string 
                          candidates.end());
         candidates.insert(candidates.begin(), WordItem("", input, 0, CandidateSource::Generated));
     }
-    else if (candidates.empty() && !input.empty())
+    else if (!input.empty() && std::none_of(candidates.begin(), candidates.end(), [](const WordItem &item) {
+                 return item.source == CandidateSource::EnglishDictionary || item.english_phrase;
+             }))
     {
-        // A raw fallback is selectable, but it is not an english.db row
-        // and therefore must not participate in dictionary mutations.
-        candidates.emplace_back("", input, 0, CandidateSource::Generated);
+        // A spelling suggestion always requires explicit selection.
+        candidates.insert(candidates.begin(), WordItem("", input, 0, CandidateSource::Generated));
+    }
+    for (auto &candidate : candidates)
+    {
+        if (candidate.source == CandidateSource::Generated && candidate.corrected_from.empty() && !candidate.english_phrase)
+            continue;
+        auto cased = EnglishIme::WithTypedCase(input, candidate.word);
+        if (cased != candidate.word)
+            candidate.output_text = std::move(cased);
     }
     items = std::move(candidates);
     Global::candidate_ui.item_total_count = static_cast<int>(items.size());

@@ -4,7 +4,9 @@
 
 #include <sqlite3.h>
 #include <windows.h>
-#include <bcrypt.h>
+
+#include "platform/mac/crypto.h"
+#include "platform/mac/string_convert.h"
 
 #include <charconv>
 #include <chrono>
@@ -408,25 +410,10 @@ template <typename T> void put(std::string &out, T value)
     out.append(bytes, sizeof(T));
 }
 
+// macOS：BCryptHash(SHA-256) 换成 CommonCrypto。
 std::string sha256_hex(const std::string &data)
 {
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0)))
-        throw std::runtime_error("cannot open SHA-256 provider");
-    unsigned char digest[32];
-    const NTSTATUS status = BCryptHash(algorithm, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char *>(data.data())),
-                                       static_cast<ULONG>(data.size()), digest, sizeof(digest));
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    if (!BCRYPT_SUCCESS(status))
-        throw std::runtime_error("SHA-256 failed");
-    static const char hex[] = "0123456789abcdef";
-    std::string result;
-    for (const unsigned char byte : digest)
-    {
-        result.push_back(hex[byte >> 4]);
-        result.push_back(hex[byte & 15]);
-    }
-    return result;
+    return msime::mac::crypto::ToHex(msime::mac::crypto::Sha256(data));
 }
 
 void restore_japanese(const fs::path &tokens_path, const fs::path &connection_path, const fs::path &target,
@@ -632,4 +619,18 @@ int wmain(int argc, wchar_t **argv)
         log_line("dictionary build failed with an unknown error");
         return 1;
     }
+}
+
+// macOS：没有 wmain。参数按 UTF-8 收进来，转成宽字符串后交给上面原样保留的 wmain。
+int main(int argc, char **argv)
+{
+    std::vector<std::wstring> storage;
+    storage.reserve(static_cast<size_t>(argc));
+    for (int i = 0; i < argc; ++i)
+        storage.push_back(msime::text::Utf8ToWide(argv[i] ? argv[i] : ""));
+    std::vector<wchar_t *> wide_argv;
+    for (auto &arg : storage)
+        wide_argv.push_back(arg.data());
+    wide_argv.push_back(nullptr);
+    return wmain(argc, wide_argv.data());
 }

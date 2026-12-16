@@ -1,16 +1,13 @@
 #include "tencent_tmt.h"
 
 #include "translation_gloss.h"
-#include <Windows.h>
-#include <bcrypt.h>
+#include "platform/mac/crypto.h"
 #include "utils/network_proxy.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <ctime>
 #include <string_view>
-
-#pragma comment(lib, "bcrypt.lib")
 
 namespace
 {
@@ -35,44 +32,19 @@ std::string HexEncode(const unsigned char *data, size_t size)
     return out;
 }
 
+// macOS：BCrypt 的 SHA-256 / HMAC-SHA256 换成 CommonCrypto（platform/mac/crypto.h）。
 bool Sha256(std::string_view data, unsigned char out[32])
 {
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
-        return false;
-    const NTSTATUS created = BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0);
-    const NTSTATUS hashed = created == 0
-                                ? BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char *>(data.data())),
-                                                 static_cast<ULONG>(data.size()), 0)
-                                : created;
-    const NTSTATUS finished = hashed == 0 ? BCryptFinishHash(hash, out, 32, 0) : hashed;
-    if (hash)
-        BCryptDestroyHash(hash);
-    if (alg)
-        BCryptCloseAlgorithmProvider(alg, 0);
-    return finished == 0;
+    const auto digest = msime::mac::crypto::Sha256(data);
+    std::copy(digest.begin(), digest.end(), out);
+    return true;
 }
 
 bool HmacSha256(std::string_view key, std::string_view data, unsigned char out[32])
 {
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0)
-        return false;
-    const NTSTATUS created =
-        BCryptCreateHash(alg, &hash, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char *>(key.data())),
-                         static_cast<ULONG>(key.size()), 0);
-    const NTSTATUS hashed = created == 0
-                                ? BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char *>(data.data())),
-                                                 static_cast<ULONG>(data.size()), 0)
-                                : created;
-    const NTSTATUS finished = hashed == 0 ? BCryptFinishHash(hash, out, 32, 0) : hashed;
-    if (hash)
-        BCryptDestroyHash(hash);
-    if (alg)
-        BCryptCloseAlgorithmProvider(alg, 0);
-    return finished == 0;
+    const auto digest = msime::mac::crypto::HmacSha256(key, data);
+    std::copy(digest.begin(), digest.end(), out);
+    return true;
 }
 
 std::string Sha256Hex(std::string_view data)
@@ -92,7 +64,7 @@ std::string HmacSha256Raw(std::string_view key, std::string_view data)
 std::string UtcDate(time_t timestamp)
 {
     std::tm utc{};
-    gmtime_s(&utc, &timestamp);
+    gmtime_r(&timestamp, &utc); // MSVC gmtime_s 的 POSIX 对应物
     char buf[16]{};
     std::strftime(buf, sizeof(buf), "%Y-%m-%d", &utc);
     return buf;

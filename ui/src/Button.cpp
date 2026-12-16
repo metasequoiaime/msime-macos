@@ -22,25 +22,25 @@ constexpr float kControlPaddingY = 10.0f;
 constexpr float kCheckBoxIndicatorSize = 20.0f;
 
 void DrawTextBlock(DeviceResources &deviceResources, const std::wstring &text, float fontSize, bool bold,
-                   D2D1_COLOR_F color, const RectF &rect, DWRITE_TEXT_ALIGNMENT textAlignment)
+                   QUARTZ_COLOR_F color, const RectF &rect, CORETEXT_TEXT_ALIGNMENT textAlignment)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
     }
 
     const Theme &theme = ThemeManager::GetCurrent();
-    IDWriteTextFormat *format = deviceResources.GetTextFormat(
-        theme.uiFontFamily, fontSize, bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, textAlignment,
-        DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
-    ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(color);
+    CoreTextFormat *format = deviceResources.GetTextFormat(
+        theme.uiFontFamily, fontSize, bold ? CORETEXT_FONT_WEIGHT_SEMI_BOLD : CORETEXT_FONT_WEIGHT_NORMAL, textAlignment,
+        CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
+    QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(color);
     if (!format || !brush)
     {
         return;
     }
     target->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), format,
-                      D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush);
+                      Quartz::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), brush);
 }
 } // namespace
 
@@ -66,18 +66,18 @@ SizeF Button::Measure(const SizeF &availableSize)
     const Theme &theme = ThemeManager::GetCurrent();
     if (!cachedTextLayout_ || cachedLayoutWidth_ != textWidth || cachedFontFamily_ != theme.uiFontFamily)
     {
-        cachedTextLayout_ = CreateCachedTextLayout(GetSharedDWriteFactory(), theme.uiFontFamily, text_, 16.0f,
-                                                   DWRITE_FONT_WEIGHT_SEMI_BOLD, textWidth, preferredHeight_,
-                                                   DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                                                   DWRITE_WORD_WRAPPING_NO_WRAP);
+        cachedTextLayout_ = CreateCachedTextLayout(GetSharedCoreTextFactory(), theme.uiFontFamily, text_, 16.0f,
+                                                   CORETEXT_FONT_WEIGHT_SEMI_BOLD, textWidth, preferredHeight_,
+                                                   CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+                                                   CORETEXT_WORD_WRAPPING_NO_WRAP);
         cachedLayoutWidth_ = textWidth;
         cachedFontFamily_ = theme.uiFontFamily;
     }
 
-    SizeF measuredText = MeasureText(GetSharedDWriteFactory(), text_, 16.0f, true, textWidth);
+    SizeF measuredText = MeasureText(GetSharedCoreTextFactory(), text_, 16.0f, true, textWidth);
     if (cachedTextLayout_)
     {
-        DWRITE_TEXT_METRICS metrics = {};
+        CORETEXT_TEXT_METRICS metrics = {};
         if (SUCCEEDED(cachedTextLayout_->GetMetrics(&metrics)))
         {
             measuredText = {std::ceil(metrics.widthIncludingTrailingWhitespace), std::ceil(metrics.height)};
@@ -95,7 +95,7 @@ void Button::Arrange(const RectF &finalRect)
 
 void Button::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -107,22 +107,22 @@ void Button::Render(DeviceResources &deviceResources)
     const float textWidth = std::max(bounds_.width - kControlPaddingX * 2.0f, 1.0f);
     if (!cachedTextLayout_ || cachedLayoutWidth_ != textWidth || cachedFontFamily_ != theme.uiFontFamily)
     {
-        cachedTextLayout_ = CreateCachedTextLayout(deviceResources.GetDWriteFactory(), theme.uiFontFamily, text_, 16.0f,
-                                                   DWRITE_FONT_WEIGHT_SEMI_BOLD, textWidth, bounds_.height,
-                                                   DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                                                   DWRITE_WORD_WRAPPING_NO_WRAP);
+        cachedTextLayout_ = CreateCachedTextLayout(deviceResources.GetCoreTextFactory(), theme.uiFontFamily, text_, 16.0f,
+                                                   CORETEXT_FONT_WEIGHT_SEMI_BOLD, textWidth, bounds_.height,
+                                                   CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+                                                   CORETEXT_WORD_WRAPPING_NO_WRAP);
         cachedLayoutWidth_ = textWidth;
         cachedFontFamily_ = theme.uiFontFamily;
     }
 
-    ID2D1SolidColorBrush *brush = deviceResources.GetSolidColorBrush(GetTextColor());
+    QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(GetTextColor());
     if (!cachedTextLayout_ || !brush)
     {
         return;
     }
 
-    target->DrawTextLayout(D2D1::Point2F(bounds_.x + kControlPaddingX, bounds_.y), cachedTextLayout_.Get(), brush,
-                           D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    target->DrawTextLayout(Quartz::Point2F(bounds_.x + kControlPaddingX, bounds_.y), cachedTextLayout_.Get(), brush,
+                           QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 bool Button::HitTest(const PointF &point) const
@@ -188,19 +188,19 @@ void Button::OnClick()
     }
 }
 
-D2D1_COLOR_F Button::GetFillColor() const
+QUARTZ_COLOR_F Button::GetFillColor() const
 {
     const Theme &theme = ThemeManager::GetCurrent();
     return pressed_ ? theme.primaryPressed : theme.primary;
 }
 
-D2D1_COLOR_F Button::GetStrokeColor() const
+QUARTZ_COLOR_F Button::GetStrokeColor() const
 {
     const Theme &theme = ThemeManager::GetCurrent();
     return theme.primaryPressed;
 }
 
-D2D1_COLOR_F Button::GetTextColor() const
+QUARTZ_COLOR_F Button::GetTextColor() const
 {
     return ThemeManager::GetCurrent().textInverse;
 }
@@ -233,7 +233,7 @@ void CheckBox::SetChecked(bool checked)
 SizeF CheckBox::Measure(const SizeF &availableSize)
 {
     const float textWidth = std::max(availableSize.width - kCheckBoxIndicatorSize - 12.0f, 1.0f);
-    const SizeF measuredText = MeasureText(GetSharedDWriteFactory(), text_, 15.0f, false, textWidth);
+    const SizeF measuredText = MeasureText(GetSharedCoreTextFactory(), text_, 15.0f, false, textWidth);
     return {std::min(availableSize.width, kCheckBoxIndicatorSize + 12.0f + measuredText.width),
             std::max(28.0f, measuredText.height)};
 }
@@ -245,7 +245,7 @@ void CheckBox::Arrange(const RectF &finalRect)
 
 void CheckBox::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -259,20 +259,20 @@ void CheckBox::Render(DeviceResources &deviceResources)
 
     if (checked_)
     {
-        ID2D1SolidColorBrush *checkBrush = deviceResources.GetSolidColorBrush(theme.textInverse);
+        QuartzSolidColorBrush *checkBrush = deviceResources.GetSolidColorBrush(theme.textInverse);
         if (!checkBrush)
         {
             return;
         }
-        target->DrawLine(D2D1::Point2F(indicator.x + 5.0f, indicator.y + 11.0f),
-                         D2D1::Point2F(indicator.x + 9.0f, indicator.y + 15.0f), checkBrush, 2.0f);
-        target->DrawLine(D2D1::Point2F(indicator.x + 9.0f, indicator.y + 15.0f),
-                         D2D1::Point2F(indicator.x + 15.0f, indicator.y + 6.0f), checkBrush, 2.0f);
+        target->DrawLine(Quartz::Point2F(indicator.x + 5.0f, indicator.y + 11.0f),
+                         Quartz::Point2F(indicator.x + 9.0f, indicator.y + 15.0f), checkBrush, 2.0f);
+        target->DrawLine(Quartz::Point2F(indicator.x + 9.0f, indicator.y + 15.0f),
+                         Quartz::Point2F(indicator.x + 15.0f, indicator.y + 6.0f), checkBrush, 2.0f);
     }
 
     const RectF textRect = {indicator.x + indicator.width + 12.0f, bounds_.y,
                             std::max(bounds_.width - indicator.width - 12.0f, 0.0f), bounds_.height};
-    DrawTextBlock(deviceResources, text_, 15.0f, false, theme.textPrimary, textRect, DWRITE_TEXT_ALIGNMENT_LEADING);
+    DrawTextBlock(deviceResources, text_, 15.0f, false, theme.textPrimary, textRect, CORETEXT_TEXT_ALIGNMENT_LEADING);
 }
 
 bool CheckBox::HitTest(const PointF &point) const

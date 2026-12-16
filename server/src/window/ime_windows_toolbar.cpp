@@ -4,6 +4,7 @@
 #include "global/globals.h"
 #include "config/ime_config.h"
 #include "ipc/ipc.h"
+#include "ipc/inproc_transport.h"
 #include "ime_windows.h"
 #include "window/floating_toolbar_presenter.h"
 #include "defines/defines.h"
@@ -17,7 +18,9 @@
 #include "utils/window_utils.h"
 #include "window/floating_toolbar_visibility_policy.h"
 #include "log/ftb_diag_log.h"
-#include <windowsx.h>
+#include "window/mac/window_platform_mac.h"
+#include "window/window_hook.h"
+#include <unistd.h>
 
 using namespace ime_windows_detail;
 
@@ -97,10 +100,10 @@ void KeepFloatingToolbarInsideVisibleScreens(HWND hwnd)
     SetWindowPos(hwnd, nullptr, rect.left, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     ClipFloatingToolbarToVisibleScreens(hwnd);
 
-    MONITORINFO info{sizeof(info)};
-    GetMonitorInfo(monitor, &info);
+    MonitorCoordinates work{};
+    GetMonitorAreasFromHandle(monitor, nullptr, &work);
     FTB_DIAG_LOGF(L"ftb drag clamped from ({},{}) to ({},{}) work=({},{})-({},{})", before.left, before.top, rect.left,
-                  rect.top, info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom);
+                  rect.top, work.left, work.top, work.right, work.bottom);
 }
 
 // Recompute FTB outer HWND from design DIPs * current DPI. Placement used to be
@@ -263,16 +266,9 @@ bool IsCursorOverFloatingToolbar()
     {
         return false;
     }
-    bool inside = true;
-    if (HRGN region = CreateRectRgn(0, 0, 0, 0))
-    {
-        if (GetWindowRgn(::global_hwnd_ftb, region) != ERROR)
-        {
-            inside = PtInRegion(region, cursor.x - rect.left, cursor.y - rect.top) != FALSE;
-        }
-        DeleteObject(region);
-    }
-    return inside;
+    // macOS：没有 GetWindowRgn；屏幕边缘的裁剪（ClipWindowToVisibleScreens）在这里是空操作，皮肤图片的异形区域
+    // 只影响点击穿透，悬停按整个窗口矩形算（多算的只是图片四角的透明像素）。
+    return true;
 }
 
 void CancelFloatingToolbarAutoHideFade()
@@ -429,52 +425,28 @@ namespace
 // target, so there is no input state to show. Keeping the toolbar up there leaves
 // the previous window's CN/EN, punctuation and width on screen with nothing to
 // apply them to, which reads as a toolbar that stopped refreshing.
-bool IsAuxiliaryInputProcess(DWORD process_id)
+// macOS：按 bundle id 判断。系统的表情与符号面板、输入源切换器相当于 TextInputHost；本输入法自己的面板在本进程里；
+// 设置 app 照参考实现除外；同一 bundle id 前缀（com.metasequoiaime.）的别的辅助进程算自己人。
+bool IsAuxiliaryInputProcess(std::int32_t process_id, const std::string &bundle_id)
 {
     if (process_id == 0)
     {
         return false;
     }
-    if (process_id == GetCurrentProcessId())
+    if (process_id == getpid())
     {
         return true;
     }
-
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id);
-    if (!process)
-    {
-        return false;
-    }
-
-    wchar_t image_path[MAX_PATH * 2] = {};
-    DWORD image_path_size = static_cast<DWORD>(ARRAYSIZE(image_path));
-    const bool queried = QueryFullProcessImageNameW(process, 0, image_path, &image_path_size) != FALSE;
-    CloseHandle(process);
-    if (!queried)
-    {
-        return false;
-    }
-
-    const wchar_t *image_name = wcsrchr(image_path, L'\\');
-    image_name = image_name ? image_name + 1 : image_path;
-    if (_wcsicmp(image_name, L"TextInputHost.exe") == 0)
+    if (bundle_id == "com.apple.CharacterPaletteIM" || bundle_id == "com.apple.TextInputMenuAgent" ||
+        bundle_id == "com.apple.TextInputSwitcher" || bundle_id == "com.apple.PressAndHold")
     {
         return true;
     }
-    if (_wcsicmp(image_name, L"MetasequoiaImeSettings.exe") == 0)
+    if (bundle_id == "com.metasequoiaime.MetasequoiaImeSettings")
     {
         return false;
     }
-
-    wchar_t server_path[MAX_PATH * 2] = {};
-    if (GetModuleFileNameW(nullptr, server_path, static_cast<DWORD>(ARRAYSIZE(server_path))) == 0)
-    {
-        return false;
-    }
-
-    const std::filesystem::path image_directory = std::filesystem::path(image_path).parent_path();
-    const std::filesystem::path server_directory = std::filesystem::path(server_path).parent_path();
-    return CompareStringOrdinal(image_directory.c_str(), -1, server_directory.c_str(), -1, TRUE) == CSTR_EQUAL;
+    return bundle_id.rfind("com.metasequoiaime.", 0) == 0;
 }
 
 // Windows' "Let me use a different input method for each app window" leaves this
@@ -490,16 +462,15 @@ bool IsAuxiliaryInputProcess(DWORD process_id)
 // the window the user is looking at. Connected ownership survives that.
 bool ForegroundWindowUsesThisIme()
 {
-    const HWND foreground = GetForegroundWindow();
-    if (!foreground || !IsWindow(foreground))
+    // macOS：前台窗口 = 前台 app（NSWorkspace.frontmostApplication）。
+    const std::int32_t foreground_process = WindowPlatform::FrontmostApplicationPid();
+    if (foreground_process == 0)
     {
         // Nothing to attribute the toolbar to; the TIP lifecycle owns it.
         return true;
     }
 
-    DWORD foreground_process = 0;
-    GetWindowThreadProcessId(foreground, &foreground_process);
-    if (IsAuxiliaryInputProcess(foreground_process))
+    if (IsAuxiliaryInputProcess(foreground_process, WindowPlatform::FrontmostApplicationBundleId()))
     {
         return true;
     }
@@ -512,7 +483,8 @@ namespace
 {
 // Last foreground window this file has accounted for. The event hook and the
 // poll fallback share it so a window change is settled exactly once.
-HWND g_last_foreground_window = nullptr;
+// macOS：前台 app 的 pid 与它最前面的普通窗口号（WindowPlatform::FrontmostWindowToken）。
+std::uint64_t g_last_foreground_window = 0;
 } // namespace
 
 void ScheduleFloatingToolbarForegroundReconcile()
@@ -521,7 +493,7 @@ void ScheduleFloatingToolbarForegroundReconcile()
     {
         return;
     }
-    g_last_foreground_window = GetForegroundWindow();
+    g_last_foreground_window = WindowPlatform::FrontmostWindowToken();
     // Only the newest foreground window matters: restarting the timer keeps a
     // single pending decision, so a burst of activations costs one apply.
     KillTimer(::global_hwnd_ftb, TIMER_ID_FTB_FOREGROUND_SETTLE);
@@ -534,7 +506,9 @@ void PollFloatingToolbarForegroundChange()
     {
         return;
     }
-    const HWND foreground = GetForegroundWindow();
+    // macOS：顺带跟 Caps Lock（参考实现由低级键盘钩子跟踪，这里没有授权时没有钩子）。
+    PollServerCapsLockState();
+    const std::uint64_t foreground = WindowPlatform::FrontmostWindowToken();
     if (foreground == g_last_foreground_window)
     {
         return;
@@ -562,8 +536,8 @@ void ApplyConfiguredFloatingToolbarVisibility(const wchar_t *reason)
         g_is_ime_active = true;
     }
 
-    const HWND foreground = GetForegroundWindow();
-    const bool fullscreen = foreground && CheckFullscreen(foreground);
+    // macOS：CheckFullscreen 自己看前台 app 最前面的普通窗口，参数被忽略。
+    const bool fullscreen = CheckFullscreen(nullptr);
     const bool configured = GetConfiguredFloatingToolbarEnabled();
     // Switching the feature off must not leave the toolbar stuck hidden.
     if (!GetConfiguredFloatingToolbarAutoHide())
@@ -596,15 +570,9 @@ void ApplyConfiguredFloatingToolbarVisibility(const wchar_t *reason)
         // client (UWP apps are framed by ApplicationFrameHost, and elevated
         // windows do not even deliver the foreground event to this process), so
         // name both threads. Without them a wrong hide/show cannot be attributed.
-        DWORD foreground_process = 0;
-        const DWORD foreground_thread = foreground ? GetWindowThreadProcessId(foreground, &foreground_process) : 0;
-        DWORD focus_thread = 0;
-        GUITHREADINFO focus_info{sizeof(focus_info)};
-        if (foreground_thread != 0 && GetGUIThreadInfo(foreground_thread, &focus_info) && focus_info.hwndFocus)
-        {
-            focus_thread = GetWindowThreadProcessId(focus_info.hwndFocus, nullptr);
-        }
-        decision += fmt::format(L" fg={}:{} focus_tid={}", foreground_process, foreground_thread, focus_thread);
+        // macOS：没有线程级的焦点信息，记前台 app 的 pid 与前端报告的前台客户端。
+        decision += fmt::format(L" fg_pid={} fg_client={}", WindowPlatform::FrontmostApplicationPid(),
+                                FanyImeInproc::ForegroundClient());
 
         // Applies are confined to the UI thread, so plain statics suffice.
         static std::wstring last_decision;
@@ -781,6 +749,11 @@ LRESULT CALLBACK WndProcFtbWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM
                                                wParam != 0 ? L"1" : L"0");
         break;
 
+    case WM_MOVE:
+        KillTimer(hwnd, TIMER_ID_FTB_EXIT_SIZE_MOVE);
+        SetTimer(hwnd, TIMER_ID_FTB_EXIT_SIZE_MOVE, kFloatingToolbarExitSizeMoveSettleMs, nullptr);
+        return DefWindowProc(hwnd, message, wParam, lParam);
+
     case WM_EXITSIZEMOVE:
         // Native caption dragging runs a modal move loop. Clamp only after that
         // loop ends so movement remains smooth and crossing to another monitor
@@ -794,16 +767,8 @@ LRESULT CALLBACK WndProcFtbWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         KeepFloatingToolbarInsideVisibleScreens(hwnd);
         return 0;
 
-    case WM_WINDOWPOSCHANGED: {
-        // Follow the caption drag live, so the shadow shows again as soon as the
-        // bar leaves an edge and is trimmed as soon as it reaches one.
-        const auto *pos = reinterpret_cast<const WINDOWPOS *>(lParam);
-        if (pos && (pos->flags & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE))
-        {
-            ClipFloatingToolbarToVisibleScreens(hwnd);
-        }
-        return DefWindowProc(hwnd, message, wParam, lParam);
-    }
+    // macOS：参考实现在 WM_WINDOWPOSCHANGED 里跟着拖动实时裁掉伸出屏幕的阴影（ClipFloatingToolbarToVisibleScreens）；
+    // 那个裁剪在 macOS 上是空操作（NSWindow 伸出屏幕的部分本就不显示），宿主也不发这条消息。
 
     case WM_DPICHANGED: {
         const FLOAT scale = HIWORD(wParam) / 96.0f;
@@ -831,6 +796,15 @@ LRESULT CALLBACK WndProcFtbWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM
     }
 
     case WM_TIMER: {
+        if (wParam == TIMER_ID_FTB_EXIT_SIZE_MOVE)
+        {
+            if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0)
+            {
+                KillTimer(hwnd, TIMER_ID_FTB_EXIT_SIZE_MOVE);
+                SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+            }
+            break;
+        }
         if (wParam == TIMER_ID_FTB_FOREGROUND_POLL)
         {
             PollFloatingToolbarForegroundChange();

@@ -1,36 +1,34 @@
 #include "DebugLog.h"
 
-#include <Windows.h>
-
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <string>
+#include <sys/time.h>
+
+#include "mac/HostInternal.h"
 
 namespace msimeui
 {
 namespace
 {
-std::wstring GetLogPath()
+std::string GetLogPath()
 {
-    wchar_t modulePath[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
-
-    std::wstring path = modulePath;
-    const size_t slash = path.find_last_of(L"\\/");
-    if (slash != std::wstring::npos)
+    // 参考实现写在 exe 旁边；macOS 上 .app 里不可写，放到 ~/Library/Logs/MetasequoiaIME/。
+    const char *home = std::getenv("HOME");
+    if (home && *home)
     {
-        path.resize(slash + 1);
+        return std::string(home) + "/Library/Logs/MetasequoiaIME/msimeui-debug.log";
     }
-
-    path += L"msimeui-debug.log";
-    return path;
+    return mac::ExecutableDirectory() + "/msimeui-debug.log";
 }
 } // namespace
 
 bool DebugLogEnabled()
 {
     static const bool enabled = [] {
-        wchar_t value[8] = {};
-        return GetEnvironmentVariableW(L"MSIMEUI_DEBUG_LOG", value, 8) > 0 && value[0] == L'1';
+        const char *value = std::getenv("MSIMEUI_DEBUG_LOG");
+        return value && value[0] == '1';
     }();
     return enabled;
 }
@@ -42,29 +40,25 @@ void DebugLog(const std::string &message)
         return;
     }
 
-    SYSTEMTIME now = {};
-    GetLocalTime(&now);
+    timeval tv = {};
+    gettimeofday(&tv, nullptr);
+    std::tm local = {};
+    const std::time_t seconds = tv.tv_sec;
+    localtime_r(&seconds, &local);
 
     char buffer[2048] = {};
-    const int count = std::snprintf(buffer, sizeof(buffer), "[%02u:%02u:%02u.%03u] %s\r\n", now.wHour, now.wMinute,
-                                    now.wSecond, now.wMilliseconds, message.c_str());
+    const int count = std::snprintf(buffer, sizeof(buffer), "[%02d:%02d:%02d.%03d] %s\n", local.tm_hour, local.tm_min,
+                                    local.tm_sec, static_cast<int>(tv.tv_usec / 1000), message.c_str());
     if (count <= 0)
     {
         return;
     }
 
-    OutputDebugStringA(buffer);
-
-    const std::wstring path = GetLogPath();
-    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
+    std::fputs(buffer, stderr);
+    if (FILE *file = std::fopen(GetLogPath().c_str(), "a"))
     {
-        return;
+        std::fputs(buffer, file);
+        std::fclose(file);
     }
-
-    DWORD written = 0;
-    WriteFile(file, buffer, static_cast<DWORD>(count), &written, nullptr);
-    CloseHandle(file);
 }
 } // namespace msimeui

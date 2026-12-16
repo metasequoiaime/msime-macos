@@ -100,7 +100,7 @@ void TabControl::Arrange(const RectF &finalRect)
     float cursorX = finalRect.x;
     for (const auto &tab : tabs_)
     {
-        const float textWidth = MeasureText(GetSharedDWriteFactory(), tab.title, 14.0f, true, 400.0f).width;
+        const float textWidth = MeasureText(GetSharedCoreTextFactory(), tab.title, 14.0f, true, 400.0f).width;
         const float tabWidth = std::max(textWidth + 28.0f, 96.0f);
         headerRects_.push_back({cursorX, finalRect.y, tabWidth, headerHeight_});
         cursorX += tabWidth + 8.0f;
@@ -116,7 +116,7 @@ void TabControl::Arrange(const RectF &finalRect)
 
 void TabControl::Render(DeviceResources &deviceResources)
 {
-    ID2D1RenderTarget *target = deviceResources.GetRenderTarget();
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
     if (!target)
     {
         return;
@@ -127,16 +127,16 @@ void TabControl::Render(DeviceResources &deviceResources)
         const bool selected = index == selectedIndex_;
         const bool pressed = pressed_ && index == pressedIndex_;
         FillRoundedRect(deviceResources, headerRects_[index], kTabCornerRadius,
-                        pressed ? D2D1::ColorF(0xDBEAFE) : (selected ? D2D1::ColorF(0xEFF6FF) : D2D1::ColorF(0xF8FAFC)),
-                        selected ? D2D1::ColorF(0x60A5FA) : D2D1::ColorF(0xCBD5E1), selected ? 2.0f : 1.0f);
+                        pressed ? Quartz::ColorF(0xDBEAFE) : (selected ? Quartz::ColorF(0xEFF6FF) : Quartz::ColorF(0xF8FAFC)),
+                        selected ? Quartz::ColorF(0x60A5FA) : Quartz::ColorF(0xCBD5E1), selected ? 2.0f : 1.0f);
         DrawLabel(deviceResources, tabs_[index].title, 14.0f, true,
-                  selected ? D2D1::ColorF(0x1D4ED8) : D2D1::ColorF(0x334155), headerRects_[index],
-                  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                  selected ? Quartz::ColorF(0x1D4ED8) : Quartz::ColorF(0x334155), headerRects_[index],
+                  CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
     }
 
     const RectF contentFrame = {bounds_.x, bounds_.y + headerHeight_ + 8.0f, bounds_.width,
                                 std::max(bounds_.height - headerHeight_ - 8.0f, 0.0f)};
-    FillRoundedRect(deviceResources, contentFrame, 18.0f, D2D1::ColorF(0xFFFFFF), D2D1::ColorF(0xD6DCE5), 1.0f);
+    FillRoundedRect(deviceResources, contentFrame, 18.0f, Quartz::ColorF(0xFFFFFF), Quartz::ColorF(0xD6DCE5), 1.0f);
 
     if (!tabs_.empty() && tabs_[std::min(selectedIndex_, tabs_.size() - 1)].content)
     {

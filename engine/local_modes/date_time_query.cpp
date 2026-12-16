@@ -1,6 +1,7 @@
 #include "date_time_query.h"
 
 #include "../contracts/date_time_input.h"
+#include "../shuangpin/shuangpin_query.h"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +25,15 @@ bool is_time_keyword(const std::string &keyword)
 
 bool is_week_keyword(const std::string &keyword)
 {
-    return keyword == "xq" || keyword == "xingqi" || keyword == "week";
+    return keyword == "xq" || keyword == "xingqi" || keyword == "week" || keyword == "day";
+}
+
+// 日期和时间连写的唤醒词，前后两种顺序都认：先打日期或先打时间的人都能直接出。双拼的整拼由
+// date_time_query_input 读成全拼之后，再拿到这里认。
+bool is_datetime_keyword(const std::string &keyword)
+{
+    return keyword == "rqsj" || keyword == "sjrq" || keyword == "riqishijian" || keyword == "shijianriqi" ||
+           keyword == "datetime";
 }
 
 constexpr const char *kWeekdays[] = {"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"};
@@ -246,6 +255,48 @@ unsigned weekday_of(unsigned year, unsigned month, unsigned day)
     return static_cast<unsigned>(((days + 4) % 7 + 7) % 7);
 }
 
+// ISO 8601 的周年与周数。周一开始，含 1 月 4 日的那周是第 1 周，所以一年头尾几天会算进相邻年份的周里：
+// 2027-01-01 属于 2026 年第 53 周，周年可能与日历年不同。
+// 一年有 53 周，当且仅当它或前一年的 p 值满足条件；p 是 ISO 周年公式的辅助值，只看年份。
+unsigned iso_weeks_in_year(unsigned year)
+{
+    const auto p = [](unsigned y) { return (y + y / 4 - y / 100 + y / 400) % 7; };
+    return p(year) == 4 || p(year - 1) == 3 ? 53 : 52;
+}
+
+struct IsoWeek
+{
+    unsigned year;
+    unsigned week;
+};
+
+IsoWeek iso_week_of(const LocalDateTime &date)
+{
+    // ISO 的星期从周一算起：周一是 1，周日是 7。
+    const unsigned iso_weekday = (weekday_of(date.year, date.month, date.day) + 6) % 7 + 1;
+    const std::int64_t ordinal = civil_day_number(static_cast<int>(date.year), date.month, date.day) -
+                                 civil_day_number(static_cast<int>(date.year), 1, 1) + 1;
+    IsoWeek iso{date.year, static_cast<unsigned>((ordinal - iso_weekday + 10) / 7)};
+    if (iso.week == 0)
+    {
+        --iso.year;
+        iso.week = iso_weeks_in_year(iso.year);
+    }
+    else if (iso.week > iso_weeks_in_year(iso.year))
+    {
+        ++iso.year;
+        iso.week = 1;
+    }
+    return iso;
+}
+
+// 周数的文本，如「2026年第49周 星期三」。周年取 ISO 的，星期名沿用同组其他格式的 kWeekdays。
+std::string iso_week_text(const LocalDateTime &now)
+{
+    const IsoWeek iso = iso_week_of(now);
+    return format("%u年第%u周 ", iso.year, iso.week) + kWeekdays[weekday_index(now)];
+}
+
 // 一种格式：稳定的 ID 加上按此刻算出的文本。文本为空表示这种格式此刻给不出（农历越出表的范围、
 // 星期天之外的「星期天」、指定日期时间里没写到的部分），候选里跳过它，ID 仍然留在格式表里，学到的
 // 顺序不会因此错位。
@@ -278,7 +329,8 @@ std::vector<DateTimeFormat> date_candidates(const LocalDateTime &now, DateTimePa
     const bool date = parts == DateTimeParts::Now || parts == DateTimeParts::Date;
     const bool date_hm = parts == DateTimeParts::Now;
     const bool year_month = parts == DateTimeParts::YearMonth;
-    // 年月几种排在最后：它们后加，学到的顺序里没记过的格式插回出厂下标，排在后面不会挤动旧顺序。
+    // 年月几种和周数排在最后：它们后加，学到的顺序里没记过的格式插回出厂下标，排在后面不会挤动旧顺序。
+    // 周数只在有日的时候给：年月、时间没有具体的一天，算不出周。
     return {
         {"date:ymd_cn", text_if(date, format("%u年%u月%u日", now.year, now.month, now.day))},
         {"date:ymd_dash", text_if(date, format("%04u-%02u-%02u", now.year, now.month, now.day))},
@@ -307,6 +359,7 @@ std::vector<DateTimeFormat> date_candidates(const LocalDateTime &now, DateTimePa
         {"date:ym_slash", text_if(year_month, format("%04u/%02u", now.year, now.month))},
         {"date:ym_dot", text_if(year_month, format("%04u.%02u", now.year, now.month))},
         {"date:ym_chinese", text_if(year_month, chinese_digits(now.year) + "年" + chinese_number(now.month) + "月")},
+        {"date:iso_week", text_if(date, iso_week_text(now))},
     };
 }
 
@@ -356,6 +409,28 @@ std::vector<DateTimeFormat> week_candidates(const LocalDateTime &now)
     };
 }
 
+// 日期和时间写在一起的一组格式。日和时之间不加空格，照 #1629 的写法，这一点与 time:ymd_cn_hm 不同；中文年月日
+// 与 date:ymd_cn 一样不补零，数字写法的月日补零，与 date:ymd_dash、date:ymd_slash 和 ISO 8601 保持一致。
+std::vector<DateTimeFormat> datetime_candidates(const LocalDateTime &now)
+{
+    const unsigned hour12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
+    const std::string period = now.hour < 12 ? "上午" : "下午";
+    const std::string cn_date = format("%u年%u月%u日", now.year, now.month, now.day);
+    const std::string dash_date = format("%04u-%02u-%02u", now.year, now.month, now.day);
+    const std::string slash_date = format("%04u/%02u/%02u", now.year, now.month, now.day);
+    const std::string hms = format("%02u:%02u:%02u", now.hour, now.minute, now.second);
+    const std::string hm = format("%02u:%02u", now.hour, now.minute);
+    return {
+        {"datetime:ymd_cn_hms", cn_date + hms},
+        {"datetime:ymd_dash_hms", dash_date + " " + hms},
+        {"datetime:ymd_cn_hm", cn_date + hm},
+        {"datetime:ymd_dash_hm", dash_date + " " + hm},
+        {"datetime:ymd_slash_hms", slash_date + " " + hms},
+        {"datetime:ymd_cn_period_hm", cn_date + period + format("%u:%02u", hour12, now.minute)},
+        {"datetime:iso8601", dash_date + "T" + hms},
+    };
+}
+
 std::vector<DateTimeFormat> formats_for(const std::string &keyword, const LocalDateTime &now)
 {
     if (is_date_keyword(keyword))
@@ -364,6 +439,8 @@ std::vector<DateTimeFormat> formats_for(const std::string &keyword, const LocalD
         return time_candidates(now, DateTimeParts::Now);
     if (is_week_keyword(keyword))
         return week_candidates(now);
+    if (is_datetime_keyword(keyword))
+        return datetime_candidates(now);
     return {};
 }
 
@@ -383,18 +460,19 @@ unsigned digits_value(const std::string &text, std::size_t start, std::size_t le
 }
 
 // 只写月日时年份取 today 的；只写时间时日期也取 today 的，但那几种带日期的格式不会给出来。取值不对
-// （13 月、2 月 30 日、25 点）时不认。
+// （13 月、2 月 30 日、25 点）时不认。省略写法留空的段不能当 0 读：年、月要取 today 的，所以先看有没有写，
+// 留空的就保持 value 里 today 的值，时、分、秒则保持初始的 0。
 bool parse_specific(const std::string &body, const LocalDateTime &today, SpecificDateTime &result)
 {
     using FanyImeDateTimeInput::Shape;
     const FanyImeDateTimeInput::Match match = FanyImeDateTimeInput::MatchComplete(body.data(), body.size());
     if (match.shape == Shape::None)
         return false;
-    const auto group = [&](std::size_t index, std::size_t offset = 0, std::size_t length = 0) {
+    const auto written = [&](std::size_t index) { return match.groups[index].length != 0; };
+    const auto group = [&](std::size_t index) {
         const auto &range = match.groups[index];
-        return digits_value(body, range.start + offset, length == 0 ? range.length : length);
+        return digits_value(body, range.start, range.length);
     };
-    const auto optional_group = [&](std::size_t index) { return index < match.group_count ? group(index) : 0U; };
 
     LocalDateTime value = today;
     value.hour = 0;
@@ -405,14 +483,16 @@ bool parse_specific(const std::string &body, const LocalDateTime &today, Specifi
     {
     case Shape::Date:
     case Shape::DateTime:
-        value.year = group(0, 0, 4);
-        value.month = group(0, 4, 2);
-        value.day = group(0, 6, 2);
+        value.year = digits_value(body, match.groups[0].start, 4);
+        value.month = digits_value(body, match.groups[0].start + 4, 2);
+        value.day = digits_value(body, match.groups[0].start + 6, 2);
         if (match.shape == Shape::DateTime)
         {
-            value.hour = group(0, 8, 2);
-            value.minute = optional_group(1);
-            value.second = optional_group(2);
+            value.hour = digits_value(body, match.groups[0].start + 8, 2);
+            if (written(1))
+                value.minute = group(1);
+            if (written(2))
+                value.second = group(2);
             result.parts = match.group_count == 3 ? DateTimeParts::DateTimeWithSeconds : DateTimeParts::DateTime;
         }
         else
@@ -422,8 +502,10 @@ bool parse_specific(const std::string &body, const LocalDateTime &today, Specifi
         break;
     case Shape::YearMonthDay:
     case Shape::YearMonth:
-        value.year = group(0);
-        value.month = group(1);
+        if (written(0))
+            value.year = group(0);
+        if (written(1))
+            value.month = group(1);
         value.day = match.shape == Shape::YearMonthDay ? group(2) : 1;
         result.parts = match.shape == Shape::YearMonthDay ? DateTimeParts::Date : DateTimeParts::YearMonth;
         break;
@@ -434,9 +516,12 @@ bool parse_specific(const std::string &body, const LocalDateTime &today, Specifi
         break;
     case Shape::Time:
         has_date = false;
-        value.hour = group(0);
-        value.minute = group(1);
-        value.second = optional_group(2);
+        if (written(0))
+            value.hour = group(0);
+        if (written(1))
+            value.minute = group(1);
+        if (written(2))
+            value.second = group(2);
         result.parts = match.group_count == 3 ? DateTimeParts::TimeWithSeconds : DateTimeParts::Time;
         break;
     case Shape::None:
@@ -500,7 +585,20 @@ LocalDateTime current_local_date_time()
 
 bool is_date_time_keyword(const std::string &keyword)
 {
-    return is_date_keyword(keyword) || is_time_keyword(keyword) || is_week_keyword(keyword);
+    return is_date_keyword(keyword) || is_time_keyword(keyword) || is_week_keyword(keyword) ||
+           is_datetime_keyword(keyword);
+}
+
+std::string date_time_query_input(const std::string &input, SchemeType scheme, const ShuangpinProfile &profile)
+{
+    if (scheme != SchemeType::Shuangpin || is_date_time_keyword(input))
+        return input;
+    for (const std::string &quanpin : shuangpin::decode_syllable_pairs(input, profile))
+    {
+        if (is_date_time_keyword(quanpin))
+            return quanpin;
+    }
+    return input;
 }
 
 bool is_date_time_query(const std::string &input, const LocalDateTime *now)
@@ -551,6 +649,8 @@ std::string date_time_category(const std::string &input)
         return "time";
     if (is_week_keyword(input))
         return "week";
+    if (is_datetime_keyword(input))
+        return "datetime";
     // 指定的日期时间按形状分组，不看取值：没写完或取值不对时反正没有候选，分组只用来套学到的顺序。
     switch (FanyImeDateTimeInput::MatchComplete(input.data(), input.size()).shape)
     {
@@ -580,9 +680,10 @@ WordItem date_time_menu_item(const std::string &keyword)
 {
     const std::string category = date_time_category(keyword);
     // 📅 / 🕒：和候选里的日期文本区分开，一眼看得出这是展开更多格式的入口，不是要上屏的字。
-    const char *label = category == "time"   ? "\xF0\x9F\x95\x92时间"
-                        : category == "week" ? "\xF0\x9F\x93\x85星期"
-                                             : "\xF0\x9F\x93\x85日期";
+    const char *label = category == "time"       ? "\xF0\x9F\x95\x92时间"
+                        : category == "week"     ? "\xF0\x9F\x93\x85星期"
+                        : category == "datetime" ? "\xF0\x9F\x93\x85日期时间"
+                                                 : "\xF0\x9F\x93\x85日期";
     return WordItem(kDateTimeMenuPrefix + keyword, label, 0, CandidateSource::DateTime);
 }
 

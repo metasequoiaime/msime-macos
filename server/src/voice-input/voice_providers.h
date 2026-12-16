@@ -27,6 +27,7 @@ inline constexpr std::string_view kDoubaoEndpointNostream =
     "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream";
 inline constexpr std::string_view kDoubaoEndpointAsync = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async";
 
+bool IsDeviceAsrProvider(std::string_view provider);
 bool IsDoubaoAsrProvider(std::string_view provider);
 std::string NormalizeProviderId(std::string_view provider);
 // DeepSeek thinking levels: disabled | low | high | max (the latter three are sent as reasoning_effort).

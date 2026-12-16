@@ -7,8 +7,6 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-#elif defined(__APPLE__)
-#include <pthread/qos.h>
 #endif
 
 namespace neural
@@ -140,9 +138,6 @@ void RescoreWorker::run()
     // rerank that is supposed to help it. Below-normal matches the dictionary writer's
     // background thread and leaves the foreground thread first claim on a core.
     (void)::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-#elif defined(__APPLE__)
-    // 同上：utility QoS 让按键线程（user-interactive）优先拿到性能核。
-    (void)pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
 #endif
     for (;;)
     {

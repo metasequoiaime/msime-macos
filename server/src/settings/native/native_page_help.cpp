@@ -1,4 +1,7 @@
 #include "settings/native/native_page_help_widgets.h"
+#include "settings/native/native_page_host_mac.h"
+
+#include "msimeui/mac/HostWindow.h"
 
 #include <regex>
 
@@ -35,7 +38,7 @@ std::wstring Trim(std::wstring text)
 TextStyle HelpParagraphStyle()
 {
     // .help-simple-document p: 13px, line-height 1.8, --text-secondary
-    return DocStyle(13.0f, DWRITE_FONT_WEIGHT_NORMAL, 1.8f, true);
+    return DocStyle(13.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.8f, true);
 }
 
 std::shared_ptr<Label> Description(std::wstring text)
@@ -73,7 +76,7 @@ void SetStatus(Label &label, const std::wstring &message, const char *kind)
 std::shared_ptr<Column> FieldWithCaption(const std::wstring &caption, const std::shared_ptr<StyledInput> &input)
 {
     auto column = std::make_shared<Column>(7.0f);
-    column->Add(MakeLabel(caption, DocStyle(12.0f, DWRITE_FONT_WEIGHT_MEDIUM), TextRole::Secondary));
+    column->Add(MakeLabel(caption, DocStyle(12.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Secondary));
     column->Add(input);
     column->SetMaxWidth(360.0f);
     return column;
@@ -86,7 +89,7 @@ class VisibilityWatch
   public:
     VisibilityWatch(HWND hwnd, std::function<bool()> visible, std::function<void()> refresh)
         : visible_(std::move(visible)), refresh_(std::move(refresh)), timer_(hwnd, 400, [this, hwnd]() {
-              const bool now = visible_() && IsWindowVisible(hwnd) && GetForegroundWindow() == hwnd;
+              const bool now = visible_() && IsWindowVisible(hwnd) && IsHostWindowForeground(msimeui::mac::GetNSWindow(hwnd));
               if (now && !was_)
                   refresh_();
               was_ = now;
@@ -123,13 +126,15 @@ struct HelpState
     std::unique_ptr<VisibilityWatch> watch;
 };
 
+constexpr bool kShowGameCompat = false;
+
 std::wstring DescribeDefaultIme(const Json &response)
 {
     if (response.value("isDefault", false))
         return L"水杉输入法已是默认输入法";
     if (response.contains("enabled") && response["enabled"].is_boolean() && !response["enabled"].get<bool>())
-        return L"水杉输入法不在当前用户的键盘列表中，设为默认时会自动添加并排到第一位";
-    return L"水杉输入法没有排在中文（简体）键盘列表的第一位";
+        return L"水杉输入法不在当前用户的输入法列表中，设为默认时会自动添加并选中";
+    return L"水杉输入法已添加，但不是当前选中的输入法";
 }
 
 std::wstring DescribeGameCompat(const Json &response)
@@ -180,7 +185,7 @@ VisualPtr BuildHelpPage(PageContext &context)
             p->SetMargin({0.0f, marginTop, 0.0f, 0.0f});
             doc->Add(p);
         };
-        paragraph({{L"水杉输入法是一款 Windows 平台的中文输入法。目前支持 Windows11/Windows10 平台。", {}}}, 0.0f);
+        paragraph({{L"水杉输入法是一款 macOS 平台的中文输入法。目前支持 macOS 13 及以上版本。", {}}}, 0.0f);
         paragraph({{L"完整的使用说明见 ", {}},
                    {L"Wiki", "https://github.com/metasequoiaime/msime-windows/wiki"},
                    {L"，遇到问题可以先查看 ", {}},
@@ -194,11 +199,11 @@ VisualPtr BuildHelpPage(PageContext &context)
             for (const wchar_t *text : texts)
                 paragraph({{text, {}}}, 8.0f);
         };
-        section(L"快速上手", {L"安装输入法后，可以使用 Win + Space 快捷键切换到水杉输入法。默认是全拼输入法。"});
+        section(L"快速上手", {L"安装输入法后，可以使用 Control + Space 快捷键（或菜单栏的输入法菜单）切换到水杉输入法。默认是全拼输入法。"});
         section(L"基本功能",
                 {L"支持全拼、双拼和五笔。可以在设置窗口下的输入功能分区进行切换。全拼和双拼均支持辅助码。辅助码方案目前"
                  L"支持自然码辅助码、蓝天小雨点、首右2."
-                 L"0、首右plus、小鹤和拼音加加，也可以把自己的辅助码文件放进数据目录下的 helpcodes\\custom "
+                 L"0、首右plus、小鹤和拼音加加，也可以把自己的辅助码文件放进数据目录下的 helpcodes/custom "
                  L"文件夹导入。可以在设置的辅助码分区进行辅助码的开关和切换。打字过程中，全拼使用辅助码需要用大写的字母"
                  L"唤起单码和双码辅助。双拼在开启辅助码的状态下默认使用单码辅助，第二个码是大写字母的情况下，则会使用完"
                  L"整双码进行筛选。",
@@ -215,8 +220,8 @@ VisualPtr BuildHelpPage(PageContext &context)
         auto left = std::make_shared<Column>(0.0f);
         left->Add(MakeTitle(L"默认输入法"));
         left->Add(
-            Description(L"设为默认后，水杉输入法会排在系统设置「语言和区域 → "
-                        L"中文（简体）」键盘列表的第一位，切到中文时直接使用水杉输入法。不会改动语言顺序和界面语言"));
+            Description(L"设为默认后，水杉输入法会加入系统设置「键盘 → 输入法」列表并被选为当前输入法。"
+                        L"不会改动语言顺序和界面语言"));
         state->defaultStatus = Description(L"正在检查…");
         state->defaultStatus->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
         left->Add(state->defaultStatus);
@@ -275,7 +280,9 @@ VisualPtr BuildHelpPage(PageContext &context)
         post("status");
     }
 
-    // 游戏兼容
+    // 游戏兼容：macOS 上不适用（参考实现按 TSF profile 名白名单判断，见 settings/game_compat_name.h），
+    // 整节不显示；代码保留以便与参考实现对照。
+    if constexpr (kShowGameCompat)
     {
         auto column = std::make_shared<Column>(0.0f);
         column->Add(MakeTitle(L"游戏兼容（伪装名称 实验性）"));
@@ -487,7 +494,7 @@ VisualPtr BuildHelpPage(PageContext &context)
             busy = false;
             for (const auto &entry : locked->compatPending)
                 busy = busy || entry.second == "apply";
-            if (!busy)
+            if (kShowGameCompat && !busy)
             {
                 const std::string id = model->NewRequestId("game-compat");
                 locked->compatPending[id] = "status";

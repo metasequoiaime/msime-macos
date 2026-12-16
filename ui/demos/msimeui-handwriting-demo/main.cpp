@@ -13,13 +13,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow)
         return -1;
 
     msimeui::Theme theme = msimeui::ThemeManager::GetCurrent();
-    theme.windowBackground = D2D1::ColorF(0x202027);
-    theme.surface = D2D1::ColorF(0x292A31);
-    theme.borderStrong = D2D1::ColorF(0x45454F);
-    theme.primary = D2D1::ColorF(0x8C55A2);
-    theme.primaryFocusStrong = D2D1::ColorF(0xD88BDE);
-    theme.textPrimary = D2D1::ColorF(0xF5F5F7);
-    theme.textSecondary = D2D1::ColorF(0xB8B8C0);
+    theme.windowBackground = Quartz::ColorF(0x202027);
+    theme.surface = Quartz::ColorF(0x292A31);
+    theme.borderStrong = Quartz::ColorF(0x45454F);
+    theme.primary = Quartz::ColorF(0x8C55A2);
+    theme.primaryFocusStrong = Quartz::ColorF(0xD88BDE);
+    theme.textPrimary = Quartz::ColorF(0xF5F5F7);
+    theme.textSecondary = Quartz::ColorF(0xB8B8C0);
     msimeui::ThemeManager::SetCurrent(std::move(theme));
 
     msimeui::Window window(L"msimeui.HandwritingDemo", L"\u6c34\u6749\u624b\u5199\u8bc6\u522b\u677f", 980, 650);

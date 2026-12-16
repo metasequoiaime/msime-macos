@@ -8,9 +8,9 @@
 #include <cstring>
 #include <cwctype>
 #include <thread>
-#include <winrt/Windows.Foundation.Collections.h>
-#include <winrt/Windows.Foundation.Numerics.h>
-#include <winrt/Windows.UI.Input.Inking.h>
+
+#include "MacInkRecognizer.h"
+#include "msimeui/mac/HostWindow.h"
 
 namespace msimeui
 {
@@ -23,49 +23,49 @@ bool Contains(const RectF &r, const PointF &p)
     return p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
 }
 
-D2D1_RECT_F D2DRect(const RectF &r)
+QUARTZ_RECT_F QuartzRect(const RectF &r)
 {
-    return D2D1::RectF(r.x, r.y, r.x + r.width, r.y + r.height);
+    return Quartz::RectF(r.x, r.y, r.x + r.width, r.y + r.height);
 }
 
-void Fill(DeviceResources &resources, const RectF &rect, D2D1_COLOR_F color, float radius = 0.0f)
+void Fill(DeviceResources &resources, const RectF &rect, QUARTZ_COLOR_F color, float radius = 0.0f)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
     if (!target || !brush)
         return;
     if (radius > 0.0f)
-        target->FillRoundedRectangle(D2D1::RoundedRect(D2DRect(rect), radius, radius), brush);
+        target->FillRoundedRectangle(Quartz::RoundedRect(QuartzRect(rect), radius, radius), brush);
     else
-        target->FillRectangle(D2DRect(rect), brush);
+        target->FillRectangle(QuartzRect(rect), brush);
 }
 
-void Outline(DeviceResources &resources, const RectF &rect, D2D1_COLOR_F color, float width = 1.0f, float radius = 0.0f)
+void Outline(DeviceResources &resources, const RectF &rect, QUARTZ_COLOR_F color, float width = 1.0f, float radius = 0.0f)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
     if (!target || !brush)
         return;
     if (radius > 0.0f)
-        target->DrawRoundedRectangle(D2D1::RoundedRect(D2DRect(rect), radius, radius), brush, width);
+        target->DrawRoundedRectangle(Quartz::RoundedRect(QuartzRect(rect), radius, radius), brush, width);
     else
-        target->DrawRectangle(D2DRect(rect), brush, width);
+        target->DrawRectangle(QuartzRect(rect), brush, width);
 }
 
-void Text(DeviceResources &resources, const std::wstring &text, const RectF &rect, float size, D2D1_COLOR_F color,
-          DWRITE_TEXT_ALIGNMENT alignment = DWRITE_TEXT_ALIGNMENT_CENTER,
-          DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL)
+void Text(DeviceResources &resources, const std::wstring &text, const RectF &rect, float size, QUARTZ_COLOR_F color,
+          CORETEXT_TEXT_ALIGNMENT alignment = CORETEXT_TEXT_ALIGNMENT_CENTER,
+          CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL)
 {
     auto *target = resources.GetRenderTarget();
-    auto *format = resources.GetTextFormat(L"Noto Sans SC", size, weight, alignment, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                                           DWRITE_WORD_WRAPPING_NO_WRAP);
+    auto *format = resources.GetTextFormat(L"Noto Sans SC", size, weight, alignment, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+                                           CORETEXT_WORD_WRAPPING_NO_WRAP);
     auto *brush = resources.GetSolidColorBrush(color);
     if (target && format && brush)
-        target->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), format, D2DRect(rect), brush,
-                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        target->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), format, QuartzRect(rect), brush,
+                          QUARTZ_DRAW_TEXT_OPTIONS_CLIP);
 }
 
-void DrawCloseIcon(DeviceResources &resources, const RectF &rect, D2D1_COLOR_F color)
+void DrawCloseIcon(DeviceResources &resources, const RectF &rect, QUARTZ_COLOR_F color)
 {
     auto *target = resources.GetRenderTarget();
     auto *brush = resources.GetSolidColorBrush(color);
@@ -78,53 +78,45 @@ void DrawCloseIcon(DeviceResources &resources, const RectF &rect, D2D1_COLOR_F c
     target->DrawLine({cx + half, cy - half}, {cx - half, cy + half}, brush, 1.5f);
 }
 
-void DrawInkStroke(DeviceResources &resources, const std::vector<PointF> &points, ID2D1Brush *brush)
+void DrawInkStroke(DeviceResources &resources, const std::vector<PointF> &points, QuartzBrush *brush)
 {
     auto *target = resources.GetRenderTarget();
     if (!target || !brush || points.size() < 2)
         return;
 
-    Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+    msimeui::apple::AppleRef<QuartzFactory> factory;
     target->GetFactory(&factory);
-    Microsoft::WRL::ComPtr<ID2D1PathGeometry> geometry;
-    Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+    msimeui::apple::AppleRef<QuartzPathGeometry> geometry;
+    msimeui::apple::AppleRef<QuartzGeometrySink> sink;
     if (!factory || FAILED(factory->CreatePathGeometry(&geometry)) || FAILED(geometry->Open(&sink)))
         return;
 
-    sink->BeginFigure({points.front().x, points.front().y}, D2D1_FIGURE_BEGIN_FILLED);
+    sink->BeginFigure({points.front().x, points.front().y}, QUARTZ_FIGURE_BEGIN_FILLED);
     for (size_t i = 1; i < points.size(); ++i)
         sink->AddLine({points[i].x, points[i].y});
-    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    sink->EndFigure(QUARTZ_FIGURE_END_OPEN);
     if (FAILED(sink->Close()))
         return;
 
-    D2D1_STROKE_STYLE_PROPERTIES properties = {};
-    properties.startCap = D2D1_CAP_STYLE_ROUND;
-    properties.endCap = D2D1_CAP_STYLE_ROUND;
-    properties.dashCap = D2D1_CAP_STYLE_ROUND;
-    properties.lineJoin = D2D1_LINE_JOIN_ROUND;
+    QUARTZ_STROKE_STYLE_PROPERTIES properties = {};
+    properties.startCap = QUARTZ_CAP_STYLE_ROUND;
+    properties.endCap = QUARTZ_CAP_STYLE_ROUND;
+    properties.dashCap = QUARTZ_CAP_STYLE_ROUND;
+    properties.lineJoin = QUARTZ_LINE_JOIN_ROUND;
     properties.miterLimit = 10.0f;
-    properties.dashStyle = D2D1_DASH_STYLE_SOLID;
-    Microsoft::WRL::ComPtr<ID2D1StrokeStyle> strokeStyle;
+    properties.dashStyle = QUARTZ_DASH_STYLE_SOLID;
+    msimeui::apple::AppleRef<QuartzStrokeStyle> strokeStyle;
     if (FAILED(factory->CreateStrokeStyle(properties, nullptr, 0, &strokeStyle)))
         return;
     target->DrawGeometry(geometry.Get(), brush, 4.0f, strokeStyle.Get());
 }
 
-void AddUniqueCandidate(std::vector<std::wstring> &candidates, const winrt::hstring &value)
+void AddUniqueCandidate(std::vector<std::wstring> &candidates, const std::wstring &value)
 {
-    std::wstring text(value.c_str(), value.size());
+    std::wstring text = value;
     if (!text.empty() && candidates.size() < 12 &&
         std::find(candidates.begin(), candidates.end(), text) == candidates.end())
         candidates.push_back(std::move(text));
-}
-
-bool LooksLikeChineseRecognizer(const winrt::hstring &name)
-{
-    std::wstring value(name.c_str(), name.size());
-    std::transform(value.begin(), value.end(), value.begin(), [](wchar_t ch) { return std::towlower(ch); });
-    return value.find(L"\u4e2d\u6587") != std::wstring::npos || value.find(L"\u7b80\u4f53") != std::wstring::npos ||
-           value.find(L"chinese") != std::wstring::npos || value.find(L"zh-cn") != std::wstring::npos;
 }
 
 bool ContainsCjk(const std::wstring &text)
@@ -171,38 +163,38 @@ void HandwritingPanel::RebuildLayout()
 
 void HandwritingPanel::Render(DeviceResources &resources)
 {
-    Fill(resources, bounds_, D2D1::ColorF(0x202027));
-    Fill(resources, headerRect_, D2D1::ColorF(0x202027));
+    Fill(resources, bounds_, Quartz::ColorF(0x202027));
+    Fill(resources, headerRect_, Quartz::ColorF(0x202027));
     Text(resources, L"\u6c34\u6749\u624b\u5199\u8bc6\u522b\u677f",
-         {headerRect_.x + 14.0f, headerRect_.y, 220.0f, headerRect_.height}, 14.0f, D2D1::ColorF(0xF5F5F7),
-         DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_FONT_WEIGHT_NORMAL);
+         {headerRect_.x + 14.0f, headerRect_.y, 220.0f, headerRect_.height}, 14.0f, Quartz::ColorF(0xF5F5F7),
+         CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_FONT_WEIGHT_NORMAL);
     if (closeHovered_ || closePressed_)
-        Fill(resources, closeRect_, closePressed_ ? D2D1::ColorF(0x4A4B55) : D2D1::ColorF(0x363740), 5.0f);
-    DrawCloseIcon(resources, closeRect_, D2D1::ColorF(0xF4F4F7));
+        Fill(resources, closeRect_, closePressed_ ? Quartz::ColorF(0x4A4B55) : Quartz::ColorF(0x363740), 5.0f);
+    DrawCloseIcon(resources, closeRect_, Quartz::ColorF(0xF4F4F7));
 
-    Fill(resources, canvasRect_, D2D1::ColorF(0x25262D), 8.0f);
-    Outline(resources, canvasRect_, D2D1::ColorF(0x45454F), 1.0f, 8.0f);
+    Fill(resources, canvasRect_, Quartz::ColorF(0x25262D), 8.0f);
+    Outline(resources, canvasRect_, Quartz::ColorF(0x45454F), 1.0f, 8.0f);
     auto *target = resources.GetRenderTarget();
-    auto *inkBrush = resources.GetSolidColorBrush(D2D1::ColorF(0xF4F4F7));
+    auto *inkBrush = resources.GetSolidColorBrush(Quartz::ColorF(0xF4F4F7));
     if (target && inkBrush)
     {
         for (const auto &stroke : strokes_)
             DrawInkStroke(resources, stroke, inkBrush);
     }
     if (strokes_.empty())
-        Text(resources, L"\u8bf7\u5728\u8fd9\u91cc\u4e66\u5199", canvasRect_, 18.0f, D2D1::ColorF(0x74757E));
+        Text(resources, L"\u8bf7\u5728\u8fd9\u91cc\u4e66\u5199", canvasRect_, 18.0f, Quartz::ColorF(0x74757E));
 
     Text(resources, L"\u8bc6\u522b\u7ed3\u679c", {resultsRect_.x, resultsRect_.y, resultsRect_.width, 30.0f}, 18.0f,
-         D2D1::ColorF(0xF5F5F7), DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+         Quartz::ColorF(0xF5F5F7), CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
     for (size_t i = 0; i < candidateRects_.size(); ++i)
     {
         const bool hovered = i == hoveredCandidate_;
-        Fill(resources, candidateRects_[i], hovered ? D2D1::ColorF(0x3B3240) : D2D1::ColorF(0x292A31), 6.0f);
-        Outline(resources, candidateRects_[i], hovered ? D2D1::ColorF(0xD88BDE) : D2D1::ColorF(0x45454F),
+        Fill(resources, candidateRects_[i], hovered ? Quartz::ColorF(0x3B3240) : Quartz::ColorF(0x292A31), 6.0f);
+        Outline(resources, candidateRects_[i], hovered ? Quartz::ColorF(0xD88BDE) : Quartz::ColorF(0x45454F),
                 hovered ? 2.0f : 1.0f, 5.0f);
         if (i < candidates_.size())
         {
-            // The window is sized in physical pixels while Direct2D lays out in DIPs. Keep glyphs
+            // The window is sized in physical pixels while Quartz lays out in DIPs. Keep glyphs
             // proportional to the actual cell so high-DPI displays cannot clip the candidates.
             const float lengthScale = candidates_[i].size() > 1 ? static_cast<float>(candidates_[i].size()) : 1.0f;
             const float fontSize = std::clamp(
@@ -210,18 +202,18 @@ void HandwritingPanel::Render(DeviceResources &resources)
                 34.0f);
             const RectF textRect = {candidateRects_[i].x + 3.0f, candidateRects_[i].y + 2.0f,
                                     candidateRects_[i].width - 6.0f, candidateRects_[i].height - 4.0f};
-            Text(resources, candidates_[i], textRect, fontSize, D2D1::ColorF(0xF5F5F7));
+            Text(resources, candidates_[i], textRect, fontSize, Quartz::ColorF(0xF5F5F7));
         }
     }
     Text(resources, hint_, {resultsRect_.x, resultsRect_.y + resultsRect_.height - 34.0f, resultsRect_.width, 28.0f},
-         14.0f, D2D1::ColorF(0xB8B8C0), DWRITE_TEXT_ALIGNMENT_LEADING);
+         14.0f, Quartz::ColorF(0xB8B8C0), CORETEXT_TEXT_ALIGNMENT_LEADING);
 
-    Fill(resources, undoRect_, D2D1::ColorF(0x292A31), 6.0f);
-    Fill(resources, clearRect_, D2D1::ColorF(0x292A31), 6.0f);
-    Outline(resources, undoRect_, D2D1::ColorF(0x45454F), 1.0f, 6.0f);
-    Outline(resources, clearRect_, D2D1::ColorF(0x45454F), 1.0f, 6.0f);
-    Text(resources, L"\u21b6  \u64a4\u9500", undoRect_, 15.0f, D2D1::ColorF(0xF5F5F7));
-    Text(resources, L"\u2715  \u91cd\u5199", clearRect_, 15.0f, D2D1::ColorF(0xF5F5F7));
+    Fill(resources, undoRect_, Quartz::ColorF(0x292A31), 6.0f);
+    Fill(resources, clearRect_, Quartz::ColorF(0x292A31), 6.0f);
+    Outline(resources, undoRect_, Quartz::ColorF(0x45454F), 1.0f, 6.0f);
+    Outline(resources, clearRect_, Quartz::ColorF(0x45454F), 1.0f, 6.0f);
+    Text(resources, L"\u21b6  \u64a4\u9500", undoRect_, 15.0f, Quartz::ColorF(0xF5F5F7));
+    Text(resources, L"\u2715  \u91cd\u5199", clearRect_, 15.0f, Quartz::ColorF(0xF5F5F7));
 }
 
 bool HandwritingPanel::HitTest(const PointF &point) const
@@ -333,73 +325,24 @@ void HandwritingPanel::Recognize()
         hint_ = L"\u5728\u5de6\u4fa7\u4e66\u5199\uff0c\u677e\u5f00\u9f20\u6807\u540e\u81ea\u52a8\u8bc6\u522b";
         return;
     }
+    // macOS 没有 Windows Ink 的手写识别器：把笔画画成图，交给 Vision 的文字识别（简体中文优先）。
     std::wstring error;
-    const auto inputStrokes = strokes_;
-    std::thread worker([&]() {
-        try
-        {
-            winrt::init_apartment(winrt::apartment_type::multi_threaded);
-            using namespace winrt::Windows::Foundation;
-            using namespace winrt::Windows::Foundation::Numerics;
-            using namespace winrt::Windows::UI::Input::Inking;
-
-            InkRecognizerContainer recognizerContainer;
-            bool hasChineseRecognizer = false;
-            for (const auto &recognizer : recognizerContainer.GetRecognizers())
-            {
-                if (LooksLikeChineseRecognizer(recognizer.Name()))
-                {
-                    recognizerContainer.SetDefaultRecognizer(recognizer);
-                    hasChineseRecognizer = true;
-                    break;
-                }
-            }
-            if (!hasChineseRecognizer)
-            {
-                error = L"\u672a\u627e\u5230\u7b80\u4f53\u4e2d\u6587\u624b\u5199\u8bc6\u522b\u5668";
-                return;
-            }
-
-            InkStrokeContainer strokeContainer;
-            InkStrokeBuilder builder;
-            for (const auto &sourceStroke : inputStrokes)
-            {
-                auto points = winrt::single_threaded_vector<InkPoint>();
-                for (const auto &point : sourceStroke)
-                    points.Append(InkPoint({point.x - canvasRect_.x, point.y - canvasRect_.y}, 0.5f));
-                const float3x2 identity = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
-                InkStroke stroke = builder.CreateStrokeFromInkPoints(points, identity);
-                strokeContainer.AddStroke(stroke);
-            }
-
-            std::vector<std::wstring> chineseCandidates;
-            std::vector<std::wstring> otherCandidates;
-            const auto results = recognizerContainer.RecognizeAsync(strokeContainer, InkRecognitionTarget::All).get();
-            for (const auto &result : results)
-            {
-                for (const auto &candidate : result.GetTextCandidates())
-                {
-                    std::wstring value(candidate.c_str(), candidate.size());
-                    if (ContainsCjk(value))
-                        AddUniqueCandidate(chineseCandidates, candidate);
-                    else
-                        AddUniqueCandidate(otherCandidates, candidate);
-                }
-            }
-            for (const auto &candidate : chineseCandidates)
-                AddUniqueCandidate(candidates_, winrt::hstring(candidate));
-            for (const auto &candidate : otherCandidates)
-                AddUniqueCandidate(candidates_, winrt::hstring(candidate));
-        }
-        catch (const winrt::hresult_error &exception)
-        {
-            error.assign(exception.message().c_str(), exception.message().size());
-        }
-    });
-    worker.join();
+    std::vector<std::wstring> chineseCandidates;
+    std::vector<std::wstring> otherCandidates;
+    for (const std::wstring &value : RecognizeInkStrokes(strokes_, canvasRect_, &error))
+    {
+        if (ContainsCjk(value))
+            AddUniqueCandidate(chineseCandidates, value);
+        else
+            AddUniqueCandidate(otherCandidates, value);
+    }
+    for (const auto &candidate : chineseCandidates)
+        AddUniqueCandidate(candidates_, candidate);
+    for (const auto &candidate : otherCandidates)
+        AddUniqueCandidate(candidates_, candidate);
 
     if (!error.empty())
-        hint_ = L"Windows Ink \u8bc6\u522b\u5931\u8d25\uff1a" + error;
+        hint_ = L"\u8bc6\u522b\u5931\u8d25\uff1a" + error;
     else
         hint_ = candidates_.empty() ? L"\u672a\u8bc6\u522b\u5230\u5185\u5bb9\uff0c\u8bf7\u786e\u8ba4\u5df2\u5b89\u88c5"
                                       L"\u4e2d\u6587\u624b\u5199\u5305"
@@ -408,25 +351,8 @@ void HandwritingPanel::Recognize()
 
 void HandwritingPanel::CopyCandidate(size_t index)
 {
-    if (index >= candidates_.size() || !window_ || !OpenClipboard(window_->GetHandle()))
+    if (index >= candidates_.size() || !window_ || !mac::CopyTextToPasteboard(candidates_[index]))
         return;
-    EmptyClipboard();
-    const SIZE_T bytes = (candidates_[index].size() + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (memory)
-    {
-        void *destination = GlobalLock(memory);
-        if (destination)
-        {
-            memcpy(destination, candidates_[index].c_str(), bytes);
-            GlobalUnlock(memory);
-            if (SetClipboardData(CF_UNICODETEXT, memory))
-                memory = nullptr;
-        }
-        if (memory)
-            GlobalFree(memory);
-    }
-    CloseClipboard();
     hint_ = L"\u5df2\u590d\u5236\uff1a" + candidates_[index];
 }
 

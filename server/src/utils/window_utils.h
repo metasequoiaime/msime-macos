@@ -1,9 +1,31 @@
 #pragma once
 
 #include "defines/base_structures.h"
+#include <functional>
 #include <memory>
 #include <utility>
 #include <windows.h>
+
+// macOS：HRGN 只出现在 ClipWindowToVisibleScreens 的签名里（该函数在 macOS 上是空操作）。
+// 只做前向声明，ui 的 winshim 以后用 MSIME_DECLARE_HANDLE 正式定义它也不冲突。
+struct HRGN__;
+using HRGN = HRGN__ *;
+
+// macOS：坐标一律是左上原点、Y 向下的全局 point（docs/PORTING.md「坐标与 DPI」），1 point = 1 DIP，
+// 所有 *Scale 函数恒为 1。HWND 是 window 模块自己的句柄，这里不认识它：需要窗口矩形与拖动状态的
+// 几个函数（ClipWindowToVisibleScreens、IsWindowInMoveSizeLoop、PlaceResizedHost、
+// QueryHalfScreenDipLimitsForHwnd）通过 window 模块注册的回调取。
+struct WindowUtilsHwndHooks
+{
+    // 窗口外框，左上原点 point。取不到返回 false。
+    std::function<bool(HWND, RECT &)> get_window_rect;
+    // 窗口正处于用户拖动 / 调整大小的过程中（对应 GUI_INMOVESIZE）。
+    std::function<bool(HWND)> is_in_move_size_loop;
+};
+void SetWindowUtilsHwndHooks(WindowUtilsHwndHooks hooks);
+// macOS：KeepRectOnVisibleScreens 交回的 HMONITOR 是「第几块屏幕 + 1」的不透明值（顺序同
+// NSScreen.screens），用这个函数换回该屏幕的完整区域与可见区域（替代 GetMonitorInfo）。
+bool GetMonitorAreasFromHandle(HMONITOR monitor, MonitorCoordinates *monitor_area, MonitorCoordinates *work_area);
 
 FLOAT GetWindowScale(HWND);
 FLOAT GetForegroundWindowScale();
@@ -41,11 +63,14 @@ ResolvedCandidateScale ResolveCandidateScaleForCaret(POINT caret);
 // Candidate placement uses that monitor's work area to avoid taskbars/app bars.
 MonitorCoordinates GetMonitorCoordinatesFromPoint(POINT pt);
 
+// macOS：没有 D3D 独占全屏这回事，恒为 false。
 // A D3D exclusive-fullscreen app owns the screen: another process's window cannot be drawn over it,
 // and showing one can throw the game out of exclusive mode (black flicker, mode switch, hangs).
 // UI thread only; the answer is cached briefly because candidate shows arrive once per keystroke.
 bool IsForegroundD3DExclusiveFullscreen();
 // True when hwnd covers its whole monitor (borderless or exclusive fullscreen).
+// macOS：调用方传的是参考实现里的 GetForegroundWindow()，而别的进程的窗口在这里没有 HWND；
+// 改为判断前台 app 最前面的普通窗口是否铺满所在屏幕（含全屏空间），hwnd 参数被忽略。
 bool CheckFullscreen(HWND hwnd);
 
 MonitorCoordinates GetMonitorCoordinates();

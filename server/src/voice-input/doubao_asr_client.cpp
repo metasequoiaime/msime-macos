@@ -1,15 +1,15 @@
 #include "doubao_asr_client.h"
-#include "utils/network_proxy.h"
+#include "config/ime_config.h"
+#include "mac/websocket_mac.h"
 
 #include <nlohmann/json.hpp>
-#include <windows.h>
-#include <winhttp.h>
 #include <zlib.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <iomanip>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <utility>
@@ -20,31 +20,8 @@ constexpr std::size_t kPcmChunkBytes = 6400; // 200 ms, 16 kHz, signed 16-bit mo
 constexpr int kEndWindowMs = 800;            // Silence that finalizes an utterance.
 constexpr int kForceToSpeechMs = 1000;       // Minimum speech before silence may finalize.
 
-struct WinHttpHandle
-{
-    HINTERNET value = nullptr;
-    ~WinHttpHandle()
-    {
-        if (value)
-            WinHttpCloseHandle(value);
-    }
-    WinHttpHandle() = default;
-    explicit WinHttpHandle(HINTERNET handle) : value(handle)
-    {
-    }
-    WinHttpHandle(const WinHttpHandle &) = delete;
-    WinHttpHandle &operator=(const WinHttpHandle &) = delete;
-};
-
-std::wstring Utf8ToWide(const std::string &value)
-{
-    if (value.empty())
-        return {};
-    const int size = MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0);
-    std::wstring result(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), result.data(), size);
-    return result;
-}
+// macOS: NSURLSessionWebSocketTask behind a blocking wrapper replaces WinHTTP's WebSocket API.
+using WebSocket = VoiceInput::Mac::WebSocketConnection;
 
 std::string MakeRequestId()
 {
@@ -142,11 +119,9 @@ std::vector<std::uint8_t> BuildPacket(std::uint8_t message_type, std::uint8_t fl
     return packet;
 }
 
-bool SendBinary(HINTERNET websocket, const std::vector<std::uint8_t> &packet)
+bool SendBinary(WebSocket *websocket, const std::vector<std::uint8_t> &packet)
 {
-    return !packet.empty() && WinHttpWebSocketSend(websocket, WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE,
-                                                   const_cast<std::uint8_t *>(packet.data()),
-                                                   static_cast<DWORD>(packet.size())) == NO_ERROR;
+    return !packet.empty() && websocket->SendBinary(packet.data(), packet.size());
 }
 
 struct ParsedResponse
@@ -234,80 +209,40 @@ ParsedResponse ParseResponse(const std::vector<std::uint8_t> &message)
     return response;
 }
 
-bool ReceiveMessage(HINTERNET websocket, std::vector<std::uint8_t> &message)
+// NSURLSession hands over whole messages; fragments are reassembled by the system.
+bool ReceiveMessage(WebSocket *websocket, std::vector<std::uint8_t> &message)
 {
-    message.clear();
-    std::array<std::uint8_t, 8192> buffer{};
-    for (;;)
-    {
-        DWORD bytes_read = 0;
-        WINHTTP_WEB_SOCKET_BUFFER_TYPE type = WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE;
-        const DWORD error =
-            WinHttpWebSocketReceive(websocket, buffer.data(), static_cast<DWORD>(buffer.size()), &bytes_read, &type);
-        if (error != NO_ERROR)
-            return false;
-        message.insert(message.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(bytes_read));
-        if (type == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE)
-            return true;
-        if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE)
-            return false;
-        if (type != WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE)
-            return false;
-    }
+    return websocket->Receive(message);
 }
 
-HINTERNET ConnectWebSocket(const std::string &endpoint, bool legacy_auth, const std::string &app_key,
-                           const std::string &access_key, const std::string &resource_id, WinHttpHandle &session,
-                           WinHttpHandle &connection)
+std::unique_ptr<WebSocket> ConnectWebSocket(const std::string &endpoint, bool legacy_auth, const std::string &app_key,
+                                            const std::string &access_key, const std::string &resource_id)
 {
-    std::string crackable_endpoint = endpoint;
-    if (crackable_endpoint.rfind("wss://", 0) == 0)
-        crackable_endpoint.replace(0, 6, "https://");
-    const std::wstring url = Utf8ToWide(crackable_endpoint);
-    URL_COMPONENTS components{};
-    components.dwStructSize = sizeof(components);
-    components.dwHostNameLength = static_cast<DWORD>(-1);
-    components.dwUrlPathLength = static_cast<DWORD>(-1);
-    components.dwExtraInfoLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &components))
-        return nullptr;
-    const std::wstring host(components.lpszHostName, components.dwHostNameLength);
-    std::wstring path(components.lpszUrlPath, components.dwUrlPathLength);
-    if (components.dwExtraInfoLength)
-        path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
-    session.value = NetworkProxy::OpenWinHttpSession(L"MetasequoiaImeServer/1.0");
-    if (!session.value)
-        return nullptr;
-    WinHttpSetTimeouts(session.value, 10000, 10000, 10000, 30000);
-    connection.value = WinHttpConnect(session.value, host.c_str(), components.nPort, 0);
-    if (!connection.value)
-        return nullptr;
-    WinHttpHandle request(WinHttpOpenRequest(connection.value, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                             WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-    if (!request.value)
-        return nullptr;
-    if (!WinHttpSetOption(request.value, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0))
-        return nullptr;
-    std::wstring headers;
+    std::vector<std::pair<std::string, std::string>> headers;
     if (legacy_auth)
     {
         // Legacy console: App ID/App Key plus Access Token. Secret Key is not used.
-        headers = L"X-Api-App-Key: " + Utf8ToWide(app_key) + L"\r\n" + L"X-Api-Access-Key: " + Utf8ToWide(access_key) +
-                  L"\r\n";
+        headers.emplace_back("X-Api-App-Key", app_key);
+        headers.emplace_back("X-Api-Access-Key", access_key);
     }
     else
     {
         // New console: one API Key, no App ID. Any stale app_key in the config is deliberately ignored.
-        headers = L"X-Api-Key: " + Utf8ToWide(access_key) + L"\r\n";
+        headers.emplace_back("X-Api-Key", access_key);
     }
-    headers += L"X-Api-Resource-Id: " + Utf8ToWide(resource_id) + L"\r\n" + L"X-Api-Request-Id: " +
-               Utf8ToWide(MakeRequestId()) + L"\r\n";
-    if (!WinHttpAddRequestHeaders(request.value, headers.c_str(), static_cast<DWORD>(-1),
-                                  WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE) ||
-        !WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-        !WinHttpReceiveResponse(request.value, nullptr))
+    headers.emplace_back("X-Api-Resource-Id", resource_id);
+    headers.emplace_back("X-Api-Request-Id", MakeRequestId());
+    headers.emplace_back("User-Agent", "MetasequoiaImeServer/1.0");
+    // Same [network] proxy policy as NetworkProxy::OpenWinHttpSession on Windows.
+    const NetworkProxyConfig proxy_config = GetConfiguredNetworkProxy();
+    VoiceInput::Mac::WebSocketProxy proxy;
+    proxy.mode = proxy_config.mode;
+    proxy.server = proxy_config.server;
+    auto websocket = std::make_unique<WebSocket>();
+    // WinHttpSetTimeouts(10 s resolve/connect/send) in the reference.
+    if (!websocket->Connect(endpoint, headers, proxy, 10.0))
         return nullptr;
-    return WinHttpWebSocketCompleteUpgrade(request.value, 0);
+    return websocket;
 }
 } // namespace
 
@@ -400,11 +335,9 @@ std::string DoubaoAsrClient::TestCredentials(const std::string &endpoint, bool l
 
 void DoubaoAsrClient::Run()
 {
-    WinHttpHandle session;
-    WinHttpHandle connection;
-    WinHttpHandle websocket(
-        ConnectWebSocket(endpoint_, legacy_auth_, app_key_, access_key_, resource_id_, session, connection));
-    if (!websocket.value)
+    const std::unique_ptr<WebSocket> websocket =
+        ConnectWebSocket(endpoint_, legacy_auth_, app_key_, access_key_, resource_id_);
+    if (!websocket)
     {
         error_ = legacy_auth_ ? "无法连接豆包语音识别。请检查 App ID、Access Token 和接口地址。"
                               : "无法连接豆包语音识别。请检查 API Key 和接口地址。";
@@ -427,7 +360,7 @@ void DoubaoAsrClient::Run()
         {"request", std::move(request_options)}};
     const std::string request_text = request_json.dump();
     std::int32_t sequence = 1;
-    if (!SendBinary(websocket.value,
+    if (!SendBinary(websocket.get(),
                     BuildPacket(0x01, 0x01, sequence++, reinterpret_cast<const std::uint8_t *>(request_text.data()),
                                 request_text.size())))
     {
@@ -435,9 +368,9 @@ void DoubaoAsrClient::Run()
         return;
     }
 
-    // WinHTTP WebSocket supports one concurrent send and one concurrent receive.
+    // Like WinHTTP, the wrapper supports one concurrent send and one concurrent receive.
     // Receiving here, instead of waiting for Finish(), makes partial ASR text available live.
-    std::thread receiver([this, websocket_handle = websocket.value] {
+    std::thread receiver([this, websocket_handle = websocket.get()] {
         std::vector<std::uint8_t> message;
         std::string last_notified_text;
         while (ReceiveMessage(websocket_handle, message))
@@ -463,7 +396,7 @@ void DoubaoAsrClient::Run()
     });
 
     auto close_and_join_receiver = [&] {
-        WinHttpWebSocketClose(websocket.value, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+        websocket->Close();
         if (receiver.joinable())
             receiver.join();
     };
@@ -490,7 +423,7 @@ void DoubaoAsrClient::Run()
         }
         while (pending.size() >= kPcmChunkBytes && !finishing)
         {
-            if (!SendBinary(websocket.value, BuildPacket(0x02, 0x01, sequence++, pending.data(), kPcmChunkBytes)))
+            if (!SendBinary(websocket.get(), BuildPacket(0x02, 0x01, sequence++, pending.data(), kPcmChunkBytes)))
             {
                 close_and_join_receiver();
                 return;
@@ -502,7 +435,7 @@ void DoubaoAsrClient::Run()
         // Drain complete chunks, leaving the final chunk for the negative sequence packet.
         while (pending.size() > kPcmChunkBytes)
         {
-            if (!SendBinary(websocket.value, BuildPacket(0x02, 0x01, sequence++, pending.data(), kPcmChunkBytes)))
+            if (!SendBinary(websocket.get(), BuildPacket(0x02, 0x01, sequence++, pending.data(), kPcmChunkBytes)))
             {
                 close_and_join_receiver();
                 return;
@@ -510,7 +443,7 @@ void DoubaoAsrClient::Run()
             pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(kPcmChunkBytes));
         }
         const std::int32_t last_sequence = -sequence;
-        if (!SendBinary(websocket.value, BuildPacket(0x02, 0x03, last_sequence, pending.data(), pending.size())))
+        if (!SendBinary(websocket.get(), BuildPacket(0x02, 0x03, last_sequence, pending.data(), pending.size())))
         {
             close_and_join_receiver();
             return;
@@ -519,5 +452,5 @@ void DoubaoAsrClient::Run()
     }
     if (receiver.joinable())
         receiver.join();
-    WinHttpWebSocketClose(websocket.value, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+    websocket->Close();
 }

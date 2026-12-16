@@ -29,10 +29,10 @@ FloatingToolbarSkin ResolveFloatingToolbarSkin(const CandidateSkinCatalog::Packa
 {
     // 配色与圆角都来自基底清单的 [toolbar]；清单没写的项（不该发生）退回不透明的中性色。
     FloatingToolbarSkin skin{CandidateColorFromRgb(light ? 0xFFFFFF : 0x1A1A1A),
-                             light ? D2D1::ColorF(0, 0.12f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.15f),
+                             light ? Quartz::ColorF(0, 0.12f) : Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.15f),
                              CandidateColorFromRgb(light ? 0x1A1A1A : 0xFFFFFF),
-                             light ? D2D1::ColorF(0, 0.08f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f),
-                             light ? D2D1::ColorF(0, 0.12f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.15f),
+                             light ? Quartz::ColorF(0, 0.08f) : Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.10f),
+                             light ? Quartz::ColorF(0, 0.12f) : Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.15f),
                              CandidateColorFromRgb(0x6B69D6),
                              8.0f,
                              6.0f};

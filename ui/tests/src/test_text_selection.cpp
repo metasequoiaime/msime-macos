@@ -1,7 +1,7 @@
 #include "tests/includes/test_framework.h"
+#include "tests/includes/mac_test_support.h"
 
 #include "src/tsf/TextEditor.h"
-#include "src/tsf/TsfTextServices.h"
 
 namespace
 {
@@ -11,7 +11,6 @@ class EditorFixture
     EditorFixture()
     {
         REQUIRE(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)));
-        REQUIRE(InitializeTsfTextServices(GetModuleHandleW(nullptr)));
         editor.SetWnd(nullptr);
         REQUIRE(editor.InitTSF());
         REQUIRE(editor.InsertAtSelection(L"ABCDE"));
@@ -20,7 +19,6 @@ class EditorFixture
     ~EditorFixture()
     {
         editor.UninitTSF();
-        UninitializeTsfTextServices();
         CoUninitialize();
     }
 

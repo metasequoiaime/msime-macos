@@ -13,10 +13,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow)
         return -1;
 
     msimeui::Theme theme = msimeui::ThemeManager::GetCurrent();
-    theme.windowBackground = D2D1::ColorF(0x17181D);
-    theme.surface = D2D1::ColorF(0x17181D);
-    theme.textPrimary = D2D1::ColorF(0xF1F1F3);
-    theme.textSecondary = D2D1::ColorF(0xAEB0B7);
+    theme.windowBackground = Quartz::ColorF(0x17181D);
+    theme.surface = Quartz::ColorF(0x17181D);
+    theme.textPrimary = Quartz::ColorF(0xF1F1F3);
+    theme.textSecondary = Quartz::ColorF(0xAEB0B7);
     msimeui::ThemeManager::SetCurrent(std::move(theme));
 
     msimeui::Window window(L"msimeui.KeyboardDemo", L"Dark touch keyboard", 1100, 400);

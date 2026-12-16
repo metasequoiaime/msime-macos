@@ -47,12 +47,12 @@ int main()
     CHECK(FanyImeWorkerReplyType::TemporaryJapanesePolicyChanged == 36);
     CHECK(FanyImeWorkerReplyType::UpdateInstallerReady == 40);
     CHECK(FanyImeWorkerReplyType::MaxKnown == FanyImeWorkerReplyType::DirectHelpcodeEndTriggerChanged);
-    for (wchar_t payload = L'0'; payload <= L'3'; ++payload)
+    for (const wchar_t payload : FanyImeTemporaryJapanese::PayloadAlphabet)
     {
         CHECK(FanyImeTemporaryJapanese::IsValidPayload(payload));
         CHECK(FanyImeTemporaryJapanese::ToPayload(FanyImeTemporaryJapanese::FromPayload(payload)) == payload);
     }
-    CHECK(!FanyImeTemporaryJapanese::IsValidPayload(L'4'));
+    CHECK(!FanyImeTemporaryJapanese::IsValidPayload(L'O'));
     CHECK(!FanyImeTemporaryJapanese::IsValidPayload(L'/'));
     CHECK(FanyImePipeEventType::HideCaretState == 16);
     CHECK(FanyImePipeEventType::HideCaretState != FanyImePipeEventType::HideCandidateWnd);
@@ -456,6 +456,10 @@ int main()
     CHECK(FanyImeDateTimeInput::MatchComplete("1430", 4).shape == FanyImeDateTimeInput::Shape::None);
     CHECK(FanyImeDateTimeInput::MatchComplete("12/", 3).shape == FanyImeDateTimeInput::Shape::None);
     CHECK(FanyImeDateTimeInput::MatchComplete("9:5", 3).shape == FanyImeDateTimeInput::Shape::None);
+    CHECK(FanyImeDateTimeInput::AcceptsAt("T", 1, 1, '/', true));
+    CHECK(!FanyImeDateTimeInput::AcceptsAt("T", 1, 1, '/', false));
+    CHECK(FanyImeDateTimeInput::AcceptsAt("T14:", 4, 4, ':', true));
+    CHECK(!FanyImeDateTimeInput::AcceptsAt("T14:", 4, 4, ':', false));
     static_assert(FanyImeDateTimeInput::AcceptsAt("T2024", 5, 5, '/'), "the date shape must be usable at compile time");
     const std::wstring voice(1000, L'x');
     const auto frames = FanyImeVoiceCompositionPipe::EncodeSnapshot(voice, 7);

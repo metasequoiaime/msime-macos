@@ -1,9 +1,9 @@
 #pragma once
 
-#include <Windows.h>
-#include <d2d1.h>
-#include <dwrite.h>
-#include <msctf.h>
+#include <windows.h>
+#include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
+#include "msctf.h"
 
 typedef struct
 {
@@ -20,7 +20,7 @@ typedef struct
 
 struct CHARINFO
 {
-    D2D1_RECT_F rc;
+    QUARTZ_RECT_F rc;
     FLOAT GetWidth()
     {
         return rc.right - rc.left;
@@ -53,7 +53,7 @@ class CTextLayout
   public:
     CTextLayout()
     {
-        _pDWriteFactory = NULL;
+        _pCoreTextFactory = NULL;
         _pTextFormat = NULL;
         _pTextLayout = NULL;
         _prgLines = NULL;
@@ -71,10 +71,10 @@ class CTextLayout
         _paddingBottomDips = 0.0f;
         _horizontalScrollDips = 0.0f;
         _singleLine = FALSE;
-        _rcCaret = D2D1::RectF();
+        _rcCaret = Quartz::RectF();
         _useCustomColors = FALSE;
-        _textColor = D2D1::ColorF(0x000000);
-        _selectionColor = D2D1::ColorF(0x0078D4);
+        _textColor = Quartz::ColorF(0x000000);
+        _selectionColor = Quartz::ColorF(0x0078D4);
     }
 
     ~CTextLayout()
@@ -84,13 +84,13 @@ class CTextLayout
         {
             _pTextFormat->Release();
         }
-        if (_pDWriteFactory)
+        if (_pCoreTextFactory)
         {
-            _pDWriteFactory->Release();
+            _pCoreTextFactory->Release();
         }
     }
 
-    BOOL Initialize(IDWriteFactory *pDWriteFactory);
+    BOOL Initialize(CoreTextFactory *pCoreTextFactory);
     // CSS letter-spacing in DIPs, added after every character. Takes effect on the next Layout.
     void SetLetterSpacing(FLOAT dips)
     {
@@ -125,7 +125,7 @@ class CTextLayout
     BOOL Layout(const WCHAR *psz, UINT nCnt, const LOGFONT *plf, FLOAT layoutWidthPixels, FLOAT layoutHeightPixels,
                 FLOAT dpiX, FLOAT dpiY, FLOAT paddingLeftPixels = 0.0f, FLOAT paddingTopPixels = 0.0f,
                 FLOAT paddingRightPixels = 0.0f, FLOAT paddingBottomPixels = 0.0f, BOOL singleLine = FALSE);
-    BOOL Render(ID2D1RenderTarget *pRenderTarget, const WCHAR *psz, UINT nCnt, UINT nSelStart, UINT nSelEnd,
+    BOOL Render(QuartzRenderTarget *pRenderTarget, const WCHAR *psz, UINT nCnt, UINT nSelStart, UINT nSelEnd,
                 const COMPOSITIONRENDERINFO *pCompositionRenderInfo, UINT nCompositionRenderInfo);
     BOOL RectFromCharPos(UINT nPos, RECT *prc);
     UINT CharPosFromPoint(POINT pt);
@@ -142,7 +142,7 @@ class CTextLayout
         _fCaretVisible = fVisible;
     }
     void SetInterimCaret(BOOL fSet, UINT uPos);
-    void SetColors(const D2D1_COLOR_F &textColor, const D2D1_COLOR_F &selectionColor)
+    void SetColors(const QUARTZ_COLOR_F &textColor, const QUARTZ_COLOR_F &selectionColor)
     {
         _textColor = textColor;
         _selectionColor = selectionColor;
@@ -176,21 +176,21 @@ class CTextLayout
 
   private:
     BOOL EnsureTextFormat(const LOGFONT *plf, FLOAT dpiY);
-    BOOL RectFromCharPosDips(UINT nPos, D2D1_RECT_F *prc);
-    BOOL RectFromCharPosDipsRaw(UINT nPos, D2D1_RECT_F *prc);
+    BOOL RectFromCharPosDips(UINT nPos, QUARTZ_RECT_F *prc);
+    BOOL RectFromCharPosDipsRaw(UINT nPos, QUARTZ_RECT_F *prc);
     FLOAT PixelsToDipsX(FLOAT value) const;
     FLOAT PixelsToDipsY(FLOAT value) const;
     LONG DipsToPixelsX(FLOAT value) const;
     LONG DipsToPixelsY(FLOAT value) const;
-    void DrawUnderline(ID2D1RenderTarget *pRenderTarget, const TF_DISPLAYATTRIBUTE *pda, const D2D1_RECT_F &rc,
+    void DrawUnderline(QuartzRenderTarget *pRenderTarget, const TF_DISPLAYATTRIBUTE *pda, const QUARTZ_RECT_F &rc,
                        BOOL bClause);
-    D2D1_COLOR_F GetAttributeColor(const TF_DA_COLOR *pdac, COLORREF fallbackColor);
-    D2D1_COLOR_F ToColorF(COLORREF color);
+    QUARTZ_COLOR_F GetAttributeColor(const TF_DA_COLOR *pdac, COLORREF fallbackColor);
+    QUARTZ_COLOR_F ToColorF(COLORREF color);
     void Clear();
 
-    IDWriteFactory *_pDWriteFactory;
-    IDWriteTextFormat *_pTextFormat;
-    IDWriteTextLayout *_pTextLayout;
+    CoreTextFactory *_pCoreTextFactory;
+    CoreTextFormat *_pTextFormat;
+    CoreTextLayout *_pTextLayout;
     FLOAT _letterSpacingDips = 0.0f;
     FLOAT _cssLineHeightDips = 0.0f;
     FLOAT _verticalScrollDips = 0.0f;
@@ -213,8 +213,8 @@ class CTextLayout
 
     BOOL _fInterimCaret;
     BOOL _fCaretVisible;
-    D2D1_RECT_F _rcCaret;
+    QUARTZ_RECT_F _rcCaret;
     BOOL _useCustomColors;
-    D2D1_COLOR_F _textColor;
-    D2D1_COLOR_F _selectionColor;
+    QUARTZ_COLOR_F _textColor;
+    QUARTZ_COLOR_F _selectionColor;
 };

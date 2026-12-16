@@ -1,4 +1,5 @@
 #include "tests/includes/test_framework.h"
+#include "tests/includes/mac_test_support.h"
 
 #include "msimeui/AnimatedImage.h"
 #include "msimeui/DeviceResources.h"
@@ -11,10 +12,10 @@
 #include <optional>
 #include <string>
 #include <vector>
-#include <wincodec.h>
-#include <wrl/client.h>
+#include "msimeui/apple/ImageIODecoding.h"
+#include "msimeui/apple/AppleRef.h"
 
-using Microsoft::WRL::ComPtr;
+using msimeui::apple::AppleRef;
 
 namespace
 {
@@ -51,10 +52,10 @@ class ComApartment
     HRESULT hr_;
 };
 
-ComPtr<IWICImagingFactory> CreateFactory()
+AppleRef<ImageIOImagingFactory> CreateFactory()
 {
-    ComPtr<IWICImagingFactory> factory;
-    REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+    AppleRef<ImageIOImagingFactory> factory;
+    REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_ImageIOImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                        IID_PPV_ARGS(factory.GetAddressOf()))));
     return factory;
 }
@@ -364,7 +365,7 @@ bool Near(const Rgba &actual, const Rgba &expected, int tolerance = 1)
     return ok;
 }
 
-std::optional<msimeui::AnimatedImage> Decode(IWICImagingFactory *factory, const std::vector<uint8_t> &bytes,
+std::optional<msimeui::AnimatedImage> Decode(ImageIOImagingFactory *factory, const std::vector<uint8_t> &bytes,
                                              const msimeui::AnimatedImage::Limits &limits = {})
 {
     return msimeui::AnimatedImage::DecodeMemory(factory, bytes.data(), bytes.size(), limits);
@@ -386,23 +387,15 @@ class TempFile
   public:
     explicit TempFile(const std::vector<uint8_t> &bytes, const wchar_t *extension)
     {
-        wchar_t directory[MAX_PATH] = {};
-        REQUIRE(GetTempPathW(MAX_PATH, directory) != 0);
         static int counter = 0;
-        path = std::wstring(directory) + L"msimeui-anim-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+        path = test::TempDirectory() + L"msimeui-anim-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
                std::to_wstring(++counter) + extension;
-        HANDLE file =
-            CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        REQUIRE(file != INVALID_HANDLE_VALUE);
-        DWORD written = 0;
-        const BOOL ok = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
-        CloseHandle(file);
-        REQUIRE(ok && written == bytes.size());
+        REQUIRE(test::WriteWholeFile(path, bytes.data(), bytes.size()));
     }
 
     ~TempFile()
     {
-        DeleteFileW(path.c_str());
+        test::DeleteWholeFile(path);
     }
 
     std::wstring path;
@@ -412,8 +405,7 @@ class HiddenWindow
 {
   public:
     HiddenWindow()
-        : hwnd(CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, L"STATIC", L"Animated image test", WS_POPUP, 0, 0, 128, 128,
-                               nullptr, nullptr, GetModuleHandleW(nullptr), nullptr))
+        : hwnd(test::CreateHiddenHostWindow(128, 128, L"Animated image test"))
     {
         REQUIRE(hwnd != nullptr);
     }
@@ -721,21 +713,21 @@ TEST_CASE(device_resources_plays_animated_images_on_the_animation_clock)
     const Clock::time_point epoch = Clock::now();
     resources.SetAnimationEpoch(epoch);
 
-    const auto frameAt = [&](int ms, D2D1_SIZE_F *size = nullptr) {
+    const auto frameAt = [&](int ms, QUARTZ_SIZE_F *size = nullptr) {
         resources.BeginFrame();
         resources.SetFrameTime(epoch + std::chrono::milliseconds(ms));
         return resources.GetImageFrame(file.path, size);
     };
-    D2D1_SIZE_F size = {};
-    ID2D1Bitmap *first = frameAt(0, &size);
+    QUARTZ_SIZE_F size = {};
+    QuartzBitmap *first = frameAt(0, &size);
     REQUIRE(first != nullptr);
     REQUIRE_NEAR(size.width, 4.0f);
     REQUIRE(resources.GetNextAnimationDeadline() == epoch + std::chrono::milliseconds(100));
     REQUIRE(resources.GetAnimatedBitmapBytes() == 3 * 4 * 4 * 4);
-    ID2D1Bitmap *second = frameAt(150);
+    QuartzBitmap *second = frameAt(150);
     REQUIRE(second != nullptr && second != first);
     REQUIRE(resources.GetNextAnimationDeadline() == epoch + std::chrono::milliseconds(300));
-    ID2D1Bitmap *third = frameAt(310);
+    QuartzBitmap *third = frameAt(310);
     REQUIRE(third != nullptr && third != second && third != first);
     // Played once: the last frame stays and no further frame is requested.
     REQUIRE(!resources.GetNextAnimationDeadline().has_value());
@@ -744,7 +736,7 @@ TEST_CASE(device_resources_plays_animated_images_on_the_animation_clock)
 
     // Reduced motion: the still image a plain decoder shows, and no deadline.
     resources.SetAnimationsEnabled(false);
-    ID2D1Bitmap *still = frameAt(150);
+    QuartzBitmap *still = frameAt(150);
     REQUIRE(still != nullptr && still == resources.GetBitmapFromFile(file.path));
     REQUIRE(!resources.GetNextAnimationDeadline().has_value());
     resources.SetAnimationsEnabled(true);
@@ -772,7 +764,7 @@ TEST_CASE(device_resources_shows_an_animation_over_budget_still)
     REQUIRE(resources.EnsureForComposition(window.hwnd));
     resources.SetAnimatedBitmapBudget(4 * 4 * 4);
     resources.BeginFrame();
-    ID2D1Bitmap *bitmap = resources.GetImageFrame(file.path);
+    QuartzBitmap *bitmap = resources.GetImageFrame(file.path);
     REQUIRE(bitmap != nullptr);
     REQUIRE(!resources.GetNextAnimationDeadline().has_value());
     REQUIRE(resources.GetAnimatedBitmapBytes() == 0);
@@ -794,10 +786,9 @@ TEST_CASE(device_resources_cached_bitmaps_do_not_keep_the_image_file_open)
     REQUIRE(resources.GetBitmapFromFile(file.path) != nullptr);
     // Skin authors replace images while the IME runs, and upgrades rename skin folders: a cached
     // bitmap must not hold the file. Opening for DELETE without FILE_SHARE_DELETE peers fails then.
-    const HANDLE handle = CreateFileW(file.path.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                      nullptr, OPEN_EXISTING, 0, nullptr);
-    REQUIRE(handle != INVALID_HANDLE_VALUE);
-    CloseHandle(handle);
+    // macOS 上打开的文件可以随时删除；检查的是缓存的位图不再依赖文件：删掉文件后照样能取到。
+    test::DeleteWholeFile(file.path);
+    REQUIRE(!test::FileExists(file.path));
     // Still cached: the bitmap lives on without the file.
     REQUIRE(resources.GetBitmapFromFile(file.path) != nullptr);
 }
@@ -828,9 +819,9 @@ TEST_CASE(nine_slice_follows_css_border_image)
 
     msimeui::DeviceResources resources;
     REQUIRE(resources.EnsureForComposition(window.hwnd));
-    ID2D1DeviceContext *dc = resources.GetDeviceContext();
+    QuartzDeviceContext *dc = resources.GetDeviceContext();
     REQUIRE(dc != nullptr);
-    ID2D1Bitmap *bitmap = resources.GetImageFrame(file.path);
+    QuartzBitmap *bitmap = resources.GetImageFrame(file.path);
     REQUIRE(bitmap != nullptr);
     // Same image with a white line inside the middle of the left and top strips: a tiled axis
     // repeats that line every 3 DIPs, a stretched axis shows it once.
@@ -848,35 +839,35 @@ TEST_CASE(nine_slice_follows_css_border_image)
     PutChunk(markedPng, "IDAT", RgbaScanlines(9, 9, marked));
     PutChunk(markedPng, "IEND", {});
     const TempFile markedFile(markedPng, L".png");
-    ID2D1Bitmap *markedBitmap = resources.GetImageFrame(markedFile.path);
+    QuartzBitmap *markedBitmap = resources.GetImageFrame(markedFile.path);
     REQUIRE(markedBitmap != nullptr);
 
     for (const float dpi : {96.0f, 120.0f, 144.0f, 192.0f})
     {
         const float scale = dpi / 96.0f;
-        const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
-        ComPtr<ID2D1Bitmap1> target;
-        ComPtr<ID2D1Bitmap1> readback;
-        REQUIRE(SUCCEEDED(dc->CreateBitmap(D2D1::SizeU(100, 100), nullptr, 0,
-                                           D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, format, dpi, dpi),
+        const auto format = Quartz::PixelFormat(QUARTZ_FORMAT_B8G8R8A8_UNORM, QUARTZ_ALPHA_MODE_PREMULTIPLIED);
+        AppleRef<QuartzBitmap1> target;
+        AppleRef<QuartzBitmap1> readback;
+        REQUIRE(SUCCEEDED(dc->CreateBitmap(Quartz::SizeU(100, 100), nullptr, 0,
+                                           Quartz::BitmapProperties1(QUARTZ_BITMAP_OPTIONS_TARGET, format, dpi, dpi),
                                            target.GetAddressOf())));
         REQUIRE(SUCCEEDED(dc->CreateBitmap(
-            D2D1::SizeU(100, 100), nullptr, 0,
-            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, format, dpi, dpi),
+            Quartz::SizeU(100, 100), nullptr, 0,
+            Quartz::BitmapProperties1(QUARTZ_BITMAP_OPTIONS_CPU_READ | QUARTZ_BITMAP_OPTIONS_CANNOT_DRAW, format, dpi, dpi),
             readback.GetAddressOf())));
         const auto render = [&](const msimeui::NineSlice &nineSlice, const msimeui::RectF &box) {
-            ComPtr<ID2D1Image> previous;
+            AppleRef<QuartzImage> previous;
             dc->GetTarget(previous.GetAddressOf());
             dc->SetTarget(target.Get());
             dc->SetDpi(dpi, dpi);
             dc->BeginDraw();
-            dc->Clear(D2D1::ColorF(0, 0.0f));
+            dc->Clear(Quartz::ColorF(0, 0.0f));
             msimeui::DrawNineSlice(dc, bitmap, box, nineSlice);
             REQUIRE(SUCCEEDED(dc->EndDraw()));
             dc->SetTarget(previous.Get());
             REQUIRE(SUCCEEDED(readback->CopyFromBitmap(nullptr, target.Get(), nullptr)));
-            D2D1_MAPPED_RECT mapped{};
-            REQUIRE(SUCCEEDED(readback->Map(D2D1_MAP_OPTIONS_READ, &mapped)));
+            QUARTZ_MAPPED_RECT mapped{};
+            REQUIRE(SUCCEEDED(readback->Map(QUARTZ_MAP_OPTIONS_READ, &mapped)));
             std::vector<uint8_t> out(100 * 100 * 4);
             for (UINT row = 0; row < 100; ++row)
             {
