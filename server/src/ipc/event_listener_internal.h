@@ -225,9 +225,9 @@ std::pair<std::string, std::string> RankingKeysForCandidate(const WordItem &item
 // event_listener_worker.cpp
 void NoteTopCommitPushed(uint64_t client_id, uint64_t activation_epoch);
 void EnqueueTask(TaskType type, const FanyImeNamedpipeData &pipeData, uint64_t activation_epoch);
-// wubi 指明目标候选来自五笔码表；混输组合里拼音候选写拼音词典、五笔候选写码表，不能按会话方案判断。
+// 混输时按候选本身的方案选择调频词库，不能按会话方案判断。
 // ranking_candidates 为空时按当前候选页排位；句中辅助码组合传去掉约束后的候选。
-void EnqueueAdjustCandidateRankingTask(bool english, bool wubi, const std::string &context_key,
+void EnqueueAdjustCandidateRankingTask(bool english, SchemeType scheme, const std::string &context_key,
                                        const std::string &entry_key, const std::string &word, uint64_t client_id,
                                        uint64_t activation_epoch,
                                        const std::vector<WordItem> *ranking_candidates = nullptr);

@@ -1179,11 +1179,13 @@ const FrequencyAdjustmentConfig &GetConfiguredFrequencyAdjustment()
 
 bool SetConfiguredFrequencyAdjustmentString(const std::string &key, const std::string &value)
 {
-    if ((key != "mode" && key != "wubi_mode") ||
+    if ((key != "mode" && key != "wubi_mode" && key != "japanese_mode") ||
         (value != "disabled" && value != "pin" && value != "halve" && value != "linear" && value != "promote") ||
         !WriteConfiguredValue("frequency_adjustment", key, EscapeTomlBasicString(value)))
         return false;
-    if (key == "wubi_mode")
+    if (key == "japanese_mode")
+        g_frequency_adjustment.japanese_mode = value;
+    else if (key == "wubi_mode")
         g_frequency_adjustment.wubi_mode = value;
     else
         g_frequency_adjustment.mode = value;

@@ -661,6 +661,34 @@ TEST_CASE(HansImportIsRoutedByTheTargetDictionary)
     REQUIRE(message_of(quanpin) != "该词库不支持纯汉字导入");
 }
 
+TEST_CASE(JapaneseDictionaryNormalizesReadingsAndSeparatesLearning)
+{
+    ScopedTempDir data(L"msime-japanese-dictionary");
+    const ScopedDataDir scoped(data.path());
+    const auto request = [](boost::json::object fields) {
+        fields["dictionary"] = "japanese";
+        return SettingsDictionary::HandleRequest(fields);
+    };
+    REQUIRE(user_dictionary::record_upsert(user_dictionary::default_user_db_path(),
+                                           user_dictionary::DictionaryKind::Japanese, "はし", "橋", 9001));
+    REQUIRE(request({{"action", "query"}}).at("rows").as_array().empty());
+    REQUIRE(request({{"action", "create"}, {"code", "hashi"}, {"word", "箸"}}).at("ok").as_bool());
+    REQUIRE(!request({{"action", "create"}, {"code", "ハシ"}, {"word", "箸"}}).at("ok").as_bool());
+    REQUIRE(request({{"action", "import"}, {"content", "端\tハシ\t12345\r\n箸\thashi\n"}}).at("ok").as_bool());
+    REQUIRE(!request({{"action", "update"}, {"oldCode", "はし"}, {"oldWord", "箸"},
+                      {"code", "hashi"}, {"word", "端"}}).at("ok").as_bool());
+    const auto result = request({{"action", "query"}, {"code", "ha"}});
+    REQUIRE_EQ(result.at("rows").as_array().size(), size_t{2});
+    REQUIRE(request({{"action", "query"}, {"code", "ha"}, {"match", "exact"}}).at("rows").as_array().empty());
+    const auto exported = request({{"action", "export"}});
+    const std::string content(exported.at("content").as_string());
+    REQUIRE(content.find("橋") == std::string::npos);
+    REQUIRE(content.find("端\tはし\t12345") != std::string::npos);
+    REQUIRE(content.find("箸\tはし\t10000") != std::string::npos);
+    REQUIRE(request({{"action", "delete"}, {"code", "ハシ"}, {"word", "箸"}}).at("ok").as_bool());
+    REQUIRE_EQ(request({{"action", "query"}}).at("rows").as_array().size(), size_t{1});
+}
+
 TEST_CASE(WubiProfileEditsAndExportsStayInTheirOwnDictionary)
 {
     ScopedWubiDataDir data;

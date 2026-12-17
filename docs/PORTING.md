@@ -133,7 +133,7 @@ scripts/       构建、安装、打包脚本
 - bundle id：输入法 `com.metasequoiaime.inputmethod.MetasequoiaIME`，输入源 id 前缀同上（`.Chinese` 等），设置 app `com.metasequoiaime.MetasequoiaImeSettings`。显示名「水杉输入法」。
 - 安装位置：`~/Library/Input Methods/MetasequoiaIME.app`。
 - 数据目录：引擎的 `data_directory()`，即 `~/Library/Application Support/metasequoiaime`（可被 `METASEQUOIA_IME_DATA_DIR` 覆盖），词库 `msime.db`、`english.db`、`others.db`、`dict_japanese.dat`、`helpcodes/` 都在这里。配置 `config.toml` 的位置与参考实现 `ime_paths` 的规则一致（数据目录下），`METASEQUOIA_IME_CONFIG_DIR` 覆盖。
-- 部署目标 macOS 13，arm64 + x86_64 均可编译（开发机是 arm64）。
+- 仅支持 Apple Silicon（arm64），部署目标 macOS 13。
 - 凭据保护（参考实现用 DPAPI）改用钥匙串或等价的本机加密，接口保持 `credential_protection.h`。
 - 网络用 libcurl（系统自带）。SQLite 用系统库。zlib 用系统库。
 - 日志用 spdlog，写到 `~/Library/Logs/MetasequoiaIME/`。

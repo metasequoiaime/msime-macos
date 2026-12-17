@@ -188,6 +188,8 @@ proxy_server = ""
 mode = "promote"
 # 五笔码表独立调频，默认关闭，混输中的拼音候选沿用上方设置
 wubi_mode = "disabled"
+# 日语调频只记录在用户词库中，默认一次置前
+japanese_mode = "promote"
 # 每选中几次执行一次调频，范围 1~10
 trigger_count = 1
 # 线性调频每次前移数量，范围 1~10

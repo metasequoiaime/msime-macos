@@ -221,6 +221,7 @@ struct FrequencyAdjustmentConfig
 {
     std::string mode = "promote"; // disabled | pin | halve | linear | promote
     std::string wubi_mode = "disabled";
+    std::string japanese_mode = "promote";
     int trigger_count = 1;
     int linear_step = 1;
 };

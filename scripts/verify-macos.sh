@@ -16,11 +16,10 @@ for file in "$ime" "$settings" "$panels" "$build/bin/msime_window_smoke"; do
 done
 plutil -lint "$app/Contents/Info.plist" "$app/Contents/Helpers/MetasequoiaImeSettings.app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
-for file in "$ime" "$settings"; do
-    for arch in $(lipo -archs "$file"); do
-        minos="$(vtool -arch "$arch" -show-build "$file" | awk '$1 == "minos" {print $2; exit}')"
-        [ "$minos" = "${MACOSX_DEPLOYMENT_TARGET:-13.0}" ] || { echo "Unexpected minimum macOS $minos in $file ($arch)" >&2; exit 1; }
-    done
+for file in "$ime" "$settings" "$(dirname "$app")/msime-input-source"; do
+    [ "$(lipo -archs "$file")" = arm64 ] || { echo "Expected arm64 only in $file" >&2; exit 1; }
+    minos="$(vtool -show-build "$file" | awk '$1 == "minos" {print $2; exit}')"
+    [ "$minos" = "${MACOSX_DEPLOYMENT_TARGET:-13.0}" ] || { echo "Unexpected minimum macOS $minos in $file" >&2; exit 1; }
 done
 if grep -q 'UNVERIFIED-DEMO-ONLY' "$app"/Contents/Resources/skins/*/skin.toml; then
     echo 'Development-only skin in app' >&2

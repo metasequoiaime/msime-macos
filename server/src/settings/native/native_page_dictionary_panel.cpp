@@ -179,6 +179,8 @@ std::wstring DictionaryLabel(const std::string &dictionary)
         return L"86 五笔词库";
     if (dictionary == "english")
         return L"英文词库";
+    if (dictionary == "japanese")
+        return L"日语词库";
     if (dictionary == "latin")
         return L"字母词";
     return {};
@@ -787,7 +789,7 @@ std::array<std::wstring, 4> DictionaryPanel::HeaderLabels() const
         return {L"编码", L"快捷短语", L"权重", L"操作"};
     if (dictionary_ == "english")
         return {L"单词", L"显示内容", L"权重", L"操作"};
-    if (dictionary_ == "latin")
+    if (dictionary_ == "latin" || dictionary_ == "japanese")
         return {L"读音", L"词条", L"权重", L"操作"};
     return {L"编码", L"词条", L"权重", L"操作"};
 }
@@ -808,6 +810,7 @@ void DictionaryPanel::SetDictionary(const std::string &dictionary)
     search_->SetText(L"");
     search_->SetPlaceholder(english   ? L"输入英文前缀，例如 meta"
                             : quanpin ? L"输入完整全拼，例如 nihao"
+                            : dictionary_ == "japanese" ? L"输入罗马字或假名，留空查询全部"
                             : latin   ? L"输入要敲的字母前缀，例如 txu"
                                       : L"输入五笔编码前缀");
     hint_->SetText(
@@ -816,7 +819,8 @@ void DictionaryPanel::SetDictionary(const std::string &dictionary)
                     L"Rime userdb.txt / dict.yaml，全拼可用空格或 ' 分音节；含英文字母的词自动按字母词导入）"
         : latin ? L"字母词由英文字母和汉字组成（T恤、卡拉OK），字母照原样敲、汉字敲全拼；内置字母词只能查询。"
                   L"读音写成 t'xu 或 T xu，留空则自动注音；批量导入格式为：词语[<Tab>读音[<Tab>权重]]"
-                : L"管理 86 五笔编码、词条及权重；批量导入格式为：词语<Tab>五笔编码[<Tab>权重]（兼容 Rime "
+        : dictionary_ == "japanese" ? L"仅显示手动添加的词条。批量导入时，每行用 Tab 分隔词语、读音和可选的权重。"
+                : L"管理当前五笔方案的编码、词条及权重；批量导入格式为：词语<Tab>五笔编码[<Tab>权重]（兼容 Rime "
                   L"dict.yaml）");
     header_->SetLabels(HeaderLabels());
     rows_.clear();
@@ -858,7 +862,7 @@ void DictionaryPanel::Query(size_t offset, bool fromInput)
 {
     if (fromInput || offset == 0)
         lastQuery_ = Trim(search_->GetText());
-    if (kind_ == Kind::Dictionary && lastQuery_.empty())
+    if (kind_ == Kind::Dictionary && dictionary_ != "japanese" && lastQuery_.empty())
     {
         context_.host.ShowToast(L"请输入查询内容", false);
         return;
@@ -883,7 +887,7 @@ void DictionaryPanel::RefreshQuery()
         PostQuery(offset_);
         return;
     }
-    if (!lastQuery_.empty())
+    if (dictionary_ == "japanese" || !lastQuery_.empty())
         PostQuery(offset_);
 }
 
@@ -953,6 +957,7 @@ void DictionaryPanel::OpenDialog(const Entry *row)
     {
         codeLabel = english                    ? L"单词"
                     : dictionary_ == "quanpin" ? L"全拼"
+                    : dictionary_ == "japanese" ? L"读音（罗马字或假名）"
                     : dictionary_ == "latin"   ? L"读音（留空自动注音）"
                                                : L"五笔编码";
         wordLabel = english ? L"显示内容" : L"词条";
@@ -965,7 +970,7 @@ void DictionaryPanel::OpenDialog(const Entry *row)
     }
     else
     {
-        dialogWeight_->SetText(L"10");
+        dialogWeight_->SetText(dictionary_ == "japanese" ? L"10000" : L"10");
     }
     dialogCode_->SetOnSubmit([this]() { SaveDialog(); });
     dialogWord_->SetOnSubmit([this]() { SaveDialog(); });

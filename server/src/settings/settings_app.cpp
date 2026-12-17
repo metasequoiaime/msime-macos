@@ -493,6 +493,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
           {"frequency_adjustment",
            {{"mode", frequency.mode},
             {"wubi_mode", frequency.wubi_mode},
+            {"japanese_mode", frequency.japanese_mode},
             {"trigger_count", frequency.trigger_count},
             {"linear_step", frequency.linear_step}}},
           {"utility",

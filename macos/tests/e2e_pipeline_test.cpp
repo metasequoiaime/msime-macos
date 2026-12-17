@@ -17,6 +17,7 @@
 #include "config/ime_config.h"
 #include "config/ime_config_internal.h"
 #include "config/paging_helpcode_groups.h"
+#include "engine/user_dictionary/user_dictionary_journal.h"
 #include "global/globals.h"
 #include "ipc/ipc.h"
 #include "ime_service.h"
@@ -254,6 +255,59 @@ int RunPipeline(bool checkReload)
                     Settle(service);
                     CHECK(!client.commits.empty() && client.commits.back() == L"吴");
                 }
+            }
+            CHECK(GetConfiguredFrequencyAdjustment().japanese_mode == "promote");
+            CHECK(ime_config_detail::WriteConfiguredValues({{"input", "mode", "\"japanese\""},
+                {"frequency_adjustment", "japanese_mode", "\"pin\""}}));
+            FanyNamedPipe::HandleAuxMessage(L"ConfigChanged");
+            CHECK(PumpUntil([&] { return service.IsJapaneseMode() &&
+                                        GetConfiguredFrequencyAdjustment().japanese_mode == "pin"; }));
+            Type(service, "hashi");
+            Settle(service);
+            CHECK(PumpUntil([] {
+                const auto page = Global::LoadCandidatePageSnapshot();
+                return page->page_words.size() >= 2 && std::find(page->page_words.begin(), page->page_words.end(),
+                                                               L"はし") != page->page_words.end();
+            }));
+            const auto japanese = Global::LoadCandidatePageSnapshot();
+            std::printf("Japanese input: %s (%zu candidates)\n", U8(service.KeystrokeBuffer()).c_str(), japanese->page_words.size());
+            if (japanese->page_words.size() >= 2)
+            {
+                const auto chosen = japanese->page_words[1];
+                std::printf("Japanese ranking: %s -> %s\n", U8(japanese->page_words.front()).c_str(), U8(chosen).c_str());
+                CHECK(Press(service, '2', L'2'));
+                Settle(service);
+                CHECK(!client.commits.empty() && client.commits.back() == chosen);
+                CHECK(PumpUntil([&] {
+                    const auto entries = user_dictionary::japanese_entries(user_dictionary::default_user_db_path(), "はし");
+                    return std::any_of(entries.begin(), entries.end(), [&](const auto &entry) {
+                        return !entry.deleted && entry.word == U8(chosen);
+                    });
+                }));
+                Type(service, "hashi");
+                Settle(service);
+                CHECK(PumpUntil([&] {
+                    const auto ranked = Global::LoadCandidatePageSnapshot();
+                    return !ranked->page_words.empty() && ranked->page_words.front() == chosen;
+                }));
+                using Action = FanyNamedPipe::CandidateUiAction;
+                const auto applyAction = [&](Action action, int index, int position, const std::wstring &first) {
+                    const auto generation = Global::LoadCandidatePageSnapshot()->generation;
+                    FanyNamedPipe::EnqueueCandidateUiAction(action, index, position);
+                    return PumpUntil([&] {
+                        const auto page = Global::LoadCandidatePageSnapshot();
+                        return page->generation > generation && !page->page_words.empty() && page->page_words.front() == first;
+                    });
+                };
+                const auto original = japanese->page_words.front();
+                CHECK(applyAction(Action::FixPosition, 2, 1, original));
+                CHECK(applyAction(Action::ClearPosition, 1, 0, chosen));
+                CHECK(applyAction(Action::Pin, 2, 0, original));
+                CHECK(applyAction(Action::Delete, 1, 0, chosen));
+                const auto remaining = Global::LoadCandidatePageSnapshot();
+                CHECK(std::find(remaining->page_words.begin(), remaining->page_words.end(), original) == remaining->page_words.end());
+                Press(service, VK_ESCAPE, 0x1B);
+                Settle(service);
             }
             service.Deactivate();
         }

@@ -1708,11 +1708,15 @@ VisualPtr BuildInputPage(PageContext &context)
         });
         auto options = Col({romaji}, 8.0f);
         options->SetMargin({0.0f, 12.0f, 0.0f, 0.0f});
-        s->japaneseSection =
-            AddHideableSection(page,
-                               Col({MakeTitle(L"日语方案"), options,
-                                    Description(L"直接输入罗马音，提供平假名、片假名及日语词库候选", 10.0f)}),
-                               false);
+        Dropdown::Options frequency;
+        frequency.minWidth = 110.0f;
+        auto ranking = BindDropdown(context, "frequency_adjustment.japanese_mode",
+                                    Options({{"disabled", L"关闭"}, {"pin", L"一次置顶"}, {"halve", L"折半调频"},
+                                             {"linear", L"线性调频"}, {"promote", L"一次置前"}}), frequency);
+        s->japaneseSection = AddHideableSection(page,
+            Col({MakeTitle(L"日语方案"), options,
+                 Description(L"直接输入罗马音，提供平假名、片假名及日语词库候选", 10.0f),
+                 MakeRow(L"日语调频方式", L"按假名读音学习，触发频次和步长与拼音共用", ranking)}), false);
     }
 
     // ---- 输入纠错 ----

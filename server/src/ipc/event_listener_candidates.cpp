@@ -638,6 +638,14 @@ void ApplyCandidateFixedPositions(std::vector<WordItem> &items, bool includeMiss
     const auto find = [](const std::string &key, const std::string &word) {
         return g_inputSession->find_candidate(key, word);
     };
+    if (g_inputSession->current_scheme_type() == SchemeType::Zhuyin)
+        return;
+    if (g_inputSession->current_scheme_type() == SchemeType::JapaneseRomaji)
+    {
+        if (!items.empty() && !items.front().canonical_pinyin.empty())
+            user_dictionary::apply_fixed_positions(journal, "japanese:" + items.front().canonical_pinyin, items, false);
+        return;
+    }
     if (g_inputSession->current_scheme_type() != SchemeType::Wubi)
     {
         user_dictionary::apply_fixed_positions(journal, CurrentRankingContextKey(), items, includeMissing, find, helpcode);
@@ -758,6 +766,13 @@ std::pair<std::string, std::string> RankingKeysForCandidate(const WordItem &item
         const std::string key =
             item.pinyin.empty() && g_inputSession ? g_inputSession->get_pinyin_sequence() : item.pinyin;
         return {WubiRankingContextKey(key), item.pinyin};
+    }
+    if (item.scheme == SchemeType::JapaneseRomaji)
+        return {"japanese:" + item.canonical_pinyin, item.canonical_pinyin};
+    if (item.scheme == SchemeType::Zhuyin)
+    {
+        const auto &key = item.canonical_pinyin.empty() ? item.pinyin : item.canonical_pinyin;
+        return {"zhuyin:" + key, key};
     }
     const std::string context_key = CurrentRankingContextKey();
     return {context_key, CandidateDatabaseKey(item, context_key)};

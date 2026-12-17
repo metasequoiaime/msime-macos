@@ -810,12 +810,12 @@ void WorkerThread()
             }
             if (item.source == CandidateSource::QuickPhrase || item.source == CandidateSource::Emoji ||
                 item.source == CandidateSource::Kaomoji || item.source == CandidateSource::Symbol ||
-                item.source == CandidateSource::Generated || item.latin_word)
+                (item.source == CandidateSource::Generated && item.scheme != SchemeType::JapaneseRomaji) || item.latin_word)
             {
                 break;
             }
-            // 日文候选没有拼音词库的行：置顶会按罗马音键写进拼音日志，升级回放时变成中文候选（#869）。
-            if (task.type == TaskType::UiPinCandidate && item.scheme == SchemeType::JapaneseRomaji)
+            // 注音词库只读，禁止将候选操作转发到拼音词库。
+            if (item.scheme == SchemeType::Zhuyin)
             {
                 break;
             }
@@ -849,8 +849,9 @@ void WorkerThread()
                         metasequoia::data_file_path("msime.db").string(), user_dictionary::default_user_db_path(),
                         context_key, FanyImeIpc::FirstVariantsOnly(Global::candidate_ui.items), entry_key, item.word,
                         "pin", 1, 1, true, nullptr,
-                        item.scheme == SchemeType::Wubi ? ConfiguredWubiDictionaryKind()
-                                                        : user_dictionary::DictionaryKind::Pinyin);
+                        item.scheme == SchemeType::JapaneseRomaji ? user_dictionary::DictionaryKind::Japanese
+                        : item.scheme == SchemeType::Wubi         ? ConfiguredWubiDictionaryKind()
+                                                                  : user_dictionary::DictionaryKind::Pinyin);
             }
             else if (task.type == TaskType::UiDeleteCandidate)
             {
@@ -858,6 +859,9 @@ void WorkerThread()
                     (void)user_dictionary::delete_english_candidate(metasequoia::data_file_path("english.db").string(),
                                                                     user_dictionary::default_user_db_path(), entry_key,
                                                                     item.word);
+                else if (item.scheme == SchemeType::JapaneseRomaji)
+                    (void)user_dictionary::record_delete(user_dictionary::default_user_db_path(),
+                                                         user_dictionary::DictionaryKind::Japanese, entry_key, item.word);
                 else if (utf8::distance(item.word.begin(), item.word.end()) == 1)
                 {
                     break;
@@ -1238,24 +1242,29 @@ SerialTaskRunner &DictionaryWriter()
 
 // The candidates are copied because the page moves on before the write runs. Called from the
 // worker thread only, which is also what serializes the replay guard.
-void EnqueueAdjustCandidateRankingTask(bool english, bool wubi, const std::string &context_key,
+void EnqueueAdjustCandidateRankingTask(bool english, SchemeType scheme, const std::string &context_key,
                                        const std::string &entry_key, const std::string &word, uint64_t client_id,
                                        uint64_t activation_epoch, const std::vector<WordItem> *ranking_candidates)
 {
     static FanyImeIpc::SelectionRankingReplayGuard replay_guard;
+    if (scheme == SchemeType::Zhuyin)
+        return;
+    const bool wubi = !english && scheme == SchemeType::Wubi;
+    const bool japanese = !english && scheme == SchemeType::JapaneseRomaji;
     const std::string replay_key =
-        std::string(english ? "e" : (wubi ? "w" : "p")) + '\x1f' + context_key + '\x1f' + entry_key + '\x1f' + word;
+        std::string(english ? "e" : japanese ? "j" : wubi ? "w" : "p") + '\x1f' + context_key + '\x1f' + entry_key + '\x1f' + word;
     if (!replay_guard.should_apply(replay_key, client_id, activation_epoch, GetTickCount64()))
     {
         CAND_DIAG_LOGF(L"candidate-ranking-replay-skipped client={} epoch={}", client_id, activation_epoch);
         return;
     }
     const auto &frequency = GetConfiguredFrequencyAdjustment();
-    const auto kind = wubi ? ConfiguredWubiDictionaryKind() : user_dictionary::DictionaryKind::Pinyin;
+    const auto kind = japanese ? user_dictionary::DictionaryKind::Japanese
+                      : wubi   ? ConfiguredWubiDictionaryKind() : user_dictionary::DictionaryKind::Pinyin;
     DictionaryWriter().Post([english, kind, context_key,
                              candidates = FanyImeIpc::FirstVariantsOnly(
                                  ranking_candidates ? *ranking_candidates : Global::candidate_ui.items),
-                             entry_key, word, mode = wubi ? frequency.wubi_mode : frequency.mode,
+                             entry_key, word, mode = japanese ? frequency.japanese_mode : wubi ? frequency.wubi_mode : frequency.mode,
                              linear_step = frequency.linear_step,
                              trigger_count = frequency.trigger_count] {
         if (english)

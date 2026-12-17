@@ -824,6 +824,7 @@ bool LoadImeConfig()
             };
             g_frequency_adjustment.mode = readMode("mode", "promote");
             g_frequency_adjustment.wubi_mode = readMode("wubi_mode", "disabled");
+            g_frequency_adjustment.japanese_mode = readMode("japanese_mode", "promote");
             const int trigger = tbl["frequency_adjustment"]["trigger_count"].value_or(1);
             const int step = tbl["frequency_adjustment"]["linear_step"].value_or(1);
             g_frequency_adjustment.trigger_count = trigger >= 1 && trigger <= 10 ? trigger : 1;
