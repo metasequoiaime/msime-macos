@@ -220,6 +220,7 @@ struct NetworkProxyConfig
 struct FrequencyAdjustmentConfig
 {
     std::string mode = "promote"; // disabled | pin | halve | linear | promote
+    std::string wubi_mode = "disabled";
     int trigger_count = 1;
     int linear_step = 1;
 };
@@ -360,6 +361,8 @@ bool SetConfiguredWubiSchema(const std::string &schema);
 // 五笔拼音混输：独立开关，同一串字母同时给五笔码表和全拼。
 bool GetConfiguredWubiMixedPinyin();
 bool SetConfiguredWubiMixedPinyin(bool enabled);
+bool GetConfiguredWubiCodeHint();
+bool SetConfiguredWubiCodeHint(bool enabled);
 // 造词时 Esc 只清未选拼音、保留已选词（小狼毫风格）；关闭时 Esc 直接整体取消。
 bool GetConfiguredEscapeKeepsSelectedWord();
 bool SetConfiguredEscapeKeepsSelectedWord(bool enabled);
@@ -453,6 +456,11 @@ bool IsConfiguredDirectHelpcodeEndTriggerKey(wchar_t ch);
 std::wstring FormatDirectHelpcodeEndTriggerWorkerPayload();
 const std::string &GetConfiguredShuangpinHelpcodeSchema();
 bool SetConfiguredShuangpinHelpcodeSchema(const std::string &schema);
+bool GetConfiguredPagingHelpcodeGroup(unsigned group);
+bool SetConfiguredPagingHelpcodeGroup(unsigned group, bool enabled);
+unsigned GetConfiguredPagingHelpcodeActiveGroups();
+std::wstring FormatPagingHelpcodeWorkerPayload();
+
 bool GetConfiguredQuanpinHelpcodeEnabled();
 bool SetConfiguredQuanpinHelpcodeEnabled(bool enabled);
 bool GetConfiguredQuanpinAutocorrectTransposition();

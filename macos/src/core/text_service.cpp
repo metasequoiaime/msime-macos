@@ -16,6 +16,7 @@
 #include "engine/contracts/enumeration_comma.h"
 #include "engine/contracts/ipc_negotiation.h"
 #include "engine/contracts/mid_sentence_helpcode.h"
+#include "engine/contracts/paging_helpcode.h"
 #include "engine/contracts/v_mode_input.h"
 #include "engine/contracts/voice_composition_pipe.h"
 #include "ipc/inproc_transport.h"
@@ -785,6 +786,9 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
     case FanyImeWorkerReplyType::TemporaryJapanesePolicyChanged:
         validFrame = FanyImeTemporaryJapanese::IsValidPolicyFrame(buf.data(), buf.size());
         break;
+    case FanyImeWorkerReplyType::PagingHelpcodeKeysChanged:
+        validFrame = payload.size() == 1 && FanyImePagingHelpcode::IsValidPayload(payload[0]);
+        break;
     case FanyImeWorkerReplyType::DirectHelpcodeChanged:
         validFrame = payload.size() == 1 && FanyImeDirectHelpcode::IsValidPayload(payload[0]);
         break;
@@ -916,6 +920,9 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
         break;
     case FanyImeWorkerReplyType::MidSentenceHelpcodeSemicolonChanged:
         Global::MidSentenceHelpcodeSemicolonEnabled.store(payload[0] == L'1', std::memory_order_relaxed);
+        break;
+    case FanyImeWorkerReplyType::PagingHelpcodeKeysChanged:
+        Global::PagingHelpcodeKeys.store(FanyImePagingHelpcode::GroupsFromPayload(payload[0]), std::memory_order_relaxed);
         break;
     case FanyImeWorkerReplyType::DirectHelpcodeChanged:
         Global::DirectHelpcodeSlashEnabled.store(FanyImeDirectHelpcode::SlashFromPayload(payload[0]),

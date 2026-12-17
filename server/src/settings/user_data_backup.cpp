@@ -44,7 +44,7 @@ constexpr std::size_t kMaxEntries = 20000;
 constexpr std::uint64_t kMaxManifestBytes = 16 * 1024 * 1024;
 constexpr DWORD kProcessExitTimeoutMs = 15000;
 constexpr std::uint64_t kMaxDictionaryBytes = 512ull * 1024 * 1024;
-const char *const kDictionaries[] = {"quanpin", "wubi", "english", "quick"};
+const char *const kDictionaries[] = {"quanpin", "wubi", "wubi98", "wubixsj", "english", "quick"};
 
 struct ManifestItem
 {

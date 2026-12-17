@@ -9,13 +9,13 @@ namespace MenuActions
 {
 const std::vector<SchemeChoice> &SchemeChoices()
 {
-    static const std::vector<SchemeChoice> choices = [] {
-        std::vector<SchemeChoice> items = {{"quanpin", "全拼"}, {"shuangpin", "双拼"}, {"wubi", "五笔"}};
-        if (IsZhuyinDictionaryAvailable())
-            items.push_back({"zhuyin", "注音（大千）"});
+    static const std::vector<SchemeChoice> basic = {{"quanpin", "全拼"}, {"shuangpin", "双拼"}, {"wubi", "五笔"}};
+    static const std::vector<SchemeChoice> withZhuyin = [] {
+        auto items = basic;
+        items.push_back({"zhuyin", "注音（大千）"});
         return items;
     }();
-    return choices;
+    return CurrentInputScheme() == "zhuyin" || IsZhuyinDictionaryAvailable() ? withZhuyin : basic;
 }
 
 std::string CurrentInputScheme()

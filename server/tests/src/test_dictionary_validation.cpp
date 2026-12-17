@@ -311,6 +311,8 @@ class ScopedTempDir
     }
     ~ScopedTempDir()
     {
+        // Release the cached journal connection before unlinking its database.
+        user_dictionary::close_default_user_database();
         std::error_code error;
         std::filesystem::remove_all(path_, error);
     }
@@ -657,6 +659,35 @@ TEST_CASE(HansImportIsRoutedByTheTargetDictionary)
     REQUIRE(!quanpin.at("ok").as_bool());
     REQUIRE(message_of(quanpin).rfind("打开五笔词库失败", 0) != 0);
     REQUIRE(message_of(quanpin) != "该词库不支持纯汉字导入");
+}
+
+TEST_CASE(WubiProfileEditsAndExportsStayInTheirOwnDictionary)
+{
+    ScopedWubiDataDir data;
+    const ScopedDataDir scoped(data.path());
+    sqlite3 *db = nullptr;
+    REQUIRE_EQ(sqlite3_open(test::Utf8(data.path() / L"msime.db").c_str(), &db), SQLITE_OK);
+    REQUIRE_EQ(sqlite3_exec(db, "CREATE TABLE wubi98 AS SELECT * FROM wubi86 WHERE 0;"
+                                "CREATE TABLE wubixsj AS SELECT * FROM wubi86 WHERE 0;"
+                                "INSERT INTO wubi98 VALUES('abcd','甲',10),('efgh','乙',10);"
+                                "INSERT INTO wubixsj VALUES('ijkl','甲',10),('mnop','乙',10);",
+                            nullptr, nullptr, nullptr), SQLITE_OK);
+    sqlite3_close(db);
+    for (const char *id : {"wubi98", "wubixsj"})
+    {
+        const auto result = SettingsDictionary::HandleRequest(
+            {{"dictionary", id}, {"action", "importHans"}, {"content", "甲乙"}});
+        REQUIRE(result.at("ok").as_bool());
+    }
+    for (const char *id : {"wubi98", "wubixsj"})
+    {
+        const auto result = SettingsDictionary::HandleRequest({{"dictionary", id}, {"action", "export"}});
+        REQUIRE(result.at("ok").as_bool());
+        const std::string content(result.at("content").as_string());
+        REQUIRE_EQ(content.find("abef") != std::string::npos, std::string(id) == "wubi98");
+        REQUIRE_EQ(content.find("ijmn") != std::string::npos, std::string(id) == "wubixsj");
+    }
+    REQUIRE(!SettingsDictionary::HandleRequest({{"dictionary", "wubi"}, {"action", "export"}}).at("ok").as_bool());
 }
 
 TEST_CASE(HansImportIntoWubiWritesDerivedCodesAtTheWubiWeight)

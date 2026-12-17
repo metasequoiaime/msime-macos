@@ -165,7 +165,7 @@
 - **window**：实现 `server/src/window/window_bridge_mac.h`（`ImeWindowPostMessage` / `ImeWindowIsWindow` / `CreateImeWindows` / `DestroyImeWindows` / `InitServerCapsLockState` / `GetServerCapsLockState` / `SyncServerCapsLockState` / `RestartServerProcess`），并在 `CreateImeWindows` 里 `SetImeServerWindowMessageSink`。`ipc.cmake` 在 server 目录末尾（`cmake_language(DEFER)`）检查 `msime_server_window`：存在就链接它并不再编 stub；之后删 `window_stub_mac.cpp`、`window_stub_panel_mac.*`。ipc 代码里的 `PostMessage/IsWindow` 经 `event_listener_internal.h` 的宏落到这两个函数。
 - **settings**：`msime_settings`（update_download）不存在时，`macos/` 用临时的 `src/app/update_download_stub.cpp` 满足 update_check 的引用（不下载）。目标出现后自动不用。
 - **voice**：输入法进程链接 `msime_voice`（也经 ipc.cmake 的推迟链接）；`MSIME_VOICE_OVERLAYS` 在本地构建里要关（`d2d1.h` 未就绪），`scripts/build.sh` 传了 `-DMSIME_VOICE_OVERLAYS=OFF`。
-- 菜单（IMK `menu`）：中文 / 中文标点 / 全角 / 悬浮工具栏 / 输入方案（全拼·双拼·五笔）/ 表情 / 手写 / 屏幕键盘 / 语音 / 设置 / 关于，动作转调 server 的配置与启动函数。
+- 菜单（IMK `menu`）与自绘托盘菜单共用同一组入口，依次为悬浮工具栏、输入方案、表情/符号面板、手写识别板、屏幕键盘、语音输入、设置和关于。输入方案包含全拼、双拼、五笔和词库可用或已选中的注音。
 - 差距：成对标点把光标放回两半之间先试 `insertText:@"" replacementRange:{目标,0}`，不行再合成方向键（需要辅助功能授权），都不行就不补右半边的跟进；`ImkTextClient` 的文档读写依赖宿主实现 `attributedSubstringFromRange`（终端类宿主读不到，智能标点退回普通插入）；UpdateInstallerReady 只记日志不弹框；`StopImeService` 后进程退出时 server-core 的静态单例析构顺序可能报 mutex 错（e2e 用 `_Exit` 绕开，IMK 进程正常运行时不触发）；只有一个输入模式 `.Chinese`（英文 / 日文靠输入法内部切换）。
 - 命名：前端从参考实现搬来的代码仍用 Win32 风格类型（BOOL、UINT、VK_*、HRESULT），等全仓机械改名；新写的 IMK 层不含这些名字（`KeyCode::kKey*`）。
 
@@ -263,7 +263,9 @@
 
 ## panels
 
-- `msimeui` 在 macOS 上通过非激活窗口承载候选列表、悬浮工具栏、菜单、光标状态、表情、手写、屏幕键盘、录音波形和结果卡片。`scripts/verify-macos.sh` 保存以上 9 个窗口与 16 个设置页面的 PNG。工具栏测试先注册前台客户端，再验证激活时可见、停用后隐藏。设置程序通过 Aux 请求主进程显示手写或屏幕键盘。
+- `msimeui` 在 macOS 上通过非激活窗口承载候选列表、悬浮工具栏、菜单、光标状态、表情、手写、屏幕键盘、录音波形和结果卡片。`scripts/verify-macos.sh` 保存普通和带辅助码的候选窗等 10 张窗口截图与 16 个设置页面的 PNG。工具栏测试先注册前台客户端，再验证激活时可见、停用后隐藏。设置程序通过 Aux 请求主进程显示手写或屏幕键盘。
+- 翻页辅助码支持五组独立快捷键，默认关闭。前端逐键读取服务端恢复的输入串，退格可恢复原页、高亮和候选次序。测试覆盖实体键码映射、连续退格、热更新，以及双拼末尾、句中和直接辅助码。
+- 离线包从 `dict-v2.1.19` 的 `msime-wubi.db` 提取 98 五笔和新世纪五笔。启动时只补缺失的表，测试模拟删去一张表后再次启动，确认其他码表的自定义条目仍保留。五笔调频默认关闭，三种码表使用独立的调频上下文和词库日志。
 - 设置页快捷键按实际映射显示 Command 和 Option。屏幕键盘的 Command 键紧邻空格键。退出时先释放当前会话和临时模式保留的会话，再进行静态析构。输入链路测试已经移除 `_Exit`，应用的 `--check-bundle` 在隔离配置下覆盖正常启动和退出。
 
 ## 对照 Windows ee9baa2350bee7d1c46556b675cc6b7f1bf51991 的集成进展

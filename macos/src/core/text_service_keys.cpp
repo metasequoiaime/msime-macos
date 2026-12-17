@@ -19,6 +19,7 @@
 #include "engine/contracts/ipc_negotiation.h"
 #include "engine/contracts/key_chord.h"
 #include "engine/contracts/mid_sentence_helpcode.h"
+#include "engine/contracts/paging_helpcode.h"
 #include "engine/contracts/trilingual_input.h"
 #include "ipc/inproc_transport.h"
 #include "platform/mac/main_thread.h"
@@ -841,7 +842,37 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
 
     if (*pIsEaten && !isNoOpForwardDelete)
     {
-        if (KeystrokeState.Function == FUNCTION_INPUT && _engine.GetVirtualKeyLength() >= MAX_PINYIN_LENGTH)
+        // Only the replayed key sees the actual spelling returned by the preceding
+        // CompositionRestored. A queued backspace can arrive before that reply.
+        const auto groups = Global::PagingHelpcodeKeys.load(std::memory_order_relaxed);
+        const bool afterPaging = _pagingHelpcodeHint;
+        if (KeystrokeState.Function != FUNCTION_SERVER_CANDIDATE_KEY || (code != VK_UP && code != VK_DOWN))
+            _pagingHelpcodeHint = KeystrokeState.Function == FUNCTION_SERVER_CANDIDATE_KEY &&
+                                  (groups & FanyImePagingHelpcode::GroupForKey(code));
+        bool pagingLetter = false;
+        bool pagingBackspace = false;
+        if (groups && SupportsCompositionRestore() &&
+            ((afterPaging && KeystrokeState.Function == FUNCTION_INPUT && code >= 'A' && code <= 'Z') ||
+             (KeystrokeState.Function == FUNCTION_BACKSPACE && code == VK_BACK)))
+        {
+            const auto &raw = _engine.GetKeystrokeBuffer();
+            const auto caret = _engine.GetCaretPosition();
+            const bool japanese = FanyImeTemporaryJapanese::IsMode(IsJapaneseMode(), GetTemporaryJapanesePolicy(),
+                                                                     raw.data(), raw.size());
+            pagingLetter = !japanese && code != VK_BACK &&
+                           FanyImePagingHelpcode::AcceptsLetterAt(raw.data(), raw.size(), caret);
+            pagingBackspace = !japanese && code == VK_BACK &&
+                              FanyImePagingHelpcode::IsHelpcodeBackspaceAt(raw.data(), raw.size(), caret);
+            if (pagingLetter || pagingBackspace)
+            {
+                KeystrokeState.Category = CATEGORY_COMPOSING;
+                KeystrokeState.Function = FUNCTION_SERVER_COMPOSITION_REWRITE;
+                // Only the server knows if this backspace restored a non-first page.
+                _pagingHelpcodeHint = pagingBackspace;
+            }
+        }
+        if ((KeystrokeState.Function == FUNCTION_INPUT || pagingLetter) &&
+            _engine.GetVirtualKeyLength() + (pagingLetter ? 2 : 1) > MAX_PINYIN_LENGTH)
         {
             if (deferredReplayToken != 0)
             {
@@ -869,7 +900,9 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
         UINT modifiersForServer = capturedModifiers;
         if (KeystrokeState.Function == FUNCTION_SERVER_COMPOSITION_REWRITE)
         {
-            if (UsesDirectHelpcodeEndTrigger())
+            if (pagingLetter || pagingBackspace)
+                modifiersForServer |= FanyImePipeFlags::PagingHelpcodeRewrite;
+            else if (UsesDirectHelpcodeEndTrigger())
                 modifiersForServer |= FanyImePipeFlags::DirectHelpcodeEndTriggerRewrite;
             else
                 KeystrokeState.Function = code == VK_BACK ? FUNCTION_BACKSPACE : FUNCTION_PUNCTUATION;
@@ -1666,6 +1699,7 @@ void TextService::_ClearDeferredKeyDowns()
     _hasDeferredKeyInFlight = false;
     _deferredKeyReplayToken = 0;
     _deferredKeyInFlight = {};
+    _pagingHelpcodeHint = false;
     _deferredKeyProjectionValid = false;
     _deferredProjectedImeOpen = false;
     _deferredProjectedJapaneseMode = false;

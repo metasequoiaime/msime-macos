@@ -37,6 +37,7 @@ class EngineInputSession : public IInputSession
     bool can_expand_initial_candidates() const override;
     bool expand_initial_candidates() override;
     std::string get_helpcode_annotation(const std::string &word, bool uppercase_all) const override;
+    std::string get_wubi_code_annotation(const std::string &word) override;
     std::optional<WordItem> find_candidate(const std::string &key, const std::string &value) override;
     std::vector<WordItem> query_radical(const std::string &code) const override;
 
@@ -57,6 +58,7 @@ class EngineInputSession : public IInputSession
     bool accepts_end_helpcode_marker(std::size_t caret) const override;
     bool accepts_direct_helpcode_slash(std::size_t caret) const override;
     std::optional<std::string> direct_helpcode_end_trigger_prefix(const std::string &typed) override;
+    std::optional<std::string> paging_helpcode_prefix(const std::string &typed) override;
     bool has_mid_sentence_helpcode() const override;
     std::vector<WordItem> candidates_without_mid_sentence_helpcode() override;
 

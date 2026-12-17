@@ -522,7 +522,7 @@ HRESULT TextService::_HandleCompositionInput(WCHAR wch, std::uint64_t requestId)
     return _HandleCompositionInputWorker(requestId);
 }
 
-HRESULT TextService::_HandleCompositionInputWorker(std::uint64_t requestId)
+HRESULT TextService::_HandleCompositionInputWorker(std::uint64_t requestId, bool pageRestored)
 {
     HRESULT hr = S_OK;
     std::wstring readingStr;
@@ -595,8 +595,15 @@ HRESULT TextService::_HandleCompositionInputWorker(std::uint64_t requestId)
     hr = _CreateAndStartCandidate();
     if (SUCCEEDED(hr))
     {
-        // _ClearList + _SetText → _NotifyUI
-        _NotifyCandidateUI();
+        // CompositionRestored already publishes the page with its previous selection.
+        // Sending ShowCandidate again would rebuild it at page zero.
+        if (pageRestored && _candidateUiSessionActive)
+        {
+            _FlushMarkedText();
+            _MoveCandidateUiSession();
+        }
+        else
+            _NotifyCandidateUI();
     }
     (void)isWildcardIncluded;
     return hr;
@@ -660,7 +667,7 @@ HRESULT TextService::_HandleCompositionConvert(BOOL isWildcardSearch)
     return S_OK;
 }
 
-HRESULT TextService::_ApplyCreatingWordPayload(const CreatingWordPayload &payload)
+HRESULT TextService::_ApplyCreatingWordPayload(const CreatingWordPayload &payload, bool pageRestored)
 {
     _wordForCreatingWord = payload.word;
     _toggleImeFallbackBuffer = payload.remaining_raw;
@@ -711,7 +718,7 @@ HRESULT TextService::_ApplyCreatingWordPayload(const CreatingWordPayload &payloa
     {
         _StartComposition();
     }
-    return _HandleCompositionInputWorker(FANY_IME_NO_REQUEST_ID);
+    return _HandleCompositionInputWorker(FANY_IME_NO_REQUEST_ID, pageRestored);
 }
 
 HRESULT TextService::_HandleApplyCompositionRestore(const std::wstring &payload)
@@ -721,7 +728,7 @@ HRESULT TextService::_HandleApplyCompositionRestore(const std::wstring &payload)
     {
         return S_OK;
     }
-    return _ApplyCreatingWordPayload(parsed);
+    return _ApplyCreatingWordPayload(parsed, true);
 }
 
 HRESULT TextService::_HandleCompositionBackspace(std::uint64_t requestId)

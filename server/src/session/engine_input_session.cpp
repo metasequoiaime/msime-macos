@@ -1,5 +1,5 @@
 #include "engine_input_session.h"
-#include "config/ime_config.h"
+#include "config/configured_wubi.h"
 #include "engine/common/helpcode_utils.h"
 #include "engine/contracts/assets/assets.h"
 #include "engine/core/data_path.h"
@@ -157,6 +157,7 @@ void EngineInputSession::ApplyConfiguration()
     // 五笔拼音混输与 z 键角色是两个独立设置：混输是「同时给五笔和拼音候选」，z 键角色只管
     // z 是普通字母还是通配。每次击键重读，设置页改动对下一键立即生效。
     metasequoia::WubiInputOptions wubi_options;
+    wubi_options.profile = ConfiguredWubiProfile();
     wubi_options.mixed_pinyin = GetConfiguredWubiMixedPinyin();
     wubi_options.z_wildcard = GetConfiguredWubiZMode() == "wildcard";
     session_.set_wubi_input_options(wubi_options);
@@ -322,6 +323,14 @@ std::optional<std::string> EngineInputSession::direct_helpcode_end_trigger_prefi
     return session_.direct_helpcode_end_trigger_prefix(typed);
 }
 
+std::optional<std::string> EngineInputSession::paging_helpcode_prefix(const std::string &typed)
+{
+    if (!GetConfiguredPagingHelpcodeActiveGroups())
+        return std::nullopt;
+    ApplyConfiguration();
+    return session_.paging_helpcode_prefix(typed);
+}
+
 bool EngineInputSession::has_mid_sentence_helpcode() const
 {
     return session_.has_mid_sentence_helpcode();
@@ -422,6 +431,14 @@ IInputSession::CreatingWordProgress EngineInputSession::update_creating_word_pro
 std::vector<IInputSession::WordItem> EngineInputSession::query_radical(const std::string &code) const
 {
     return metasequoia::local_modes::query_radical(paths_.resource(metasequoia::assets::radical_decomposition), code);
+}
+
+std::string EngineInputSession::get_wubi_code_annotation(const std::string &word)
+{
+    if (word.empty() || session_.scheme() != SchemeType::Wubi)
+        return {};
+    const auto code = session_.wubi_full_code_for_word(word);
+    return code && !code->empty() ? "(" + *code + ")" : std::string{};
 }
 
 std::string EngineInputSession::get_helpcode_annotation(const std::string &word, bool uppercase_all) const

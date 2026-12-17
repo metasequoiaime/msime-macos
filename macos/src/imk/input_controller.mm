@@ -20,10 +20,7 @@ namespace
 {
 enum MenuTag : NSInteger
 {
-    kMenuTagChineseMode = 100,
-    kMenuTagChinesePunctuation,
-    kMenuTagFullWidth,
-    kMenuTagFloatingToolbar,
+    kMenuTagFloatingToolbar = 103,
     kMenuTagSchemeBase = 200,
     kMenuTagEmojiPanel = 300,
     kMenuTagHandwriting,
@@ -208,28 +205,22 @@ void EnsureInputSourceObserver()
 // 菜单
 // ---------------------------------------------------------------------------------------------------
 
-- (NSMenuItem *)itemWithTitle:(NSString *)title tag:(NSInteger)tag checked:(BOOL)checked
-{
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(menuItemSelected:) keyEquivalent:@""];
-    item.tag = tag;
-    item.target = self;
-    item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
-    return item;
-}
-
 - (NSMenu *)menu
 {
+    return [MSInputController inputMenuForTarget:self];
+}
+
++ (NSMenu *)inputMenuForTarget:(MSInputController *)target
+{
+    auto item = [target](NSString *title, NSInteger tag, bool checked = false) {
+        NSMenuItem *entry = [[NSMenuItem alloc] initWithTitle:title action:@selector(menuItemSelected:) keyEquivalent:@""];
+        entry.tag = tag;
+        entry.target = target;
+        entry.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
+        return entry;
+    };
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"水杉输入法"];
-    const bool chinese = _session && _session->IsImeOpen();
-    [menu addItem:[self itemWithTitle:@"中文输入" tag:kMenuTagChineseMode checked:chinese]];
-    [menu addItem:[self itemWithTitle:@"中文标点"
-                                  tag:kMenuTagChinesePunctuation
-                              checked:_session && _session->IsPunctuationChinese()]];
-    [menu addItem:[self itemWithTitle:@"全角" tag:kMenuTagFullWidth checked:_session && _session->IsFullWidth()]];
-    [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:[self itemWithTitle:@"悬浮工具栏"
-                                  tag:kMenuTagFloatingToolbar
-                              checked:MenuActions::FloatingToolbarEnabled()]];
+    [menu addItem:item(@"悬浮工具栏", kMenuTagFloatingToolbar, MenuActions::FloatingToolbarEnabled())];
 
     NSMenuItem *schemeItem = [[NSMenuItem alloc] initWithTitle:@"输入方案" action:nil keyEquivalent:@""];
     NSMenu *schemeMenu = [[NSMenu alloc] initWithTitle:@"输入方案"];
@@ -237,20 +228,17 @@ void EnsureInputSourceObserver()
     const auto &choices = MenuActions::SchemeChoices();
     for (size_t i = 0; i < choices.size(); ++i)
     {
-        [schemeMenu addItem:[self itemWithTitle:@(choices[i].label.c_str())
-                                            tag:kMenuTagSchemeBase + static_cast<NSInteger>(i)
-                                        checked:current == choices[i].name]];
+        [schemeMenu addItem:item(@(choices[i].label.c_str()), kMenuTagSchemeBase + static_cast<NSInteger>(i),
+                                 current == choices[i].name)];
     }
     schemeItem.submenu = schemeMenu;
     [menu addItem:schemeItem];
-    [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:[self itemWithTitle:@"表情/符号面板" tag:kMenuTagEmojiPanel checked:NO]];
-    [menu addItem:[self itemWithTitle:@"手写识别板" tag:kMenuTagHandwriting checked:NO]];
-    [menu addItem:[self itemWithTitle:@"屏幕键盘" tag:kMenuTagKeyboardPanel checked:NO]];
-    [menu addItem:[self itemWithTitle:@"语音输入" tag:kMenuTagVoiceInput checked:NO]];
-    [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:[self itemWithTitle:@"设置" tag:kMenuTagSettings checked:NO]];
-    [menu addItem:[self itemWithTitle:@"关于" tag:kMenuTagAbout checked:NO]];
+    [menu addItem:item(@"表情/符号面板", kMenuTagEmojiPanel)];
+    [menu addItem:item(@"手写识别板", kMenuTagHandwriting)];
+    [menu addItem:item(@"屏幕键盘", kMenuTagKeyboardPanel)];
+    [menu addItem:item(@"语音输入", kMenuTagVoiceInput)];
+    [menu addItem:item(@"设置", kMenuTagSettings)];
+    [menu addItem:item(@"关于", kMenuTagAbout)];
     return menu;
 }
 
@@ -273,18 +261,6 @@ void EnsureInputSourceObserver()
     const NSInteger tag = item.tag;
     switch (tag)
     {
-    case kMenuTagChineseMode:
-        if (_session)
-            _session->SetImeOpen(!_session->IsImeOpen());
-        break;
-    case kMenuTagChinesePunctuation:
-        if (_session)
-            _session->TogglePunctuation();
-        break;
-    case kMenuTagFullWidth:
-        if (_session)
-            _session->ToggleFullWidth();
-        break;
     case kMenuTagFloatingToolbar:
         MenuActions::SetFloatingToolbarEnabled(!MenuActions::FloatingToolbarEnabled());
         break;

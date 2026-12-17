@@ -1666,7 +1666,8 @@ VisualPtr BuildInputPage(PageContext &context)
         settings.paddingLeft = 9.0f;
         settings.minWidth = 110.0f;
         settings.menuMinWidth = 110.0f;
-        auto scheme = BindDropdown(context, "input.wubi_schema", Options({{"wubi86", L"86 五笔"}}), settings);
+        auto scheme = BindDropdown(context, "input.wubi_schema",
+            Options({{"wubi86", L"86 五笔"}, {"wubi98", L"98 五笔"}, {"wubixsj", L"新世纪五笔"}}), settings);
         // z 键只剩通配两态，配置值仍是字符串 off | wildcard。
         auto zMode = std::make_shared<ToggleSwitch>(false);
         zMode->SetOnChanged([model](bool on) { model->Update("input.wubi_z_mode", on ? "wildcard" : "off"); });
@@ -1678,8 +1679,14 @@ VisualPtr BuildInputPage(PageContext &context)
         s->chineseSections.push_back(AddHideableSection(
             page,
             Col({MakeRow(L"五笔方案", L"", scheme),
+                 MakeRow(L"五笔调频方式", L"独立于拼音调频，触发频次和步长与拼音共用",
+                         BindDropdown(context, "frequency_adjustment.wubi_mode",
+                                      Options({{"disabled", L"关闭"}, {"pin", L"一次置顶"}, {"halve", L"折半调频"},
+                                               {"linear", L"线性调频"}, {"promote", L"一次置前"}}), settings)),
                  ItemSetting(L"拼音混输", L"同一串字母同时给五笔码表和全拼，五笔候选在前",
                              Toggle(context, "input.wubi_mixed_pinyin"), true, false),
+                 ItemSetting(L"拼音候选显示五笔码", L"开启拼音混输后，在拼音候选旁显示对应的五笔全码，方便记忆",
+                             Toggle(context, "input.wubi_code_hint"), false, false),
                  ItemSetting(L"z 键通配", L"开启后 z 可匹配码表中该位置的任意字母（含首位），常用于首码不确定时起头",
                              zMode, false, false),
                  ItemSetting(L"四码唯一时自动上屏",

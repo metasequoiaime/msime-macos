@@ -239,6 +239,9 @@ void SendInitialWorkerConfiguration(uint64_t client_id)
     SendToTsfWorkerThreadClientViaNamedpipe(
         client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::DirectHelpcodeEndTriggerChanged,
         FormatDirectHelpcodeEndTriggerWorkerPayload());
+    SendToTsfWorkerThreadClientViaNamedpipe(
+        client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::PagingHelpcodeKeysChanged,
+        FormatPagingHelpcodeWorkerPayload());
     SendToTsfWorkerThreadClientViaNamedpipe(client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::VModeChanged,
                                             FormatVModeWorkerPayload());
     SendToTsfWorkerThreadClientViaNamedpipe(

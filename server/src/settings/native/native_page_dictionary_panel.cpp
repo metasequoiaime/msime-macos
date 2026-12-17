@@ -171,8 +171,12 @@ std::wstring DictionaryLabel(const std::string &dictionary)
 {
     if (dictionary == "quanpin")
         return L"全拼词库";
+    if (dictionary == "wubi98")
+        return L"98 五笔词库";
+    if (dictionary == "wubixsj")
+        return L"新世纪五笔词库";
     if (dictionary == "wubi")
-        return L"五笔词库";
+        return L"86 五笔词库";
     if (dictionary == "english")
         return L"英文词库";
     if (dictionary == "latin")

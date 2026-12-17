@@ -171,6 +171,8 @@ constexpr std::uint32_t HorizontalArrowSelection = 0x01000000u;
 // turned the feature on and CompositionRestore was negotiated; the Server strips it before any key-modifier policy
 // runs.
 constexpr std::uint32_t DirectHelpcodeEndTriggerRewrite = 0x00800000u;
+// The client waits for CompositionRestored after a paging letter or its backspace.
+constexpr std::uint32_t PagingHelpcodeRewrite = 0x00400000u;
 
 constexpr std::uint32_t EncodeImeSwitchCapsLockSnapshot(bool enabled)
 {
@@ -499,7 +501,9 @@ constexpr std::uint32_t UpdateInstallerReady = 40;
 // Backspace over the end block it opened (IsEndTriggerBackspaceAt), as Server-authoritative keys and rebuilds its
 // buffer from the Server's CompositionRestored reply. Older DLLs ignore the opcode and keep the keys as punctuation.
 constexpr std::uint32_t DirectHelpcodeEndTriggerChanged = 41;
-constexpr std::uint32_t MaxKnown = DirectHelpcodeEndTriggerChanged;
+// Keep the upstream wire number. Groups are encoded by FanyImePagingHelpcode.
+constexpr std::uint32_t PagingHelpcodeKeysChanged = 44;
+constexpr std::uint32_t MaxKnown = PagingHelpcodeKeysChanged;
 // Source compatibility for the Server's historical spellings.
 constexpr std::uint32_t SwitchToEn = SwitchToEnglish;
 constexpr std::uint32_t SwitchToCn = SwitchToChinese;

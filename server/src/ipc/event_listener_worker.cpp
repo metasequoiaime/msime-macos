@@ -19,11 +19,12 @@
 #include "utils/thread_priority.h"
 #include <utf8.h>
 #include "global/globals.h"
+#include "engine/core/data_path.h"
 #include "engine/user_dictionary/user_dictionary_journal.h"
 #include "mixed/date_time_candidates.h"
 #include "window/caret_state_indicator_policy.h"
 #include "english/english_ime.h"
-#include "config/ime_config.h"
+#include "config/configured_wubi.h"
 #include "conversion/chinese_converter.h"
 #include "ipc/traditional_variant_expansion_policy.h"
 #include "window/window_bridge_mac.h"
@@ -836,7 +837,7 @@ void WorkerThread()
                 if (english_candidate)
                 {
                     (void)user_dictionary::adjust_english_candidate_ranking(
-                        CommonUtils::get_ime_data_path() + "\\english.db", user_dictionary::default_user_db_path(),
+                        metasequoia::data_file_path("english.db").string(), user_dictionary::default_user_db_path(),
                         context_key, Global::candidate_ui.items, entry_key, item.word, "pin", 1, 1, true);
                     // 上面只把它排到英文里的第一；混输里还要把这个输入的英文槽位挪到首位。
                     if (!g_english_input_mode && !IsYModeInput(g_inputSession->get_pinyin_sequence_with_cases()))
@@ -845,16 +846,16 @@ void WorkerThread()
                 }
                 else
                     (void)user_dictionary::adjust_candidate_ranking(
-                        CommonUtils::get_ime_data_path() + "\\msime.db", user_dictionary::default_user_db_path(),
+                        metasequoia::data_file_path("msime.db").string(), user_dictionary::default_user_db_path(),
                         context_key, FanyImeIpc::FirstVariantsOnly(Global::candidate_ui.items), entry_key, item.word,
                         "pin", 1, 1, true, nullptr,
-                        item.scheme == SchemeType::Wubi ? user_dictionary::DictionaryKind::Wubi
+                        item.scheme == SchemeType::Wubi ? ConfiguredWubiDictionaryKind()
                                                         : user_dictionary::DictionaryKind::Pinyin);
             }
             else if (task.type == TaskType::UiDeleteCandidate)
             {
                 if (english_candidate)
-                    (void)user_dictionary::delete_english_candidate(CommonUtils::get_ime_data_path() + "\\english.db",
+                    (void)user_dictionary::delete_english_candidate(metasequoia::data_file_path("english.db").string(),
                                                                     user_dictionary::default_user_db_path(), entry_key,
                                                                     item.word);
                 else if (utf8::distance(item.word.begin(), item.word.end()) == 1)
@@ -1250,23 +1251,25 @@ void EnqueueAdjustCandidateRankingTask(bool english, bool wubi, const std::strin
         return;
     }
     const auto &frequency = GetConfiguredFrequencyAdjustment();
-    DictionaryWriter().Post([english, wubi, context_key,
+    const auto kind = wubi ? ConfiguredWubiDictionaryKind() : user_dictionary::DictionaryKind::Pinyin;
+    DictionaryWriter().Post([english, kind, context_key,
                              candidates = FanyImeIpc::FirstVariantsOnly(
                                  ranking_candidates ? *ranking_candidates : Global::candidate_ui.items),
-                             entry_key, word, mode = frequency.mode, linear_step = frequency.linear_step,
+                             entry_key, word, mode = wubi ? frequency.wubi_mode : frequency.mode,
+                             linear_step = frequency.linear_step,
                              trigger_count = frequency.trigger_count] {
         if (english)
         {
             (void)user_dictionary::adjust_english_candidate_ranking(
-                CommonUtils::get_ime_data_path() + "\\english.db", user_dictionary::default_user_db_path(), context_key,
+                metasequoia::data_file_path("english.db").string(), user_dictionary::default_user_db_path(), context_key,
                 candidates, entry_key, word, mode, linear_step, trigger_count, false);
             return;
         }
         bool ranking_changed = false;
         (void)user_dictionary::adjust_candidate_ranking(
-            CommonUtils::get_ime_data_path() + "\\msime.db", user_dictionary::default_user_db_path(), context_key,
+            metasequoia::data_file_path("msime.db").string(), user_dictionary::default_user_db_path(), context_key,
             candidates, entry_key, word, mode, linear_step, trigger_count, false, &ranking_changed,
-            wubi ? user_dictionary::DictionaryKind::Wubi : user_dictionary::DictionaryKind::Pinyin);
+            kind);
         if (ranking_changed)
         {
             EnqueueResetInputSessionCacheTask();
@@ -1288,7 +1291,7 @@ void EnqueueBumpPinyinWeightTask(const std::string &key, const std::string &word
         return;
     }
     DictionaryWriter().Post([key, word] {
-        if (user_dictionary::bump_pinyin_weight(CommonUtils::get_ime_data_path() + "\\msime.db",
+        if (user_dictionary::bump_pinyin_weight(metasequoia::data_file_path("msime.db").string(),
                                                 user_dictionary::default_user_db_path(), key, word))
         {
             EnqueueResetInputSessionCacheTask();
@@ -1314,7 +1317,7 @@ void EnqueueLearnQuickPhraseOrderTask(const std::string &code, const std::string
                                                              ordinary_rank, mode, linear_step, trigger_count, max_slot);
             return;
         }
-        (void)user_dictionary::learn_quick_phrase_selection(CommonUtils::get_ime_data_path() + "\\msime.db",
+        (void)user_dictionary::learn_quick_phrase_selection(metasequoia::data_file_path("msime.db").string(),
                                                             user_dictionary::default_user_db_path(), code, word,
                                                             first_in_group, mode, linear_step, trigger_count);
     });
@@ -1368,7 +1371,7 @@ void EnqueueLearnEnteredEnglishWordTask(const std::string &word)
     if (word.empty())
         return;
     DictionaryWriter().Post([word] {
-        (void)user_dictionary::learn_entered_english_word(CommonUtils::get_ime_data_path() + "\\english.db",
+        (void)user_dictionary::learn_entered_english_word(metasequoia::data_file_path("english.db").string(),
                                                           user_dictionary::default_user_db_path(), word);
     });
 }

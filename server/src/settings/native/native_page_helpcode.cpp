@@ -1,4 +1,5 @@
 #include "settings/native/native_settings_pages.h"
+#include "config/paging_helpcode_groups.h"
 
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Fonts.h"
@@ -828,7 +829,7 @@ VisualPtr ShuangpinHelpcodeSection(PageContext &context)
     auto column = std::make_shared<Column>(0.0f);
     column->Add(MakeTitleBlock(L"双拼辅助码"));
     column->Add(Spaced(MakeRow(L"双拼辅助码方案", L"", SchemeDropdown(context, "helpcode.shuangpin_helpcode_schema"))));
-    column->Add(Spaced(MakeRow(L"在候选窗口中显示双拼辅助码", L"",
+    column->Add(Spaced(MakeRow(L"在候选窗口中显示双拼辅助码", L"需先开启下方的末尾辅助码或句中辅助码",
                                BindToggle(context, "helpcode.show_sp_helpcode_in_candidate_window"))));
     column->Add(std::make_shared<Divider>());
 
@@ -1028,6 +1029,27 @@ VisualPtr BuildHelpcodePage(PageContext &context)
             Spaced(MakeRow(L"全拼辅助码方案", L"", SchemeDropdown(context, "helpcode.quanpin_helpcode_schema"))));
         column->Add(Spaced(MakeRow(L"在候选窗口中显示全拼辅助码", L"",
                                    BindToggle(context, "helpcode.show_qp_helpcode_in_candidate_window"))));
+        page.AddSection(column);
+    }
+
+    // 翻页触发独立于末尾、句中引导键。禁用翻页组时保留用户的开关选择。
+    {
+        auto column = std::make_shared<Column>(0.0f);
+        column->Add(MakeTitleBlock(L"翻页触发辅助码"));
+        auto hint = Hint();
+        hint->SetText(L"翻到第二页或之后，输入一个字母重排候选，两个字母筛选。退格删完辅码可回到原页。"
+                      L"需要完整拼音和对应的全拼或双拼辅助码。灰色的翻页键可在「快捷键」中启用。");
+        hint->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
+        column->Add(hint);
+        for (const auto &group : FanyImePagingHelpcode::kSettings)
+        {
+            auto toggle = BindToggle(context, std::string("helpcode.") + group.key);
+            auto row = std::make_shared<Dimmable>(MakeRow(group.label, L"", toggle, true));
+            column->Add(Spaced(row));
+            context.OnConfig([model = &context.model, row, path = group.pagingPath] {
+                row->SetDisabled(!model->GetBool(path));
+            });
+        }
         page.AddSection(column);
     }
 

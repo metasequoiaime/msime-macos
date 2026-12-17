@@ -12,6 +12,7 @@
 #include "ipc/input_key_policy.h"
 #include "engine/contracts/date_time_input.h"
 #include "engine/contracts/direct_helpcode.h"
+#include "engine/contracts/paging_helpcode.h"
 #include "engine/contracts/ipc_negotiation.h"
 #include "engine/contracts/mid_sentence_helpcode.h"
 #include "engine/contracts/trilingual_input.h"
@@ -291,6 +292,22 @@ std::optional<std::string> DirectHelpcodeEndTriggerPrefix(UINT keycode, WCHAR wc
     return g_inputSession->direct_helpcode_end_trigger_prefix(raw_input);
 }
 
+bool g_key_paging_helpcode_request = false;
+
+std::optional<std::string> PagingHelpcodeRewrite(UINT keycode, WCHAR wch, const std::string &raw)
+{
+    const auto &composition = GlobalIme::composition;
+    if (!g_key_paging_helpcode_request || keycode < 'A' || keycode > 'Z' || !g_inputSession ||
+        g_english_input_mode || IsUiLessMode() || IsJapaneseInputMode() || IsCandidateSubPageActive() ||
+        raw.empty() || composition.paging_helpcode_armed_raw != raw || composition.caret_position != raw.size() ||
+        Global::candidate_ui.page_index <= 0)
+        return std::nullopt;
+    auto prefix = g_inputSession->paging_helpcode_prefix(raw);
+    if (prefix)
+        *prefix += static_cast<char>(std::tolower(static_cast<unsigned char>(CompositionLetter(keycode, wch))));
+    return prefix;
+}
+
 bool IsSelectionKey(UINT keycode)
 {
     if (keycode == VK_SPACE)
@@ -401,7 +418,18 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
     // know this key produced that state on purpose.
     bool keep_creating_word_after_empty_raw = false;
 
-    if (keycode == VK_BACK && g_key_direct_end_trigger_request && client_supports_restore && !IsUiLessMode() &&
+    if (keycode == VK_BACK && g_key_paging_helpcode_request && client_supports_restore && !IsUiLessMode() &&
+        !FanyImeIpc::IsSegmentBackspaceKey(keycode, modifiers_down) && !composition.paging_helpcode_original.empty() &&
+        raw == composition.paging_helpcode_rewritten && composition.caret_position == raw.size())
+    {
+        raw = composition.paging_helpcode_original;
+        composition.caret_position = raw.size();
+        composition.restored_selection_highlight = composition.paging_helpcode_highlight;
+        composition.clear_paging_helpcode();
+        composition.paging_helpcode_armed_raw = raw;
+        composition_restored = true;
+    }
+    else if (keycode == VK_BACK && g_key_direct_end_trigger_request && client_supports_restore && !IsUiLessMode() &&
         !FanyImeIpc::IsSegmentBackspaceKey(keycode, modifiers_down))
     {
         // 删的是进入末尾辅助码的那个引导键：前面还是当时整理出的样子就恢复整理前的原串（句中辅码重新生效），
@@ -512,7 +540,21 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
     else
     {
         char input = 0;
-        if (keycode >= 'A' && keycode <= 'Z')
+        if (const auto rewritten = client_supports_restore ? PagingHelpcodeRewrite(keycode, wch, raw) : std::nullopt)
+        {
+            const auto &ui = Global::candidate_ui;
+            composition.paging_helpcode_highlight = {
+                ui.current_page_start() + (std::max)(0, ui.selected_index_in_page),
+                FanyImeIpc::NormalizeCandidatePagePrefix(raw, g_inputSession->prefix_end())};
+            composition.paging_helpcode_original = raw;
+            raw = *rewritten;
+            composition.paging_helpcode_rewritten = raw;
+            composition.paging_helpcode_armed_raw.clear();
+            composition.caret_position = raw.size();
+            composition.note_raw_inserted();
+            composition_restored = true;
+        }
+        else if (keycode >= 'A' && keycode <= 'Z')
         {
             input = CompositionLetter(keycode, wch);
         }
@@ -1134,6 +1176,8 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     // 同理：直接辅助码下进入末尾辅助码的引导键和删掉它的退格，见 g_key_direct_end_trigger_request。
     g_key_direct_end_trigger_request = (Global::ModifiersDown & FanyImePipeFlags::DirectHelpcodeEndTriggerRewrite) != 0;
     Global::ModifiersDown &= ~FanyImePipeFlags::DirectHelpcodeEndTriggerRewrite;
+    g_key_paging_helpcode_request = (Global::ModifiersDown & FanyImePipeFlags::PagingHelpcodeRewrite) != 0;
+    Global::ModifiersDown &= ~FanyImePipeFlags::PagingHelpcodeRewrite;
 
     // MainPipeClientThread only enqueues this from a negotiated client with a known action.
     if (namedpipeData.event_type == FanyImePipeEventType::InputStateAction)
@@ -1725,7 +1769,20 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     //
     // 普通的拼音字符，发送 preedit 到 TSF 端
     //
-    if (FanyImeIpc::ShouldSendCompositionReply(Global::Keycode >= 'A' && Global::Keycode <= 'Z',
+    // The client deferred its edit. Even when the spelling is incomplete or paging failed,
+    // return the ordinary edit through the same buffer restoration protocol.
+    if (g_key_paging_helpcode_request && client_supports_restore && !IsUiLessMode() &&
+        (letter_key || Global::Keycode == VK_BACK))
+    {
+        Global::MsgTypeToTsf = Global::DataFromServerMsgType::CompositionRestored;
+        Global::candidate_ui.selected_text =
+            BuildCreateWordPipePayload(GlobalIme::composition.raw_input_with_cases,
+                                       GlobalIme::composition.creating_word.prefix_text) +
+            L'\t' + std::to_wstring(GlobalIme::composition.caret_position);
+        SendCurrentDataToClient(client_id, activation_epoch, request_id);
+        PublishRestoredCompositionCandidates(client_id, activation_epoch);
+    }
+    else if (FanyImeIpc::ShouldSendCompositionReply(Global::Keycode >= 'A' && Global::Keycode <= 'Z',
                                                is_manual_pinyin_separator, is_microsoft_shuangpin_ing_key,
                                                is_japanese_long_vowel, is_date_time_input_key || is_v_mode_input_key))
     {
@@ -1886,6 +1943,11 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
 
         const auto move_page = [&](int offset, UINT response_type) {
             result = response_type;
+            const auto group = FanyImePagingHelpcode::GroupForKey(Global::Keycode);
+            if (g_inputSession && !g_english_input_mode && (GetConfiguredPagingHelpcodeActiveGroups() & group))
+                GlobalIme::composition.paging_helpcode_armed_raw = g_inputSession->get_pinyin_sequence_with_cases();
+            else
+                GlobalIme::composition.paging_helpcode_armed_raw.clear();
             // Keyboard paging keeps the in-page selection where it is; the wheel
             // path in WorkerThread is the one that restarts it at the top.
             ScopedKeyStage move_page_nav{client_id, activation_epoch, request_id, L"handle-candidates"};

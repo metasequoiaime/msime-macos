@@ -208,6 +208,7 @@ enum class PageMoveResult
 // RespellCandidatesForCharacterSetChange 切换字形时记下；还没组过页时是空串。只在任务线程上调用。
 const std::string &CandidateListCharacterSet();
 std::string CurrentRankingContextKey();
+void ApplyCandidateFixedPositions(std::vector<WordItem> &items, bool includeMissing);
 std::string EnglishRankingContextKey();
 // 混输英文槽位：按小写输入记（Y 模式去掉前缀），是英文在候选列表里的下标，上限是首页末位。
 std::string EnglishInputKey();

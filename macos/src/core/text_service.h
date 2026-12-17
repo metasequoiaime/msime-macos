@@ -359,11 +359,11 @@ class TextService final : public CompositionEngine::Host
     HRESULT _HandleCommitVoiceComposition(const std::wstring &text);
     HRESULT _HandleCancelVoiceComposition();
     HRESULT _HandleCompositionInput(WCHAR wch, std::uint64_t requestId);
-    HRESULT _HandleCompositionInputWorker(std::uint64_t requestId);
+    HRESULT _HandleCompositionInputWorker(std::uint64_t requestId, bool pageRestored = false);
     HRESULT _CreateAndStartCandidate();
     HRESULT _HandleCompositionFinalize(BOOL isCandidateList);
     HRESULT _HandleCompositionConvert(BOOL isWildcardSearch);
-    HRESULT _ApplyCreatingWordPayload(const CreatingWordPayload &payload);
+    HRESULT _ApplyCreatingWordPayload(const CreatingWordPayload &payload, bool pageRestored = false);
     HRESULT _HandleApplyCompositionRestore(const std::wstring &payload);
     HRESULT _HandleCompositionBackspace(std::uint64_t requestId);
     HRESULT _HandleCompositionBackspaceSegment(std::uint64_t requestId);
@@ -492,6 +492,7 @@ class TextService final : public CompositionEngine::Host
     std::uint64_t _nextDeferredKeyReplayToken = 0;
     std::uint64_t _deferredKeyFocusGeneration = 1;
     bool _deferredKeyDrainPosted = false;
+    bool _pagingHelpcodeHint = false;
     bool _deferredKeyProjectionValid = false;
     bool _deferredProjectedImeOpen = false;
     bool _deferredProjectedJapaneseMode = false;

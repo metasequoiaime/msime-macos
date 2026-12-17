@@ -4,6 +4,7 @@
 #import <InputMethodKit/InputMethodKit.h>
 
 #include "app/app_data.h"
+#import "imk/input_controller.h"
 #include "ime_service.h"
 #include "log/fanylog.h"
 #include "settings/settings_launcher.h"
@@ -41,8 +42,18 @@ int main(int argc, const char *argv[])
             options.aux_listener = false;
             if (!StartImeService(options))
                 return 1;
+            NSMenu *menu = [MSInputController inputMenuForTarget:nil];
+            NSArray *expected = @[@"悬浮工具栏", @"输入方案", @"表情/符号面板", @"手写识别板",
+                                  @"屏幕键盘", @"语音输入", @"设置", @"关于"];
+            NSMenu *schemes = [menu itemWithTitle:@"输入方案"].submenu;
+            NSUInteger selected = 0;
+            for (NSMenuItem *scheme in schemes.itemArray)
+                selected += scheme.state == NSControlStateValueOn;
+            const bool menuOK = [[menu.itemArray valueForKey:@"title"] isEqualToArray:expected] && selected == 1;
             StopImeService();
-            return 0;
+            if (!menuOK)
+                NSLog(@"MetasequoiaIME: unexpected IMK menu or input scheme selection");
+            return menuOK ? 0 : 1;
         }
         if (!StartImeService(ImeServiceOptions{}))
         {

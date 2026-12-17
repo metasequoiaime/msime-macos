@@ -1120,6 +1120,9 @@ Sources of msime.db, others.db and english.db:
   CustomPinyinDictionary  none       https://github.com/wuhgit/CustomPinyinDictionary
   pinyin-data             MIT        https://github.com/mozillazg/pinyin-data
   rime-wubi86-jidian      Apache-2.0 https://github.com/KyleBing/rime-wubi86-jidian
+  98wubi-tables           Unlicense  https://github.com/yanhuacuo/98wubi-tables
+  fcitx5-table-extra      GPL-3.0+   https://github.com/fcitx/fcitx5-table-extra
+  wubi06_rime             GPL-3.0    https://github.com/byujiang/wubi06_rime
   rime-jp_sela            none       https://github.com/Selaube/rime-jp_sela
   rime_kaomoji_dict       MIT        https://github.com/aoguai/rime_kaomoji_dict
   ECDICT                  MIT        https://github.com/skywind3000/ECDICT

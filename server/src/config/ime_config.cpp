@@ -2,6 +2,8 @@
 #include "window/candidate_view_model.h"
 #include "ime_config.h"
 #include "config/ime_config_internal.h"
+#include "engine/core/wubi_profile.h"
+#include "config/paging_helpcode_groups.h"
 #include <Windows.h>
 #include <algorithm>
 #include <atomic>
@@ -82,6 +84,7 @@ std::string g_candidate_text_color = "auto";
 std::string g_shuangpin_schema = "xiaohe";
 std::string g_wubi_schema = "wubi86";
 // 五笔拼音混输是独立开关：同一串字母同时给五笔码表和全拼，五笔候选在前。与 z 键角色无关。
+bool g_wubi_code_hint = false;
 bool g_wubi_mixed_pinyin = false;
 // 造词时 Esc 只清掉还没选的拼音、保留已选的词（小狼毫风格），第二次 Esc 才整体取消。默认关闭。
 bool g_escape_keeps_selected_word = false;
@@ -112,6 +115,7 @@ bool g_shuangpin_direct_helpcode_enabled = false;
 bool g_shuangpin_direct_helpcode_slash = true;
 bool g_shuangpin_direct_helpcode_uppercase = false;
 bool g_shuangpin_direct_helpcode_end_trigger = false;
+unsigned g_paging_helpcode_groups = 0;
 bool g_quanpin_helpcode_enabled = true;
 std::string g_shuangpin_helpcode_schema = "lantian";
 std::string g_quanpin_helpcode_schema = "lantian";
@@ -535,6 +539,9 @@ bool LoadImeConfig()
             g_shuangpin_schema = LoadShuangpinSchema(schema) ? schema : "xiaohe";
         }
         g_wubi_schema = tbl["input"]["wubi_schema"].value_or(std::string("wubi86"));
+        g_wubi_code_hint = tbl["input"]["wubi_code_hint"].value_or(false);
+        if (!metasequoia::wubi_profile_from_name(g_wubi_schema))
+            g_wubi_schema = "wubi86";
         g_wubi_mixed_pinyin = tbl["input"]["wubi_mixed_pinyin"].value_or(false);
         g_escape_keeps_selected_word = tbl["input"]["escape_keeps_selected_word"].value_or(false);
         g_enter_learns_english_word = tbl["input"]["enter_learns_english_word"].value_or(true);
@@ -573,6 +580,10 @@ bool LoadImeConfig()
         {
             g_shuangpin_mid_sentence_helpcode_enabled = false;
         }
+        g_paging_helpcode_groups = 0;
+        for (const auto &group : FanyImePagingHelpcode::kSettings)
+            if (tbl["helpcode"][group.key].value_or(false))
+                g_paging_helpcode_groups |= group.bit;
         g_quanpin_helpcode_enabled = tbl["helpcode"]["quanpin_helpcode"].value_or(true);
         const std::string shuangpin_helpcode_schema =
             tbl["helpcode"]["shuangpin_helpcode_schema"].value_or(std::string("lantian"));
@@ -806,11 +817,13 @@ bool LoadImeConfig()
             }
         }
         {
-            const std::string mode = tbl["frequency_adjustment"]["mode"].value_or(std::string("promote"));
-            g_frequency_adjustment.mode =
-                mode == "disabled" || mode == "pin" || mode == "halve" || mode == "linear" || mode == "promote"
-                    ? mode
-                    : "promote";
+            const auto readMode = [&](const char *key, const char *fallback) {
+                const auto mode = tbl["frequency_adjustment"][key].value_or(std::string(fallback));
+                return mode == "disabled" || mode == "pin" || mode == "halve" || mode == "linear" || mode == "promote"
+                           ? mode : std::string(fallback);
+            };
+            g_frequency_adjustment.mode = readMode("mode", "promote");
+            g_frequency_adjustment.wubi_mode = readMode("wubi_mode", "disabled");
             const int trigger = tbl["frequency_adjustment"]["trigger_count"].value_or(1);
             const int step = tbl["frequency_adjustment"]["linear_step"].value_or(1);
             g_frequency_adjustment.trigger_count = trigger >= 1 && trigger <= 10 ? trigger : 1;

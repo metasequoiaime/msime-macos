@@ -13,6 +13,8 @@
 
 #define BOOL MSIME_WIN_BOOL
 #include "config/ime_config.h"
+#include "engine/common/helpcode_utils.h"
+#include "engine/core/data_path.h"
 #include "defines/defines.h"
 #include "defines/globals.h"
 #include "global/globals.h"
@@ -91,6 +93,16 @@ int main(int argc, char **argv)
                     static_cast<unsigned long long>(echoed));
         bool ok = echoed == 42 && ::is_global_wnd_cand_shown;
         ok &= Snapshot(::global_hwnd, out + "/candidate.png");
+        auto annotated = std::make_shared<Global::CandidatePageSnapshot>(*page);
+        const auto codes = HelpcodeUtils::load_helpcode_keymap(metasequoia::data_directory(), "lantian");
+        for (auto &view : annotated->page_views)
+            view.annotation = HelpcodeUtils::compute_helpcodes(view.text, false, codes.get());
+        annotated->generation = 43;
+        Global::PublishCandidatePageSnapshot(annotated);
+        ImeWindowPostMessage(::global_hwnd, WM_SHOW_MAIN_WINDOW, 0, 0);
+        Pump(0.3);
+        ok &= Global::rendered_candidate_page_generation.load() == 43;
+        ok &= Snapshot(::global_hwnd, out + "/candidate-helpcode.png");
 
         // The toolbar also checks whether the foreground IMK client is connected.
         constexpr std::uint64_t client = 1;

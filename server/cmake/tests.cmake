@@ -53,7 +53,7 @@ if(BUILD_TESTING)
         test_ai_assistant_cache_key test_ai_assistant_cache test_ai_assistant_reply test_ai_assistant_request
         test_chat_cancellation test_ai_provider_store test_ai_translation test_jev_candidates
         test_aliyun_mt test_custom_translation test_niutrans_translation test_translation_gloss
-        test_default_config_credentials
+        test_default_config_credentials test_candidate_wubi_code_hint_policy
         test_candidate_size_estimator test_serial_task_runner test_shuangpin_preedit_display test_network_proxy
         test_kaomoji_sql test_emoji_query test_kaomoji_query test_jianpin_query
         test_candidate_skin_catalog_bases test_candidate_skin_catalog_border_image_vertical
@@ -139,7 +139,9 @@ if(BUILD_TESTING AND TARGET msime_server_ipc)
         COMMAND sh -c "sh '${MSIME_SERVER_DIR}/tests/mac/core/prepare_test_data.sh' '${MSIME_PIPELINE_TEST_DATA_DIR}' '${MSIME_REPO_ROOT}' && rm -rf '${MSIME_PIPELINE_TEST_CONFIG_DIR}' && mkdir -p '${MSIME_PIPELINE_TEST_CONFIG_DIR}' && cp '${MSIME_REPO_ROOT}/resources/default_config/config.default.toml' '${MSIME_PIPELINE_TEST_CONFIG_DIR}/config.toml' && cp '${MSIME_REPO_ROOT}/resources/default_config/config.default.toml' '${MSIME_PIPELINE_TEST_CONFIG_DIR}/config.default.toml'")
     set_tests_properties(input_pipeline_test_data PROPERTIES FIXTURES_SETUP input_pipeline_data)
 
-    add_executable(msime_input_pipeline_e2e ${MSIME_REPO_ROOT}/macos/tests/e2e_pipeline_test.cpp)
+    add_executable(msime_input_pipeline_e2e ${MSIME_REPO_ROOT}/macos/tests/e2e_pipeline_test.cpp
+        ${MSIME_REPO_ROOT}/macos/tests/pipeline_main.mm
+        ${MSIME_REPO_ROOT}/macos/src/imk/key_translation.cpp)
     target_link_libraries(msime_input_pipeline_e2e PRIVATE msime_tip_core)
     target_compile_options(msime_input_pipeline_e2e PRIVATE -Wno-nonportable-include-path)
     set_target_properties(msime_input_pipeline_e2e PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${MSIME_SERVER_RUNTIME_DIR})

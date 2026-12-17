@@ -35,10 +35,17 @@ mkdir -p "$METASEQUOIA_IME_DATA_DIR"
 "$ime" --check-bundle
 cd "$METASEQUOIA_IME_DATA_DIR"
 for file in msime.db others.db english.db dict_japanese.dat msime-zhuyin.db; do test -s "$file"; done
-sqlite3 msime.db 'CREATE TABLE verify_preservation (id INTEGER);'
+test "$(sqlite3 msime.db 'SELECT count(*) FROM wubi98')" = 728464
+test "$(sqlite3 msime.db 'SELECT count(*) FROM wubixsj')" = 723832
+# Simulate a partial upgrade with edits in both existing profiles.
+sqlite3 msime.db "CREATE TABLE verify_preservation (id INTEGER); DROP TABLE wubixsj;
+INSERT INTO wubi98 VALUES('zzzz','保留九八',123); INSERT INTO wubi86 VALUES('zzzz','保留八六',456);"
 printf '\n# preserve-local-settings\n' >> config.toml
 "$ime" --check-bundle
 sqlite3 msime.db 'SELECT * FROM verify_preservation;'
+test "$(sqlite3 msime.db 'SELECT count(*) FROM wubixsj')" = 723832
+test "$(sqlite3 msime.db "SELECT weight FROM wubi98 WHERE value='保留九八'")" = 123
+test "$(sqlite3 msime.db "SELECT weight FROM wubi86 WHERE value='保留八六'")" = 456
 grep -q 'preserve-local-settings' config.toml
 /usr/bin/python3 -I -c 'from pathlib import Path; p=Path("config.toml"); p.write_text(p.read_text().replace("caret_state_indicator = false", "caret_state_indicator = true"))'
 cd "$repo"
@@ -47,10 +54,13 @@ mkdir "$output/settings"
 "$build/bin/msime_window_smoke" "$output"
 "$panels" "$output"
 "$settings" --snapshot-pages "$output/settings"
+"$build/bin/msime_input_pipeline_e2e" --check-reload
+# The writer runs asynchronously and must retain the 98 profile across scheme changes.
+test "$(sqlite3 "$METASEQUOIA_IME_DATA_DIR/msime.db" "SELECT value FROM wubi98 WHERE key='kg' ORDER BY weight DESC LIMIT 1")" = 吴
 /usr/bin/python3 -I - "$output" <<'PY'
 import pathlib, struct, sys
 root = pathlib.Path(sys.argv[1])
-expected = ['candidate', 'toolbar', 'menu', 'caret_state', 'msime-panel-emoji', 'msime-panel-handwriting',
+expected = ['candidate', 'candidate-helpcode', 'toolbar', 'menu', 'caret_state', 'msime-panel-emoji', 'msime-panel-handwriting',
             'msime-panel-keyboard', 'msime-voice-overlay-0', 'msime-voice-overlay-1']
 pages = list((root / 'settings').glob('*.png'))
 if len(pages) < 16:

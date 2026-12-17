@@ -1,5 +1,6 @@
 #include "engine/contracts/webview/validator.h"
 #include "config/ime_config.h"
+#include "config/paging_helpcode_groups.h"
 #include "engine/core/data_path.h"
 #include "global/globals.h"
 #include "resource/resource.h"
@@ -367,6 +368,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"shuangpin_schema", GetConfiguredShuangpinSchema()},
             {"wubi_schema", GetConfiguredWubiSchema()},
             {"wubi_mixed_pinyin", GetConfiguredWubiMixedPinyin()},
+            {"wubi_code_hint", GetConfiguredWubiCodeHint()},
             {"escape_keeps_selected_word", GetConfiguredEscapeKeepsSelectedWord()},
             {"enter_learns_english_word", GetConfiguredEnterLearnsEnglishWord()},
             {"wubi_z_mode", GetConfiguredWubiZMode()},
@@ -490,6 +492,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"trilingual_cycle", GetConfiguredTrilingualCycleEnabled()}}},
           {"frequency_adjustment",
            {{"mode", frequency.mode},
+            {"wubi_mode", frequency.wubi_mode},
             {"trigger_count", frequency.trigger_count},
             {"linear_step", frequency.linear_step}}},
           {"utility",
@@ -656,6 +659,8 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
           {"statistics",
            {{"enabled", GetConfiguredStatisticsEnabled()}, {"retention", GetConfiguredStatisticsRetention()}}}}}};
     payload["data"]["voice_input"]["polish_presets"] = std::move(polish_presets);
+    for (const auto &group : FanyImePagingHelpcode::kSettings)
+        payload["data"]["helpcode"][group.key] = GetConfiguredPagingHelpcodeGroup(group.bit);
     payload["data"]["helpcode"]["custom_schemas"] = CustomHelpcodeSchemasJson();
     payload["data"]["helpcode"]["custom_directory"] = GetCustomHelpcodeDirectory();
     payload["data"]["input"]["custom_shuangpin_schemas"] = CustomShuangpinSchemasJson();
@@ -720,6 +725,8 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredShuangpinSchema(json::value_to<std::string>(data.at("value")));
     if (path == "input.wubi_schema")
         return SetConfiguredWubiSchema(json::value_to<std::string>(data.at("value")));
+    if (path == "input.wubi_code_hint")
+        return SetConfiguredWubiCodeHint(json::value_to<bool>(data.at("value")));
     if (path == "input.wubi_mixed_pinyin")
         return SetConfiguredWubiMixedPinyin(json::value_to<bool>(data.at("value")));
     if (path == "input.escape_keeps_selected_word")
@@ -1089,6 +1096,9 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredShuangpinDirectHelpcodeEndTrigger(json::value_to<bool>(data.at("value")));
     if (path == "helpcode.shuangpin_helpcode_schema")
         return SetConfiguredShuangpinHelpcodeSchema(json::value_to<std::string>(data.at("value")));
+    for (const auto &group : FanyImePagingHelpcode::kSettings)
+        if (path == std::string("helpcode.") + group.key)
+            return SetConfiguredPagingHelpcodeGroup(group.bit, json::value_to<bool>(data.at("value")));
     if (path == "helpcode.quanpin_helpcode")
         return SetConfiguredQuanpinHelpcodeEnabled(json::value_to<bool>(data.at("value")));
     if (path == "helpcode.quanpin_helpcode_schema")

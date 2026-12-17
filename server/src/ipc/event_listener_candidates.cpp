@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cctype>
 #include <cstdint>
+#include <unordered_set>
 #include <utility>
 #include "ipc.h"
 #include "ipc/candidate_display_text.h"
@@ -19,11 +20,12 @@
 #include <utf8.h>
 #include "global/globals.h"
 #include "engine/common/helpcode_utils.h"
+#include "ipc/candidate_wubi_code_hint_policy.h"
 #include "engine/quanpin/quanpin_query.h"
 #include "engine/user_dictionary/user_dictionary_journal.h"
 #include "cloud/cloud_translation.h"
 #include "english/english_ime.h"
-#include "config/ime_config.h"
+#include "config/configured_wubi.h"
 #include "ai/jev_candidate_policy.h"
 #include "settings/collocation_model.h"
 #include "engine/local_modes/quick_phrase_query.h"
@@ -279,6 +281,8 @@ std::string BuildCurrentCandidatePage()
     // U 模式（部件拆字反查）：候选上反显该字的注音。annotation 在这个模式下专属注音，辅助码
     // 提示不在该模式出现（候选来源是 Generated，本来也不走辅助码的整句规则）。
     const bool radical_mode = IsRadicalCandidateListActive();
+    const FanyImeIpc::WubiCodeHintContext wubiHints{current_scheme, GetConfiguredWubiMixedPinyin(),
+        GetConfiguredWubiCodeHint(), IsUiLessMode(), IsCandidateSubPageActive(), radical_mode, translation_page};
 
     // 组页时读一次徽标配置，循环内不再逐条查
     const bool show_fixed_badge = GetConfiguredCandidateFixedBadge();
@@ -341,11 +345,10 @@ std::string BuildCurrentCandidatePage()
             // falling back to the raw preedit.
             view.annotation = g_inputSession->get_helpcode_annotation(item.word, uppercase_all_helpcodes);
         }
-        if (show_helpcodes && item.source != CandidateSource::EnglishDictionary &&
-            item.source != CandidateSource::QuickPhrase && item.source != CandidateSource::Emoji &&
-            item.source != CandidateSource::Kaomoji && item.source != CandidateSource::Symbol &&
-            item.source != CandidateSource::DateTime && item.source != CandidateSource::Generated)
+        else if (show_helpcodes && !FanyImeIpc::IsSynthesizedCandidateSource(item.source))
             view.annotation = g_inputSession->get_helpcode_annotation(item.word, uppercase_all_helpcodes);
+        else if (FanyImeIpc::WubiCodeHintAnnotatesRow(wubiHints, item.source, item.scheme))
+            view.annotation = g_inputSession->get_wubi_code_annotation(item.word);
         if (!IsCandidateSubPageActive() && item.word == JevSelectionWord() && Jev::IsPoolSource(item) &&
             item.fixed_position == 0)
             view.badge = " 〔Jev〕";
@@ -628,6 +631,35 @@ bool CanExpandCandidatesKeepingPagePosition()
 // where the user currently is: set_items resets the page and the selection, so
 // both are restored afterwards. Returns false when nothing more was loaded, or
 // when everything loaded was already on the list.
+void ApplyCandidateFixedPositions(std::vector<WordItem> &items, bool includeMissing)
+{
+    const auto journal = user_dictionary::default_user_db_path();
+    const bool helpcode = g_inputSession->has_active_helpcode();
+    const auto find = [](const std::string &key, const std::string &word) {
+        return g_inputSession->find_candidate(key, word);
+    };
+    if (g_inputSession->current_scheme_type() != SchemeType::Wubi)
+    {
+        user_dictionary::apply_fixed_positions(journal, CurrentRankingContextKey(), items, includeMissing, find, helpcode);
+        return;
+    }
+    // Mixed input has two independent ranking contexts. Only the Wubi provider
+    // can look up missing entries in this session.
+    std::vector<WordItem> wubi, pinyin;
+    for (auto &item : items)
+        (item.scheme == SchemeType::Wubi ? wubi : pinyin).push_back(std::move(item));
+    user_dictionary::apply_fixed_positions(journal, WubiRankingContextKey(g_inputSession->get_pinyin_sequence()),
+                                           wubi, includeMissing, find, helpcode);
+    user_dictionary::apply_fixed_positions(journal, CurrentRankingContextKey(), pinyin, false, {}, helpcode);
+    std::unordered_set<std::string> words;
+    for (const auto &item : wubi)
+        words.insert(item.word);
+    items = std::move(wubi);
+    for (auto &item : pinyin)
+        if (!words.contains(item.word))
+            items.push_back(std::move(item));
+}
+
 bool ExpandCandidatesKeepingPagePosition()
 {
     auto &ui = Global::candidate_ui;
@@ -636,10 +668,7 @@ bool ExpandCandidatesKeepingPagePosition()
         return false;
     }
     auto expanded = g_inputSession->get_candidates();
-    user_dictionary::apply_fixed_positions(
-        user_dictionary::default_user_db_path(), CurrentRankingContextKey(), expanded, true,
-        [](const std::string &key, const std::string &value) { return g_inputSession->find_candidate(key, value); },
-        g_inputSession->has_active_helpcode());
+    ApplyCandidateFixedPositions(expanded, true);
     PlaceQuickPhrases(expanded, g_inputSession->get_pinyin_sequence_with_cases());
     expanded = WithTraditionalVariants(std::move(expanded));
     return FanyImeIpc::SetExpandedCandidatesKeepingPagePosition(ui, std::move(expanded),
@@ -728,7 +757,7 @@ std::pair<std::string, std::string> RankingKeysForCandidate(const WordItem &item
     {
         const std::string key =
             item.pinyin.empty() && g_inputSession ? g_inputSession->get_pinyin_sequence() : item.pinyin;
-        return {key, item.pinyin};
+        return {WubiRankingContextKey(key), item.pinyin};
     }
     const std::string context_key = CurrentRankingContextKey();
     return {context_key, CandidateDatabaseKey(item, context_key)};
@@ -855,11 +884,7 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     {
         items = g_inputSession->get_candidates();
         queryMs = segment.Split();
-        user_dictionary::apply_fixed_positions(
-            user_dictionary::default_user_db_path(), CurrentRankingContextKey(), items,
-            g_inputSession->get_pinyin_sequence().size() == 1,
-            [](const std::string &key, const std::string &value) { return g_inputSession->find_candidate(key, value); },
-            g_inputSession->has_active_helpcode());
+        ApplyCandidateFixedPositions(items, g_inputSession->get_pinyin_sequence().size() == 1);
         PlaceQuickPhrases(items, current_input);
         fixedPosMs = segment.Split();
         // 异步候选还没回来，字母词也要先在默认位置上；混输开关全关时这里就是它的最终位置。

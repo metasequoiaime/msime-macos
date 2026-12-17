@@ -4,6 +4,8 @@
 #include <system_error>
 #include <string_view>
 
+#include <memory>
+#include <sqlite3.h>
 #include <spdlog/spdlog.h>
 
 #include "engine/core/data_path.h"
@@ -15,6 +17,38 @@ namespace AppData
 {
 namespace
 {
+// Older installations keep learned weights in msime.db. Add only missing tables,
+// in one transaction, so an interrupted first launch can retry safely.
+bool InstallWubiTables(const fs::path &main, const fs::path &seed)
+{
+    sqlite3 *raw = nullptr;
+    const int rc = sqlite3_open_v2(main.c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr);
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
+    if (rc != SQLITE_OK)
+        return false;
+    sqlite3_busy_timeout(raw, 2000);
+    auto exists = [raw](const char *table) {
+        return sqlite3_table_column_metadata(raw, "main", table, "weight", nullptr, nullptr, nullptr, nullptr, nullptr) == SQLITE_OK;
+    };
+    if (exists("wubi98") && exists("wubixsj"))
+        return true;
+    auto exec = [raw](const std::string &sql) { return sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK; };
+    std::unique_ptr<char, decltype(&sqlite3_free)> attach(sqlite3_mprintf("ATTACH DATABASE %Q AS factory", seed.c_str()), sqlite3_free);
+    if (!attach || !exec("PRAGMA trusted_schema=OFF") || !exec(attach.get()) || !exec("BEGIN IMMEDIATE"))
+        return false;
+    for (const char *name : {"wubi98", "wubixsj"})
+    {
+        if (exists(name))
+            continue;
+        const std::string table(name);
+        if (!exec("CREATE TABLE main." + table + "(key TEXT NOT NULL,value TEXT NOT NULL,weight INTEGER NOT NULL DEFAULT 0,UNIQUE(key,value))") ||
+            !exec("INSERT INTO main." + table + " SELECT key,value,weight FROM factory." + table) || !sqlite3_changes(raw) ||
+            !exec("CREATE INDEX main.idx_" + table + "_key_weight ON " + table + "(key,weight DESC)"))
+            return false; // closing the connection rolls back both tables
+    }
+    return exec("COMMIT");
+}
+
 void CopyTree(const fs::path &from, const fs::path &to, bool overwrite)
 {
     std::error_code ec;
@@ -78,6 +112,9 @@ void InstallBundledAppData()
                 spdlog::warn("[msime]: [app] cannot seed {}: {}", name, ec.message());
             fs::remove(staged, ec);
         }
+        const auto seed = dictionaries / "wubi-extra.db";
+        if (fs::is_regular_file(seed, ec) && !InstallWubiTables(data / "msime.db", seed))
+            spdlog::warn("[msime]: [app] could not install additional Wubi tables, will retry on next launch");
     }
     const fs::path skins = resources / "skins";
     if (fs::is_directory(skins, ec))

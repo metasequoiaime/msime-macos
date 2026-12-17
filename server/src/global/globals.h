@@ -146,6 +146,19 @@ struct CompositionState
     std::string direct_end_trigger_original;
     std::string direct_end_trigger_rewritten;
 
+    std::string paging_helpcode_armed_raw;
+    std::string paging_helpcode_original;
+    std::string paging_helpcode_rewritten;
+    RestoredSelectionHighlight paging_helpcode_highlight;
+
+    void clear_paging_helpcode()
+    {
+        paging_helpcode_armed_raw.clear();
+        paging_helpcode_original.clear();
+        paging_helpcode_rewritten.clear();
+        paging_helpcode_highlight = {};
+    }
+
     void clear_direct_end_trigger()
     {
         direct_end_trigger_original.clear();
@@ -164,6 +177,7 @@ struct CompositionState
         selection_history.clear();
         restored_selection_highlight = {};
         clear_direct_end_trigger();
+        clear_paging_helpcode();
     }
 
     void clear_creating_word()

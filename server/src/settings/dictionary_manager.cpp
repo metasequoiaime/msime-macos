@@ -238,6 +238,12 @@ std::string SanitizeExportField(std::string value)
     return value;
 }
 
+bool IsWubiDictionary(const std::string &id)
+{
+    const auto kind = user_dictionary::dictionary_kind_from_name(id);
+    return kind && user_dictionary::is_wubi_kind(*kind);
+}
+
 json::object ExportUserDictionary(const std::string &dictionary)
 {
     std::string journal_kind;
@@ -247,10 +253,11 @@ json::object ExportUserDictionary(const std::string &dictionary)
         journal_kind = "pinyin";
         filename = "水杉IME-拼音用户词库.txt";
     }
-    else if (dictionary == "wubi")
+    else if (IsWubiDictionary(dictionary))
     {
-        journal_kind = "wubi";
-        filename = "水杉IME-五笔用户词库.txt";
+        journal_kind = dictionary;
+        filename = dictionary == "wubi98" ? "水杉IME-98五笔用户词库.txt" :
+                   dictionary == "wubixsj" ? "水杉IME-新世纪五笔用户词库.txt" : "水杉IME-五笔用户词库.txt";
     }
     else if (dictionary == "english")
     {
@@ -312,7 +319,7 @@ json::object ExportUserDictionary(const std::string &dictionary)
 
         if (dictionary == "quanpin" && HelpcodeUtils::count_utf8_chars(value) <= 1)
             continue;
-        if (dictionary == "quanpin" || dictionary == "wubi")
+        if (dictionary == "quanpin" || IsWubiDictionary(dictionary))
             content << value << '\t' << key << '\t' << weight << '\n';
         else if (dictionary == "quick")
             content << key << '\t' << Validation::EscapeQuickPhraseField(value) << '\t' << weight << '\n';
@@ -486,7 +493,7 @@ json::object SummarizeImport(int inserted, int skipped, int failed, const std::v
 // wubi86，只看 wubi86 分不出来；不排除的话，给「张」自造的 aaaa 会按字典序压过出厂的
 // xtay，此后每个含「张」的词都取错码，导入还照样报成功。读不到日志时返回空集，退回
 // 只看 wubi86 的行为。
-std::set<std::pair<std::string, std::string>> LoadUserInsertedWubiChars()
+std::set<std::pair<std::string, std::string>> LoadUserInsertedWubiChars(user_dictionary::DictionaryKind kind)
 {
     std::set<std::pair<std::string, std::string>> entries;
     const std::string path = user_dictionary::default_user_db_path();
@@ -507,9 +514,9 @@ std::set<std::pair<std::string, std::string>> LoadUserInsertedWubiChars()
     std::string error;
     Stmt stmt = Prepare(db.get(),
                         "SELECT key,value FROM user_dictionary_operations "
-                        "WHERE dictionary='wubi' AND operation='upsert' AND user_inserted=1 AND length(value)=1",
+                        "WHERE dictionary=?1 AND operation='upsert' AND user_inserted=1 AND length(value)=1",
                         error);
-    if (!stmt)
+    if (!stmt || !BindText(stmt.get(), 1, user_dictionary::dictionary_kind_name(kind)))
         return entries;
     while (sqlite3_step(stmt.get()) == SQLITE_ROW)
     {
@@ -521,11 +528,12 @@ std::set<std::pair<std::string, std::string>> LoadUserInsertedWubiChars()
     return entries;
 }
 
-bool LoadWubiCharCodes(sqlite3 *db, Validation::WubiCharCodes &codes, std::string &error)
+bool LoadWubiCharCodes(sqlite3 *db, user_dictionary::DictionaryKind kind, Validation::WubiCharCodes &codes, std::string &error)
 {
     // 排序是为了让「多个 4 级全码时取第一个」确定：同值内按 key 升序，先遇到的就是
     // 字典序最小的那个，不依赖 SQLite 的扫描顺序。
-    Stmt stmt = Prepare(db, "SELECT key, value FROM wubi86 WHERE length(value)=1 ORDER BY value, key", error);
+    const std::string table = user_dictionary::wubi_table(kind);
+    Stmt stmt = Prepare(db, "SELECT key, value FROM " + table + " WHERE length(value)=1 ORDER BY value, key", error);
     if (!stmt)
         return false;
     const auto text = [](sqlite3_stmt *s, int column) {
@@ -547,7 +555,7 @@ bool LoadWubiCharCodes(sqlite3 *db, Validation::WubiCharCodes &codes, std::strin
             existing->second = key;
     };
 
-    const auto user_inserted = LoadUserInsertedWubiChars();
+    const auto user_inserted = LoadUserInsertedWubiChars(kind);
     Validation::WubiCharCodes user_codes;
     while (sqlite3_step(stmt.get()) == SQLITE_ROW)
     {
@@ -1062,7 +1070,14 @@ json::object ImportHans(const json::object &request)
 
 // 纯汉字词组 -> 五笔码的导入。与 ImportHans 同构，差别只在码从哪来：
 // 拼音走 cpp-pinyin 注音，五笔走 wubi86 单字码按 86 词组取码规则组合。
-json::object ImportHansWubi(const json::object &request)
+Stmt PrepareWubiInsert(sqlite3 *db, user_dictionary::DictionaryKind kind, std::string &error)
+{
+    const std::string table = user_dictionary::wubi_table(kind);
+    return Prepare(db, "INSERT INTO " + table + "(key,value,weight) SELECT ?1,?2,?3 "
+                       "WHERE NOT EXISTS (SELECT 1 FROM " + table + " WHERE key=?1 AND value=?2)", error);
+}
+
+json::object ImportHansWubi(const json::object &request, user_dictionary::DictionaryKind kind)
 {
     std::string content = StringValue(request, "content");
     if (content.size() >= 3 && static_cast<unsigned char>(content[0]) == 0xEF &&
@@ -1077,15 +1092,12 @@ json::object ImportHansWubi(const json::object &request)
         return Result(false, "打开五笔词库失败：" + error);
 
     Validation::WubiCharCodes char_codes;
-    if (!LoadWubiCharCodes(db.get(), char_codes, error))
+    if (!LoadWubiCharCodes(db.get(), kind, char_codes, error))
         return Result(false, "读取五笔码表失败：" + error);
     if (char_codes.empty())
         return Result(false, "五笔码表未就绪，请确认词库完整");
 
-    Stmt insert = Prepare(db.get(),
-                          "INSERT INTO wubi86(key,value,weight) SELECT ?1,?2,?3 "
-                          "WHERE NOT EXISTS (SELECT 1 FROM wubi86 WHERE key=?1 AND value=?2)",
-                          error);
+    Stmt insert = PrepareWubiInsert(db.get(), kind, error);
     if (!insert)
         return Result(false, "准备导入失败：" + error);
 
@@ -1143,7 +1155,7 @@ json::object ImportHansWubi(const json::object &request)
             continue;
         }
         (void)user_dictionary::record_user_insert(user_dictionary::default_user_db_path(),
-                                                  user_dictionary::DictionaryKind::Wubi, code, word, kWeight);
+                                                  kind, code, word, kWeight);
         ++inserted;
     }
     sqlite3_exec(db.get(), "COMMIT", nullptr, nullptr, nullptr);
@@ -1442,7 +1454,7 @@ json::object HandleEnglish(const json::object &request)
                          : std::string(label) + "失败：" + sqlite3_errmsg(db.get()));
 }
 
-json::object ImportWubi(const json::object &request)
+json::object ImportWubi(const json::object &request, user_dictionary::DictionaryKind kind)
 {
     std::string content = StringValue(request, "content");
     if (content.size() >= 3 && static_cast<unsigned char>(content[0]) == 0xEF &&
@@ -1455,10 +1467,7 @@ json::object ImportWubi(const json::object &request)
     Db db = OpenDatabase("msime.db", error);
     if (!db)
         return Result(false, "打开五笔词库失败：" + error);
-    Stmt insert = Prepare(db.get(),
-                          "INSERT INTO wubi86(key,value,weight) SELECT ?1,?2,?3 "
-                          "WHERE NOT EXISTS (SELECT 1 FROM wubi86 WHERE key=?1 AND value=?2)",
-                          error);
+    Stmt insert = PrepareWubiInsert(db.get(), kind, error);
     if (!insert)
         return Result(false, "准备导入失败：" + error);
 
@@ -1522,7 +1531,7 @@ json::object ImportWubi(const json::object &request)
             continue;
         }
         (void)user_dictionary::record_user_insert(user_dictionary::default_user_db_path(),
-                                                  user_dictionary::DictionaryKind::Wubi, code, word, weight);
+                                                  kind, code, word, weight);
         ++inserted;
     }
     sqlite3_exec(db.get(), "COMMIT", nullptr, nullptr, nullptr);
@@ -1530,11 +1539,12 @@ json::object ImportWubi(const json::object &request)
     return SummarizeImport(inserted, skipped, failed, error_details);
 }
 
-json::object HandleWubi(const json::object &request)
+json::object HandleWubi(const json::object &request, user_dictionary::DictionaryKind kind)
 {
+    const std::string table = user_dictionary::wubi_table(kind);
     const std::string action = StringValue(request, "action");
     if (action == "import")
-        return ImportWubi(request);
+        return ImportWubi(request, kind);
     std::string code = StringValue(request, "code");
     const std::string word = StringValue(request, "word");
     const int weight = (std::max)(0, IntValue(request, "weight", 10));
@@ -1550,7 +1560,7 @@ json::object HandleWubi(const json::object &request)
             !std::all_of(code.begin(), code.end(), [](unsigned char ch) { return ch >= 'a' && ch <= 'z'; }))
             return Result(false, "请输入合法的五笔编码");
         Stmt stmt = Prepare(db.get(),
-                            "SELECT key,value,weight FROM wubi86 WHERE key LIKE ?1 ORDER BY weight DESC,key,value" +
+                            "SELECT key,value,weight FROM " + table + " WHERE key LIKE ?1 ORDER BY weight DESC,key,value" +
                                 Paging::Sql(request),
                             error);
         if (!stmt || !BindText(stmt.get(), 1, code + "%"))
@@ -1564,11 +1574,11 @@ json::object HandleWubi(const json::object &request)
     const std::string old_word = StringValue(request, "oldWord");
     std::string sql;
     if (action == "create")
-        sql = "INSERT INTO wubi86(key,value,weight) VALUES(?1,?2,?3)";
+        sql = "INSERT INTO " + table + "(key,value,weight) VALUES(?1,?2,?3)";
     else if (action == "update")
-        sql = "UPDATE wubi86 SET key=?1,value=?2,weight=?3 WHERE key=?4 AND value=?5";
+        sql = "UPDATE " + table + " SET key=?1,value=?2,weight=?3 WHERE key=?4 AND value=?5";
     else if (action == "delete")
-        sql = "DELETE FROM wubi86 WHERE key=?1 AND value=?2";
+        sql = "DELETE FROM " + table + " WHERE key=?1 AND value=?2";
     else
         return Result(false, "未知操作");
     Stmt stmt = Prepare(db.get(), sql, error);
@@ -1585,23 +1595,16 @@ json::object HandleWubi(const json::object &request)
     ok = ok && sqlite3_step(stmt.get()) == SQLITE_DONE && sqlite3_changes(db.get()) > 0;
     if (ok)
     {
-        const bool user_inserted = action == "create" || user_dictionary::is_user_inserted(
-                                                             user_dictionary::default_user_db_path(),
-                                                             user_dictionary::DictionaryKind::Wubi, old_code, old_word);
-        if (action == "delete")
-            (void)user_dictionary::record_delete(user_dictionary::default_user_db_path(),
-                                                 user_dictionary::DictionaryKind::Wubi, old_code, old_word);
-        else
+        const auto journal = user_dictionary::default_user_db_path();
+        const bool user_inserted = action == "create" || user_dictionary::is_user_inserted(journal, kind, old_code, old_word);
+        if (action == "delete" || (action == "update" && (old_code != code || old_word != word)))
+            (void)user_dictionary::record_delete(journal, kind, old_code, old_word);
+        if (action != "delete")
         {
-            if (action == "update" && (old_code != code || old_word != word))
-                (void)user_dictionary::record_delete(user_dictionary::default_user_db_path(),
-                                                     user_dictionary::DictionaryKind::Wubi, old_code, old_word);
             if (user_inserted)
-                (void)user_dictionary::record_user_insert(user_dictionary::default_user_db_path(),
-                                                          user_dictionary::DictionaryKind::Wubi, code, word, weight);
+                (void)user_dictionary::record_user_insert(journal, kind, code, word, weight);
             else
-                (void)user_dictionary::record_weight_edit(user_dictionary::default_user_db_path(),
-                                                          user_dictionary::DictionaryKind::Wubi, code, word, weight);
+                (void)user_dictionary::record_weight_edit(journal, kind, code, word, weight);
         }
     }
     const char *label = action == "create" ? "新增" : action == "update" ? "修改" : "删除";
@@ -1873,16 +1876,16 @@ json::object HandleRequest(const json::object &request)
         return dictionary == "quanpin" ? ImportChinese(request) : Result(false, "其他词库只能导入到拼音词库");
     if (action == "importHans")
     {
-        if (dictionary == "wubi")
-            return ImportHansWubi(request);
+        if (IsWubiDictionary(dictionary))
+            return ImportHansWubi(request, user_dictionary::dictionary_kind_from_name(dictionary).value());
         if (dictionary == "english" || dictionary == "quick")
             return Result(false, "该词库不支持纯汉字导入");
         return ImportHans(request);
     }
     if (dictionary == "english")
         return HandleEnglish(request);
-    if (dictionary == "wubi")
-        return HandleWubi(request);
+    if (IsWubiDictionary(dictionary))
+        return HandleWubi(request, user_dictionary::dictionary_kind_from_name(dictionary).value());
     if (dictionary == "quick")
         return HandleQuickPhrase(request);
     if (dictionary != "quanpin")

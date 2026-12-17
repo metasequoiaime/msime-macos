@@ -212,9 +212,18 @@ VisualPtr BuildDictionaryPage(PageContext &context)
     auto hans = std::make_shared<Hideable>(hansCard);
     page.AddRaw(hans, 0.0f);
 
-    tabs->SetOnSelect([panel](size_t index) {
+    const auto wubiId = [model = &context.model] {
+        const std::string schema = model->GetString("input.wubi_schema");
+        return schema == "wubi98" || schema == "wubixsj" ? schema : std::string("wubi");
+    };
+    tabs->SetOnSelect([panel, wubiId](size_t index) {
         static const char *const kDictionaries[] = {"quanpin", "wubi", "english", "latin"};
-        panel->SetDictionary(kDictionaries[std::min<size_t>(index, std::size(kDictionaries) - 1)]);
+        panel->SetDictionary(index == 1 ? wubiId() : kDictionaries[std::min<size_t>(index, std::size(kDictionaries) - 1)]);
+    });
+    context.OnConfig([panel, wubiId] {
+        const auto &id = panel->Dictionary();
+        if (id.starts_with("wubi") && id != wubiId())
+            panel->SetDictionary(wubiId());
     });
     auto foreignRow = std::make_shared<Row>(10.0f);
     auto foreignTitle = std::make_shared<Label>(L"导入其他输入法词库", hansStyle);
@@ -252,7 +261,7 @@ VisualPtr BuildDictionaryPage(PageContext &context)
     exportTitle->SetMargin({0.0f, 0.0f, 0.0f, 14.0f});
     exportBody->Add(exportTitle);
     exportBody->Add(MakeExportRow(L"导出拼音用户词库", [panel]() { panel->Export("quanpin"); }, 62.0f, true));
-    exportBody->Add(MakeExportRow(L"导出五笔用户词库", [panel]() { panel->Export("wubi"); }, 62.0f, true));
+    exportBody->Add(MakeExportRow(L"导出当前方案的五笔用户词库", [panel, wubiId]() { panel->Export(wubiId()); }, 62.0f, true));
     exportBody->Add(MakeExportRow(L"导出英文用户词库", [panel]() { panel->Export("english"); }, 62.0f, true));
     exportBody->Add(MakeExportRow(L"导出字母词用户词库", [panel]() { panel->Export("latin"); }, 62.0f, true));
     page.AddRaw(std::make_shared<PageCard>(exportBody, PageCard::Style::Section, Thickness{24.0f, 18.0f, 24.0f, 0.0f}),

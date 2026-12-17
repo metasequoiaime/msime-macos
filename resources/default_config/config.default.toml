@@ -186,6 +186,8 @@ proxy_server = ""
 [frequency_adjustment]
 # disabled / pin / halve / linear / promote
 mode = "promote"
+# 五笔码表独立调频，默认关闭，混输中的拼音候选沿用上方设置
+wubi_mode = "disabled"
 # 每选中几次执行一次调频，范围 1~10
 trigger_count = 1
 # 线性调频每次前移数量，范围 1~10
@@ -333,10 +335,12 @@ shuangpin_preedit_mode = "shuangpin"
 # 或 "custom/<文件名>"（数据目录 shuangpin\custom\<文件名>.toml 中的自定义方案，写法见 docs/custom-shuangpin.example.toml）
 # shuangpin_schema = "xiaohe"
 shuangpin_schema = "xiaohe"
-# 五笔方案，当前仅支持 "wubi86"；98 版待词库发布后另开任务接线
+# 五笔方案，可选 "wubi86"、"wubi98" 或 "wubixsj"（新世纪）
 wubi_schema = "wubi86"
 # 五笔拼音混输：同一串字母同时给五笔码表和全拼，五笔候选在前、拼音候选按权重追加在后
 wubi_mixed_pinyin = false
+# 五笔拼音混输时在拼音候选旁显示该词的五笔全码。
+wubi_code_hint = false
 # 五笔 z 键角色，可选："off", "wildcard"：
 #   off      -> z 不进码（默认）
 #   wildcard -> z 匹配码表中该位置的任意一个字母（含首位）
@@ -425,6 +429,13 @@ quanpin_helpcode = false
 quanpin_helpcode_schema = "ziranma"
 # 是否在候选窗口中显示全拼辅助码
 show_qp_helpcode_in_candidate_window = false
+
+# 翻页后输入一至两个字母作为末尾辅助码，退格可返回原页。各组还需启用对应的翻页键。
+paging_helpcode_minus_equal = false
+paging_helpcode_comma_period = false
+paging_helpcode_brackets = false
+paging_helpcode_tab = false
+paging_helpcode_page_up_down = false
 
 #
 # Quanpin

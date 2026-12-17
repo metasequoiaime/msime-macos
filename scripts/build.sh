@@ -17,6 +17,7 @@ if [ "${BUNDLE_DICTIONARIES:-0}" = 1 ]; then
     # This cache is private to the build. Never package the user's data directory.
     factory="$build/factory-dictionaries"
     "$repo/scripts/fetch-dictionaries.sh" "$factory"
+    /usr/bin/python3 -I "$repo/scripts/build-wubi.py" "$factory"
     /usr/bin/python3 -I - "$repo/macos/product-lock.json" "$factory" <<'PY'
 import hashlib, json, pathlib, sys
 assets = json.load(open(sys.argv[1]))['dictionary']['assets']
@@ -27,7 +28,7 @@ for name, digest in assets.items():
         raise SystemExit(f'Invalid factory dictionary asset {name}')
 PY
     mkdir -p "$resources/dictionaries"
-    for file in msime.db english.db others.db dict_japanese.dat dictionary-manifest.json msime-zhuyin.db; do
+    for file in msime.db english.db others.db dict_japanese.dat dictionary-manifest.json msime-zhuyin.db wubi-extra.db; do
         cp "$factory/$file" "$resources/dictionaries/"
     done
     cp "$factory/mozc_dictionary_oss_README.txt" "$factory/msime-libchewing_data_LICENSE.txt" "$resources/"

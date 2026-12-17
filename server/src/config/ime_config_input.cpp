@@ -9,6 +9,8 @@
 #include "engine/common/helpcode_utils.h"
 #include "engine/contracts/direct_helpcode.h"
 #include "engine/contracts/input_state_shortcuts.h"
+#include "engine/core/wubi_profile.h"
+#include "config/paging_helpcode_groups.h"
 #include "engine/contracts/mid_sentence_helpcode.h"
 #include "engine/core/data_path.h"
 #include "engine/shuangpin/shuangpin_profile.h"
@@ -251,7 +253,7 @@ const std::string &GetConfiguredWubiSchema()
 
 bool SetConfiguredWubiSchema(const std::string &schema)
 {
-    if (schema != "wubi86")
+    if (!metasequoia::wubi_profile_from_name(schema))
     {
         return false;
     }
@@ -294,6 +296,19 @@ bool SetConfiguredWubiMixedPinyin(bool enabled)
         return false;
     }
     g_wubi_mixed_pinyin = enabled;
+    return true;
+}
+
+bool GetConfiguredWubiCodeHint()
+{
+    return g_wubi_code_hint;
+}
+
+bool SetConfiguredWubiCodeHint(bool enabled)
+{
+    if (!WriteConfiguredValue("input", "wubi_code_hint", enabled ? "true" : "false"))
+        return false;
+    g_wubi_code_hint = enabled;
     return true;
 }
 
@@ -791,6 +806,47 @@ bool SetConfiguredShuangpinHelpcodeSchema(const std::string &schema)
     return true;
 }
 
+bool GetConfiguredPagingHelpcodeGroup(unsigned group)
+{
+    return (g_paging_helpcode_groups & group) != 0;
+}
+
+bool SetConfiguredPagingHelpcodeGroup(unsigned group, bool enabled)
+{
+    for (const auto &setting : FanyImePagingHelpcode::kSettings)
+    {
+        if (setting.bit != group)
+            continue;
+        if (!WriteConfiguredValue("helpcode", setting.key, enabled ? "true" : "false"))
+            return false;
+        if (enabled)
+            g_paging_helpcode_groups |= group;
+        else
+            g_paging_helpcode_groups &= ~group;
+        return true;
+    }
+    return false;
+}
+
+unsigned GetConfiguredPagingHelpcodeActiveGroups()
+{
+    using namespace FanyImePagingHelpcode;
+    const auto scheme = GetConfiguredActiveInputScheme();
+    if (!(scheme == SchemeType::Quanpin && g_quanpin_helpcode_enabled) &&
+        !(scheme == SchemeType::Shuangpin && (g_shuangpin_helpcode_enabled || g_shuangpin_direct_helpcode_enabled)))
+        return 0;
+    const unsigned paging = (g_paging_minus_equal_enabled ? kMinusEqual : 0u) |
+                            (g_paging_comma_period_enabled ? kCommaPeriod : 0u) |
+                            (g_paging_brackets_enabled ? kBrackets : 0u) | (g_paging_tab_enabled ? kTab : 0u) |
+                            (g_paging_page_up_down_enabled ? kPageUpDown : 0u);
+    return g_paging_helpcode_groups & paging;
+}
+
+std::wstring FormatPagingHelpcodeWorkerPayload()
+{
+    return std::wstring(1, FanyImePagingHelpcode::PayloadFor<wchar_t>(GetConfiguredPagingHelpcodeActiveGroups()));
+}
+
 bool GetConfiguredQuanpinHelpcodeEnabled()
 {
     return g_quanpin_helpcode_enabled;
@@ -1123,11 +1179,14 @@ const FrequencyAdjustmentConfig &GetConfiguredFrequencyAdjustment()
 
 bool SetConfiguredFrequencyAdjustmentString(const std::string &key, const std::string &value)
 {
-    if (key != "mode" ||
+    if ((key != "mode" && key != "wubi_mode") ||
         (value != "disabled" && value != "pin" && value != "halve" && value != "linear" && value != "promote") ||
         !WriteConfiguredValue("frequency_adjustment", key, EscapeTomlBasicString(value)))
         return false;
-    g_frequency_adjustment.mode = value;
+    if (key == "wubi_mode")
+        g_frequency_adjustment.wubi_mode = value;
+    else
+        g_frequency_adjustment.mode = value;
     return true;
 }
 

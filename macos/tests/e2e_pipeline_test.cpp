@@ -3,15 +3,22 @@
 // 断言：nihao+空格→你好、数字选词、翻页后选词、退格、Esc 取消、Shift 切英文、标点。
 #include <CoreFoundation/CoreFoundation.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "core/text_service.h"
+#include "imk/key_translation.h"
 #include "config/ime_config.h"
+#include "config/ime_config_internal.h"
+#include "config/paging_helpcode_groups.h"
+#include "global/globals.h"
+#include "ipc/ipc.h"
 #include "ime_service.h"
 #include "ipc/event_listener.h"
 #include "settings/settings_launcher.h"
@@ -130,6 +137,22 @@ bool Press(TextService &service, UINT vk, WCHAR wch, bool shift = false)
     return eaten;
 }
 
+bool PressMac(TextService &service, std::uint16_t code, char16_t ch, bool shift = false)
+{
+    RawKeyEvent event;
+    event.modifierFlags = shift ? RawModifierFlag::kShift : 0;
+    event.macKeyCode = code;
+    event.characters = event.charactersIgnoringModifiers = std::u16string(1, ch);
+    KeyInput key;
+    if (!TranslateRawKeyEvent(event, &key))
+        return false;
+    const bool eaten = service.HandleKey(key);
+    event.type = RawKeyEvent::Type::KeyUp;
+    if (TranslateRawKeyEvent(event, &key))
+        service.HandleKey(key);
+    return eaten;
+}
+
 void Type(TextService &service, const std::string &letters)
 {
     for (const char ch : letters)
@@ -164,16 +187,79 @@ bool IsCjk(wchar_t ch)
 }
 } // namespace
 
-int main()
+int RunPipeline(bool checkReload)
 {
+    if (!std::getenv("METASEQUOIA_IME_CONFIG_DIR") || !std::getenv("METASEQUOIA_IME_DATA_DIR"))
+        return 2;
     ImeServiceOptions options;
-    options.headless = true;
+    options.headless = !checkReload;
     options.background_services = false;
     options.aux_listener = false;
     if (!StartImeService(options))
     {
         std::printf("FAIL: StartImeService\n");
         return 1;
+    }
+
+    if (checkReload)
+    {
+        FakeClient client;
+        {
+            TextService service(&client);
+            service.Activate();
+            CHECK(PumpUntil([&] { return service.IsFocusSessionReady(); }));
+            // Write only the file, as the separate settings process would. Wait for the
+            // candidate window to reload it and the worker to reach the active front end.
+            for (bool enabled : {true, false, true})
+            {
+                CHECK(ime_config_detail::WriteConfiguredValues({{"helpcode", "quanpin_helpcode", "true"},
+                    {"helpcode", "paging_helpcode_minus_equal", enabled ? "true" : "false"}}));
+                FanyNamedPipe::HandleAuxMessage(L"ConfigChanged");
+                const unsigned expected = enabled ? FanyImePagingHelpcode::kMinusEqual : 0u;
+                CHECK(PumpUntil([&] { return GetConfiguredPagingHelpcodeActiveGroups() == expected; }));
+                Type(service, "ni");
+                Settle(service);
+                CHECK(PressMac(service, 0x18, u'='));
+                Type(service, "re");
+                Settle(service);
+                CHECK(service.KeystrokeBuffer() == (enabled ? L"ni|re" : L"nire"));
+                Press(service, VK_ESCAPE, 0x1B);
+                Settle(service);
+            }
+            CHECK(!SetConfiguredWubiSchema("unknown"));
+            CHECK(GetConfiguredFrequencyAdjustment().wubi_mode == "disabled");
+            CHECK(ime_config_detail::WriteConfiguredValue("frequency_adjustment", "wubi_mode", "\"pin\""));
+            for (const auto &[schema, keys, word] : std::vector<std::tuple<std::string, std::string, std::wstring>>{
+                     {"wubi98", "kg", L"号"}, {"wubixsj", "ent", L"力"}, {"wubi86", "khk", L"中"}})
+            {
+                CHECK(ime_config_detail::WriteConfiguredValues({{"input", "schema", "\"wubi\""},
+                    {"input", "wubi_schema", "\"" + schema + "\""}}));
+                FanyNamedPipe::HandleAuxMessage(L"ConfigChanged");
+                CHECK(PumpUntil([&] { return GetConfiguredWubiSchema() == schema; }));
+                Type(service, keys);
+                Settle(service);
+                CHECK(PumpUntil([&] {
+                    const auto page = Global::LoadCandidatePageSnapshot();
+                    return !page->page_words.empty() && page->page_words.front() == word;
+                }));
+                Press(service, VK_SPACE, L' ');
+                Settle(service);
+                CHECK(!client.commits.empty() && client.commits.back() == word);
+                if (schema == "wubi98")
+                {
+                    CHECK(GetConfiguredFrequencyAdjustment().wubi_mode == "pin");
+                    Type(service, keys);
+                    Settle(service);
+                    Press(service, '2', L'2');
+                    Settle(service);
+                    CHECK(!client.commits.empty() && client.commits.back() == L"吴");
+                }
+            }
+            service.Deactivate();
+        }
+        StopImeService();
+        std::printf("Live config: %d checks, %d failures\n", g_checks, g_failures);
+        return g_failures ? 1 : 0;
     }
 
     bool keyboardOpened = false, handwritingOpened = false;
@@ -184,6 +270,17 @@ int main()
     CHECK(PumpUntil([&] { return keyboardOpened && handwritingOpened; }));
     SetInProcessPanelHandlers(InProcessPanel::Keyboard, {}, {});
     SetInProcessPanelHandlers(InProcessPanel::Handwriting, {}, {});
+
+    // The test fixture supplies a fresh configuration and a private copy of the dictionaries.
+    CHECK(GetConfiguredPagingHelpcodeActiveGroups() == 0);
+    CHECK(SetConfiguredQuanpinHelpcodeEnabled(true));
+    CHECK(SetConfiguredQuanpinHelpcodeSchema("ziranma"));
+    CHECK(SetConfiguredShowQuanpinHelpcodeInCandidateWindow(true));
+    for (const auto &group : FanyImePagingHelpcode::kSettings)
+        CHECK(SetConfiguredPagingHelpcodeGroup(group.bit, true));
+    CHECK(!(GetConfiguredPagingHelpcodeActiveGroups() & FanyImePagingHelpcode::kBrackets));
+    CHECK(SetConfiguredPagingBracketsEnabled(true));
+    CHECK(GetConfiguredPagingHelpcodeActiveGroups() == FanyImePagingHelpcode::kAllGroups);
 
     FakeClient client;
     {
@@ -225,6 +322,89 @@ int main()
         CHECK(!service.IsComposing());
         CHECK(!client.commits.empty() && client.commits.back() != secondOnFirstPage && IsCjk(client.commits.back()[0]));
         std::printf("page 2 / 1 commit: %s\n", client.commits.empty() ? "" : U8(client.commits.back()).c_str());
+
+        // Paging should only rewrite letters after an actual page change. Check both
+        // the client's buffer and the server's published page after undoing two letters.
+        for (const auto [code, ch] : std::vector<std::pair<std::uint16_t, char16_t>>{
+                 {0x18, u'='}, {0x2F, u'.'}, {0x1E, u']'}, {0x30, u'\t'}, {0x79, 0xF72D}})
+        {
+            Type(service, "ni");
+            Settle(service);
+            CHECK(PressMac(service, code, ch));
+            Settle(service);
+            const auto before = Global::LoadCandidatePageSnapshot();
+            CHECK(before->page_index == 1);
+            Type(service, "re");
+            Settle(service);
+            std::printf("paging key 0x%x: %s\n", code, U8(service.KeystrokeBuffer()).c_str());
+            CHECK(service.KeystrokeBuffer() == L"ni|re");
+            const auto filtered = Global::LoadCandidatePageSnapshot();
+            CHECK(!filtered->page_words.empty() && filtered->page_words.front() == L"你");
+            Press(service, VK_BACK, L'\b');
+            Settle(service);
+            CHECK(service.KeystrokeBuffer() == L"ni|r");
+            Press(service, VK_BACK, L'\b');
+            Settle(service);
+            CHECK(service.KeystrokeBuffer() == L"ni");
+            const auto after = Global::LoadCandidatePageSnapshot();
+            CHECK(!filtered->page_views.empty() && filtered->page_views.front().annotation == "(RE)");
+            CHECK(after->page_words == before->page_words);
+            CHECK(after->page_index == before->page_index);
+            CHECK(after->selected_index_in_page == before->selected_index_in_page);
+            Press(service, VK_ESCAPE, 0x1B);
+            Settle(service);
+        }
+        Type(service, "ni");
+        Settle(service);
+        Press(service, VK_OEM_PLUS, L'=');
+        Press(service, VK_OEM_MINUS, L'-');
+        Type(service, "hao");
+        Settle(service);
+        CHECK(service.KeystrokeBuffer() == L"nihao");
+        Press(service, VK_ESCAPE, 0x1B);
+        Settle(service);
+
+        // Each previous-page key should arm the same filter when returning from
+        // page three to page two. AppKit sends NSBackTabCharacter for Shift+Tab.
+        for (const auto [code, ch] : std::vector<std::pair<std::uint16_t, char16_t>>{
+                 {0x1B, u'-'}, {0x2B, u','}, {0x21, u'['}, {0x30, 0x19}, {0x74, 0xF72C}})
+        {
+            Type(service, "ni");
+            Settle(service);
+            CHECK(PressMac(service, 0x18, u'='));
+            CHECK(PressMac(service, 0x18, u'='));
+            Settle(service);
+            CHECK(Global::LoadCandidatePageSnapshot()->page_index == 2);
+            CHECK(PressMac(service, code, ch, code == 0x30));
+            Settle(service);
+            CHECK(Global::LoadCandidatePageSnapshot()->page_index == 1);
+            Type(service, "re");
+            Settle(service);
+            CHECK(service.KeystrokeBuffer() == L"ni|re");
+            Press(service, VK_ESCAPE, 0x1B);
+            Settle(service);
+        }
+
+        // A nonzero highlight must survive rapid filtering and deletion, including a second attempt.
+        Type(service, "ni");
+        Settle(service);
+        Press(service, VK_OEM_PLUS, L'=');
+        Press(service, VK_DOWN, 0);
+        Settle(service);
+        const auto highlighted = Global::LoadCandidatePageSnapshot();
+        CHECK(highlighted->page_index == 1 && highlighted->selected_index_in_page == 1);
+        Type(service, "re");
+        Press(service, VK_BACK, L'\b');
+        Press(service, VK_BACK, L'\b');
+        Settle(service);
+        CHECK(service.KeystrokeBuffer() == L"ni");
+        const auto restored = Global::LoadCandidatePageSnapshot();
+        CHECK(restored->page_index == 1 && restored->selected_index_in_page == 1);
+        Type(service, "r");
+        Settle(service);
+        CHECK(service.KeystrokeBuffer() == L"ni|r");
+        Press(service, VK_ESCAPE, 0x1B);
+        Settle(service);
 
         // 4. 退格与 Esc
         const size_t commitsBefore = client.commits.size();
@@ -301,6 +481,86 @@ int main()
             CHECK(SetConfiguredInputScheme(previous));
             std::printf("zhuyin: su3cl3, list navigation, commit, backspace, cancel\n");
         }
+        // Switch schemes through the same worker queue used by the menu.
+        const auto reload = [&] {
+            FanyNamedPipe::EnqueueReloadInputSessionTask();
+            BroadcastConfiguredInputModeState();
+            Pump(0.1);
+        };
+        const auto cancel = [&] {
+            Press(service, VK_ESCAPE, 0x1B);
+            Settle(service);
+        };
+        CHECK(SetConfiguredInputScheme("shuangpin"));
+        CHECK(SetConfiguredShuangpinSchema("xiaohe"));
+        CHECK(SetConfiguredShuangpinHelpcodeSchema("lantian"));
+        CHECK(SetConfiguredShuangpinHelpcodeEnabled(true));
+        CHECK(SetConfiguredShuangpinHelpcodeDirect(true));
+        CHECK(SetConfiguredShowShuangpinHelpcodeInCandidateWindow(true));
+        reload();
+        Type(service, "ni");
+        Settle(service);
+        const auto sp = Global::LoadCandidatePageSnapshot();
+        CHECK(!sp->page_views.empty() && sp->page_views.front().annotation == "(rX)");
+        Press(service, VK_OEM_PLUS, L'=');
+        Type(service, "rx");
+        Settle(service);
+        CHECK(service.KeystrokeBuffer() == L"ni|rx");
+        Press(service, VK_SPACE, L' ');
+        Settle(service);
+        CHECK(!client.commits.empty() && client.commits.back() == L"你");
+        CHECK(SetConfiguredShuangpinHelpcodeDirect(false));
+        CHECK(SetConfiguredShuangpinHelpcodeTriggerSemicolon(true));
+        CHECK(SetConfiguredShuangpinMidSentenceHelpcodeEnabled(true));
+        CHECK(SetConfiguredShuangpinMidSentenceHelpcodeBacktick(true));
+        reload();
+        Type(service, "ni");
+        CHECK(PressMac(service, 0x29, u';'));
+        Type(service, "rx");
+        Settle(service);
+        CHECK(service.KeystrokeBuffer() == L"ni|rx");
+        const auto guided = Global::LoadCandidatePageSnapshot();
+        CHECK(!guided->page_views.empty() && guided->page_views.front().annotation == "(rX)");
+        cancel();
+        Type(service, "ni");
+        CHECK(PressMac(service, 0x32, u'`'));
+        Type(service, "rhc");
+        Settle(service);
+        CHECK(service.KeystrokeBuffer() == L"ni`rhc");
+        CHECK(!Global::LoadCandidatePageSnapshot()->page_views.empty());
+        Press(service, VK_SPACE, L' ');
+        Settle(service);
+        CHECK(!client.commits.empty() && client.commits.back() == L"你好");
+        CHECK(SetConfiguredShuangpinDirectHelpcodeEnabled(true));
+        CHECK(!GetConfiguredShuangpinMidSentenceHelpcodeEnabled());
+        CHECK(SetConfiguredShuangpinDirectHelpcodeEndTrigger(true));
+        reload();
+        Type(service, "nirx");
+        CHECK(PressMac(service, 0x2C, u'/'));
+        Type(service, "hc");
+        Settle(service);
+        CHECK(service.KeystrokeBuffer() == L"nirx/hc");
+        CHECK(PressMac(service, 0x29, u';'));
+        Settle(service);
+        CHECK(service.KeystrokeBuffer() == L"nihc|");
+        Press(service, VK_BACK, L'\b');
+        Settle(service);
+        CHECK(service.KeystrokeBuffer() == L"nirx/hc");
+        cancel();
+        CHECK(SetConfiguredInputScheme("wubi"));
+        CHECK(SetConfiguredWubiMixedPinyin(true));
+        CHECK(SetConfiguredWubiCodeHint(true));
+        CHECK(GetConfiguredPagingHelpcodeActiveGroups() == 0);
+        reload();
+        Type(service, "zhong");
+        Settle(service);
+        CHECK(PumpUntil([] {
+            const auto page = Global::LoadCandidatePageSnapshot();
+            return std::any_of(page->page_views.begin(), page->page_views.end(), [](const auto &row) {
+                return row.text == "中" && row.annotation == "(khk)";
+            });
+        }));
+        cancel();
         service.Deactivate();
         Pump(0.05);
     }

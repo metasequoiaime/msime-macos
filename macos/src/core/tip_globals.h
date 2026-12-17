@@ -67,6 +67,7 @@ inline std::atomic_bool MidSentenceHelpcodeUppercaseEnabled{false};
 inline std::atomic<unsigned> EndHelpcodeTriggers{0};
 inline std::atomic_bool DirectHelpcodeEnabled{false};
 inline std::atomic_bool DirectHelpcodeSlashEnabled{true};
+inline std::atomic<unsigned> PagingHelpcodeKeys{0};
 inline std::atomic<unsigned> DirectHelpcodeEndTriggerKeys{0};
 inline std::atomic<FanyImeVModeInput::Trigger> VModeTrigger{FanyImeVModeInput::Trigger::Off};
 inline std::atomic_bool JapaneseInputModeEnabled{false};

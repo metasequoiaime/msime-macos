@@ -248,9 +248,10 @@ void TrayMenuPresenter::RebuildScene()
 
     auto schemeStack = std::make_shared<msimeui::StackPanel>(2.0f);
     const std::string currentScheme = GetConfiguredInputSchemeName();
+    const bool showZhuyin = currentScheme == "zhuyin" || IsZhuyinDictionaryAvailable();
     for (const SchemeChoice &choice : kSchemeChoices)
     {
-        if (std::string_view(choice.name) == "zhuyin" && !IsZhuyinDictionaryAvailable())
+        if (std::string_view(choice.name) == "zhuyin" && !showZhuyin)
             continue;
         auto item = std::make_shared<msimeui::MenuFlyoutItem>(choice.label, false);
         item->SetLeadingSvg(currentScheme == choice.name ? kSvgCheck : kSvgBlank);

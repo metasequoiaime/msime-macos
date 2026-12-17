@@ -39,6 +39,7 @@ class IInputSession
     virtual bool can_expand_initial_candidates() const = 0;
     virtual bool expand_initial_candidates() = 0;
     virtual std::string get_helpcode_annotation(const std::string &word, bool uppercase_all) const = 0;
+    virtual std::string get_wubi_code_annotation(const std::string &) { return {}; }
     virtual std::optional<WordItem> find_candidate(const std::string &, const std::string &)
     {
         return std::nullopt;
@@ -100,6 +101,10 @@ class IInputSession
         return std::nullopt;
     }
     // 当前输入带着生效的句中辅助码约束（候选是筛过的）。默认没有。
+    virtual std::optional<std::string> paging_helpcode_prefix(const std::string &)
+    {
+        return std::nullopt;
+    }
     virtual bool has_mid_sentence_helpcode() const
     {
         return false;
