@@ -45,4 +45,6 @@ if [ -x "$tool" ]; then
     "$tool" enable || echo 'Enable 水杉 in Keyboard settings.' >&2
     "$tool" list || true
 fi
+# Start without taking focus. Adding -j also hides IMK's nonactivating candidate panels.
+/usr/bin/open -g "$dest"
 printf 'Installed %s\n在输入法菜单中选择“水杉”（msime-macos）。首次安装可能需要重新登录。\n' "$dest"

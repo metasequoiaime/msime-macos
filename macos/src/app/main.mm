@@ -20,6 +20,14 @@ int main(int argc, const char *argv[])
     @autoreleasepool
     {
         [NSApplication sharedApplication];
+        // IMK 的后台进程需要显示非激活式候选面板，同时保持 Dock 隐藏。
+        if (NSApp.activationPolicy != NSApplicationActivationPolicyAccessory &&
+            ![NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory])
+        {
+            NSLog(@"msime-macos: AppKit could not enable input panels");
+            if (checkBundle)
+                return 1;
+        }
         InitializeSpdLog();
         AppData::InstallBundledAppData();
         const bool dictionaries = AppData::CheckDictionaries();
