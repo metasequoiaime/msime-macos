@@ -110,9 +110,7 @@ void KeepFloatingToolbarInsideVisibleScreens(HWND hwnd)
 // SWP_NOSIZE-only, so a live display-scale change left the host stuck at the
 // create-time physical size while the content grew.
 //
-// reset_to_default_corner=true snaps to the primary-monitor bottom-right slot
-// (startup / first layout). false keeps the current top-left so IME activate,
-// fullscreen exit, and config toggles do not undo a user drag.
+// Keep the current top-left across activations, display changes and config reloads.
 //
 // scaleOverride>0: use that factor (WM_DPICHANGED's wParam) instead of
 // GetWindowScale, which can briefly lag the message's new DPI.
@@ -120,7 +118,7 @@ void KeepFloatingToolbarInsideVisibleScreens(HWND hwnd)
 // suggestedRect: WM_DPICHANGED's recommended placement (lParam). Windows
 // computes it for the new DPI, keeping the toolbar under the cursor during a
 // caption drag without flipping back and forth across the seam.
-void LayoutFloatingToolbar(HWND hwnd, bool reset_to_default_corner, FLOAT scaleOverride = 0.0f,
+void LayoutFloatingToolbar(HWND hwnd, FLOAT scaleOverride = 0.0f,
                            const RECT *suggestedRect = nullptr)
 {
     if (!hwnd)
@@ -164,34 +162,14 @@ void LayoutFloatingToolbar(HWND hwnd, bool reset_to_default_corner, FLOAT scaleO
     // The presenter measures its shadow margin into the scene.
     const int width = static_cast<int>(std::ceil(::FTB_WND_WIDTH * static_cast<double>(scale)));
     const int height = static_cast<int>(std::ceil(::FTB_WND_HEIGHT * static_cast<double>(scale)));
-    const int cornerInset = static_cast<int>(std::lround(10.0 * static_cast<double>(scale)));
     const RECT shadowInsets = FloatingToolbarShadowInsetsPx(width, height, scale);
-    int posX = 0;
-    int posY = 0;
-    if (reset_to_default_corner)
-    {
-        // The inset is measured from the visible bar, not the shadow margin.
-        MonitorCoordinates coordinates = GetMainMonitorCoordinates();
-        const int taskbarHeight = GetTaskbarHeight();
-        posX = coordinates.right - width + shadowInsets.right - cornerInset;
-        posY = coordinates.bottom - height + shadowInsets.bottom - taskbarHeight - cornerInset;
-    }
-    else
-    {
-        // When optional buttons are added, the toolbar grows to the right from
-        // the existing top-left; keep the resized host reachable without
-        // pinning it to the monitor it currently sits on.
-        // Toggling the shadow changes the margin, not the bar: the previous
-        // insets keep the bar itself in place and inside the work area.
-        const POINT pos = PlaceResizedHost(hwnd, width, height, suggestedRect, shadowInsets,
-                                           ::FTB_HOST_INSETS_VALID ? &::FTB_HOST_INSETS_PX : nullptr);
-        posX = pos.x;
-        posY = pos.y;
-    }
+    // Keep the visible bar anchored even when the shadow margins change.
+    const POINT pos = PlaceResizedHost(hwnd, width, height, suggestedRect, shadowInsets,
+                                       ::FTB_HOST_INSETS_VALID ? &::FTB_HOST_INSETS_PX : nullptr);
     // Never touch Z-order here: HWND_TOP would cover an open tray menu. Topmost
     // for the toolbar is owned by EnsureSmallWindowsTopmost / lazy pin order.
     SetLastError(0);
-    const BOOL ok = SetWindowPos(hwnd, nullptr, posX, posY, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    const BOOL ok = SetWindowPos(hwnd, nullptr, pos.x, pos.y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
     ::FTB_HOST_INSETS_PX = shadowInsets;
     ::FTB_HOST_INSETS_VALID = true;
     ClipFloatingToolbarToVisibleScreens(hwnd);
@@ -210,11 +188,6 @@ void ScheduleFloatingToolbarDpiRemeasure(HWND hwnd)
     }
     KillTimer(hwnd, TIMER_ID_FTB_DPI_REMEASURE);
     SetTimer(hwnd, TIMER_ID_FTB_DPI_REMEASURE, 1, nullptr);
-}
-
-void PlaceFloatingToolbarOnScreen(HWND hwnd)
-{
-    LayoutFloatingToolbar(hwnd, true);
 }
 
 // Auto-hide state. All of it lives on the UI thread, like the applies.
@@ -615,7 +588,7 @@ void ApplyConfiguredFloatingToolbarVisibility(const wchar_t *reason)
     {
         // Keep the dragged position across IME activate / config / fullscreen
         // exit. Only resize for the current DPI.
-        LayoutFloatingToolbar(::global_hwnd_ftb, false);
+        LayoutFloatingToolbar(::global_hwnd_ftb);
         EnsureSmallWindowsTopmost(L"show-floating-toolbar");
         // Ensure may pin FTB last while the tray menu is open; put the menu
         // back on top without a visible flash. IsWindowVisible() cannot express
@@ -682,7 +655,7 @@ void ApplyConfiguredFloatingToolbarSize()
     }
     ::FTB_WND_WIDTH = ConfiguredFloatingToolbarWidth();
     ::FTB_WND_HEIGHT = ConfiguredFloatingToolbarHeight();
-    LayoutFloatingToolbar(::global_hwnd_ftb, false);
+    LayoutFloatingToolbar(::global_hwnd_ftb);
 }
 
 namespace
@@ -784,7 +757,7 @@ LRESULT CALLBACK WndProcFtbWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         // Size from DIPs * the DPI in wParam (GetWindowScale can lag).
         ::FTB_CONTENT_WIDTH_DIP = 0.0;
         ::FTB_CONTENT_HEIGHT_DIP = 0.0;
-        LayoutFloatingToolbar(hwnd, false, scale > 0.0f ? scale : 0.0f, suggested);
+        LayoutFloatingToolbar(hwnd, scale > 0.0f ? scale : 0.0f, suggested);
         ScheduleFloatingToolbarDpiRemeasure(hwnd);
         return 0;
     }
@@ -808,12 +781,6 @@ LRESULT CALLBACK WndProcFtbWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         if (wParam == TIMER_ID_FTB_FOREGROUND_POLL)
         {
             PollFloatingToolbarForegroundChange();
-            break;
-        }
-        if (wParam == TIMER_ID_PLACE_FTB)
-        {
-            KillTimer(hwnd, TIMER_ID_PLACE_FTB);
-            PlaceFloatingToolbarOnScreen(hwnd);
             break;
         }
         if (wParam == TIMER_ID_FTB_AUTO_HIDE)

@@ -78,6 +78,7 @@ void SetHostBaseIgnoresMouse(HWND hwnd, bool ignore);
 // presenter 的 Present() 在 WM_PAINT 之外调用时改走这里。
 void PaintHostNow(HWND hwnd);
 // 窗口层级、所有桌面空间可见等 IME 小窗口的公共设置（创建后调用一次）。
+void RestoreFloatingToolbarFrame(HWND hwnd);
 void ConfigureImeHostPanel(HWND hwnd, bool shadow);
 // 宿主当前是否在屏幕上（orderFront 了，且没有被 cloak）。
 bool IsHostOnScreen(HWND hwnd);

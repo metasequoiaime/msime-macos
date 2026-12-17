@@ -340,7 +340,10 @@ int RunPipeline(bool checkReload)
     {
         TextService service(&client);
         service.Activate();
+        CHECK(PressMac(service, 0x2B, u','));
+        CHECK(client.commits.size() == 1 && client.commits.back() == L"，");
         CHECK(PumpUntil([&] { return service.IsFocusSessionReady(); }));
+        CHECK(client.commits.size() == 1);
         CHECK(service.IsImeOpen());
 
         // 1. nihao + 空格 → 你好
@@ -476,9 +479,16 @@ int RunPipeline(bool checkReload)
 
         // 5. 标点：没有组合时「,」→「，」；有组合时「!」把首选连同「！」一起上屏
         //    （出厂配置 paging_comma_period = true：组合中的「.」是翻页键，不上屏）
-        Press(service, VK_OEM_COMMA, L',');
+        // kitty decides whether to forward the raw key before the next run loop turn.
+        const auto beforePunctuation = client.commits.size();
+        CHECK(PressMac(service, 0x2B, u','));
+        CHECK(client.commits.size() == beforePunctuation + 1 && client.commits.back() == L"，");
+        CHECK(PressMac(service, 0x2F, u'.'));
+        CHECK(client.commits.size() == beforePunctuation + 2 && client.commits.back() == L"。");
+        CHECK(PressMac(service, 0x2C, u'?', true));
+        CHECK(client.commits.size() == beforePunctuation + 3 && client.commits.back() == L"？");
         Settle(service);
-        CHECK(!client.commits.empty() && client.commits.back() == L"，");
+        CHECK(client.commits.size() == beforePunctuation + 3);
         Type(service, "nihao");
         Settle(service);
         Press(service, VK_OEM_PERIOD, L'.');

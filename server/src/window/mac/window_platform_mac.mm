@@ -301,6 +301,22 @@ void PaintHostNow(HWND hwnd)
     UpdateWindow(hwnd);
 }
 
+void RestoreFloatingToolbarFrame(HWND hwnd)
+{
+    // AppKit 按屏幕布局保存位置，使用当前皮肤计算出的尺寸。测试工具不写用户偏好。
+    if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.metasequoiaime.inputmethod.MetasequoiaIME"])
+        return;
+    NSWindow *window = (__bridge NSWindow *)msimeui::mac::GetNSWindow(hwnd);
+    const NSSize size = window.frame.size;
+    if ([window setFrameUsingName:@"FloatingToolbar" force:YES])
+    {
+        // 非缩放面板需要 force 才能恢复。旧皮肤的宽高不能覆盖新布局。
+        const NSRect saved = window.frame;
+        [window setFrame:NSMakeRect(NSMinX(saved), NSMaxY(saved) - size.height, size.width, size.height) display:NO];
+    }
+    [window setFrameAutosaveName:@"FloatingToolbar"];
+}
+
 void ConfigureImeHostPanel(HWND hwnd, bool shadow)
 {
     NSWindow *window = (__bridge NSWindow *)msimeui::mac::GetNSWindow(hwnd);

@@ -248,13 +248,10 @@ void BroadcastToImeHosts(UINT message, WPARAM wParam, LPARAM lParam)
 }
 
 // 参考实现 CreateCandidateWindow 里建窗之后的部分（定时器、钩子），拆出来给 CreateImeWindows 用。
-void StartImeWindowServices(HWND hwnd_cand, HWND hwnd_ftb)
+void StartImeWindowServices(HWND hwnd_cand)
 {
     /* 监听文本配置文件变化，并同步到运行中的候选框。Settings 已是独立进程。 */
     SetTimer(hwnd_cand, TIMER_ID_CONFIG_SYNC, 300, nullptr);
-
-    /* floating toolbar：再确认一次落在主屏右下角 */
-    SetTimer(hwnd_ftb, TIMER_ID_PLACE_FTB, 200, nullptr);
 
     //
     // 注册一下全局钩子
@@ -287,6 +284,8 @@ bool CreateImeWindows()
     {
         return true;
     }
+    // PlaceResizedHost 必须能读到上次拖动后的外框，否则每次重新布局都从 (0, 0) 开始。
+    SetWindowUtilsHwndHooks({[](HWND hwnd, RECT &rect) { return GetWindowRect(hwnd, &rect) != FALSE; }, {}});
     RegisterCandidateWindowMessage();
 
     //
@@ -384,7 +383,8 @@ bool CreateImeWindows()
     ApplyConfiguredFloatingToolbarVisibility(L"startup");
     UpdateWindow(hwnd_ftb);
 
-    StartImeWindowServices(hwnd_cand, hwnd_ftb);
+    WindowPlatform::RestoreFloatingToolbarFrame(hwnd_ftb);
+    StartImeWindowServices(hwnd_cand);
     return true;
 }
 
@@ -396,6 +396,7 @@ void DestroyImeWindows()
     }
     SetImeServerWindowMessageSink({});
     UninstallServerKeyboardHook();
+    SetWindowUtilsHwndHooks({});
     WindowPlatform::StopGlobalMouseDownMonitor();
     WindowPlatform::StopForegroundObserver();
     WindowPlatform::StopSystemObservers();

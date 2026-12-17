@@ -115,6 +115,18 @@ int main(int argc, char **argv)
         if (GetConfiguredFloatingToolbarEnabled() && !CheckFullscreen(nullptr))
             ok &= IsWindowVisible(::global_hwnd_ftb) != FALSE;
 
+        // Simulate a user drag, then force a full deactivate/reactivate layout.
+        const auto work = GetMainMonitorCoordinates();
+        const int x = work.left + 90, y = work.top + 110;
+        SetWindowPos(::global_hwnd_ftb, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ImeWindowPostMessage(::global_hwnd, WM_IMEDEACTIVATE, 0, 0);
+        Pump(0.15);
+        ImeWindowPostMessage(::global_hwnd, WM_IMEACTIVATE, 0, 0);
+        Pump(0.3);
+        RECT restored{};
+        ok &= GetWindowRect(::global_hwnd_ftb, &restored) && restored.left == x && restored.top == y;
+        std::printf("toolbar after reactivation: (%d,%d), expected (%d,%d)\n", restored.left, restored.top, x, y);
+
         // 托盘菜单：语言栏右键（图标矩形随消息转交）。
         auto *icon = new RECT{900, 600, 920, 620};
         ImeWindowPostMessage(::global_hwnd_menu, WM_LANGBAR_RIGHTCLICK, 0, reinterpret_cast<LPARAM>(icon));

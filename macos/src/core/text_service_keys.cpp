@@ -754,6 +754,16 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
 
     if (canDefer && _HasDeferredKeyBarrier())
     {
+        // 焦点握手尚未结束时，首个独立标点也须在宿主返回前交付。不能越过已排队的键。
+        if (_activated && !IsFocusSessionReady() && !_localSessionResetPending && !_focusResetPending &&
+            !_hasDeferredKeyInFlight && _deferredKeyDowns.empty() && !_composing && _candidateMode == CANDIDATE_NONE &&
+            expectedFocusGeneration != 0 && expectedFocusGeneration == _deferredKeyFocusGeneration &&
+            _IsKeyEaten(vk, translatedWch, &code, &wch, &KeystrokeState) && KeystrokeState.Function == FUNCTION_PUNCTUATION)
+        {
+            _NoteKeyForSmartPunctuation(code, wch, true, KeystrokeState.Function);
+            *pIsEaten = SUCCEEDED(_HandleDirectPunctuation(code, wch, FANY_IME_NO_REQUEST_ID, {}));
+            return KeyDownDispatchResult::Complete;
+        }
         if (!_DeferredKeyQueueHasCapacity() ||
             !_ClassifyDeferredKeyDown(vk, repeat, translatedWch, &capturedModifiers, &wch, &code, &KeystrokeState))
         {
@@ -1030,7 +1040,12 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
             }
             request.kind = PendingKeyRequest::Kind::PunctuationCommit;
             request.prefetchedText = std::move(punctuationCommitText);
-            _AwaitKeyRequest(std::move(request));
+            // kitty 会在 interpretKeyEvents: 返回时检查是否收到 insertText:，没有就发送原键。
+            // 独立标点完全由本地解析，按键仍按序发给 worker，但不等待异步回执。
+            if (!_composing && _candidateMode == CANDIDATE_NONE)
+                _RunPunctuationCommit(request);
+            else
+                _AwaitKeyRequest(std::move(request));
             return deferredReplayToken != 0 ? KeyDownDispatchResult::AwaitingCompletion
                                             : KeyDownDispatchResult::Complete;
         }
