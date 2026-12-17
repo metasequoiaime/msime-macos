@@ -1377,7 +1377,7 @@ bool StartRecording()
         VoiceInput::Platform::RequestMicrophoneAccess();
         return false;
     case VoiceInput::Platform::Permission::Denied:
-        ShowVoiceNotice(L"水杉输入法没有麦克风权限。请在“系统设置 → 隐私与安全性 → 麦克风”中允许水杉输入法。");
+        ShowVoiceNotice(L"水杉没有麦克风权限。请在“系统设置 → 隐私与安全性 → 麦克风”中允许“水杉”。");
         return false;
     }
     {

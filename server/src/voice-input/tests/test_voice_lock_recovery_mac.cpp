@@ -1373,8 +1373,12 @@ TEST_CASE(mac_frontend_right_option_hold_starts_and_stops)
     REQUIRE(VoiceInput::HandleFlagsChanged(0x3D, (1ull << 19) | 0x40));
     PumpMessages();
     REQUIRE(WaitCaptureEntered());
+    // Park the worker before sending Lock. Otherwise it can finish the command
+    // before ReleaseQueueAndWaitIdle samples the epoch and wait forever for work.
+    PauseNextIdleQueue();
     AllowCaptureStart();
     REQUIRE(WaitRecording());
+    REQUIRE(WaitQueuePaused());
     // Space locks (consumed), releasing Right Option keeps recording, Esc cancels.
     REQUIRE(VoiceInput::HandleKeyDown(0x31, 0, false));
     REQUIRE(VoiceInput::HandleKeyUp(0x31, 0));

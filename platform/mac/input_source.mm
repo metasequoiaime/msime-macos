@@ -38,6 +38,9 @@ SourceInfo Describe(TISInputSourceRef source)
     info.id = ToUtf8(TISGetInputSourceProperty(source, kTISPropertyInputSourceID));
     info.bundle_id = ToUtf8(TISGetInputSourceProperty(source, kTISPropertyBundleID));
     info.localized_name = ToUtf8(TISGetInputSourceProperty(source, kTISPropertyLocalizedName));
+    auto languages = static_cast<CFArrayRef>(TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages));
+    if (languages && CFArrayGetCount(languages))
+        info.language = ToUtf8(CFArrayGetValueAtIndex(languages, 0));
     info.enabled = BoolProperty(source, kTISPropertyInputSourceIsEnabled);
     info.selected = BoolProperty(source, kTISPropertyInputSourceIsSelected);
     info.select_capable = BoolProperty(source, kTISPropertyInputSourceIsSelectCapable);
@@ -52,7 +55,7 @@ SourceInfo Describe(TISInputSourceRef source)
 
 std::string DefaultInstalledBundlePath()
 {
-    return (HomeDirectory() / "Library" / "Input Methods" / "MetasequoiaIME.app").string();
+    return (HomeDirectory() / "Library" / "Input Methods" / "msime-macos.app").string();
 }
 
 std::vector<SourceInfo> SourcesForBundle(const std::string &bundle_id)
@@ -109,7 +112,7 @@ bool SelectPrimary(const std::string &bundle_id)
             const SourceInfo info = Describe(source);
             if (!info.select_capable)
                 continue;
-            if (info.is_input_mode)
+            if (info.is_input_mode && info.id == bundle_id + ".Chinese")
                 return TISSelectInputSource(source) == noErr;
             if (fallback == nullptr)
                 fallback = source;

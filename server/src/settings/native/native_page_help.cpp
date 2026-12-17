@@ -131,10 +131,10 @@ constexpr bool kShowGameCompat = false;
 std::wstring DescribeDefaultIme(const Json &response)
 {
     if (response.value("isDefault", false))
-        return L"水杉输入法已是默认输入法";
+        return L"水杉已是默认输入法";
     if (response.contains("enabled") && response["enabled"].is_boolean() && !response["enabled"].get<bool>())
-        return L"水杉输入法不在当前用户的输入法列表中，设为默认时会自动添加并选中";
-    return L"水杉输入法已添加，但不是当前选中的输入法";
+        return L"水杉不在当前用户的输入法列表中，设为默认时会自动添加并选中";
+    return L"水杉已添加，但不是当前选中的输入法";
 }
 
 std::wstring DescribeGameCompat(const Json &response)
@@ -185,7 +185,7 @@ VisualPtr BuildHelpPage(PageContext &context)
             p->SetMargin({0.0f, marginTop, 0.0f, 0.0f});
             doc->Add(p);
         };
-        paragraph({{L"水杉输入法是一款 macOS 平台的中文输入法。目前支持 macOS 13 及以上版本。", {}}}, 0.0f);
+        paragraph({{L"水杉（msime-macos）是一款适用于 Apple Silicon 的中文输入法。支持 macOS 13 及以上版本。", {}}}, 0.0f);
         paragraph({{L"完整的使用说明见 ", {}},
                    {L"Wiki", "https://github.com/metasequoiaime/msime-windows/wiki"},
                    {L"，遇到问题可以先查看 ", {}},
@@ -199,7 +199,7 @@ VisualPtr BuildHelpPage(PageContext &context)
             for (const wchar_t *text : texts)
                 paragraph({{text, {}}}, 8.0f);
         };
-        section(L"快速上手", {L"安装输入法后，可以使用 Control + Space 快捷键（或菜单栏的输入法菜单）切换到水杉输入法。默认是全拼输入法。"});
+        section(L"快速上手", {L"安装输入法后，可以使用 Control + Space 快捷键（或菜单栏的输入法菜单）切换到“水杉”。默认是全拼输入法。"});
         section(L"基本功能",
                 {L"支持全拼、双拼和五笔。可以在设置窗口下的输入功能分区进行切换。全拼和双拼均支持辅助码。辅助码方案目前"
                  L"支持自然码辅助码、蓝天小雨点、首右2."
@@ -220,7 +220,7 @@ VisualPtr BuildHelpPage(PageContext &context)
         auto left = std::make_shared<Column>(0.0f);
         left->Add(MakeTitle(L"默认输入法"));
         left->Add(
-            Description(L"设为默认后，水杉输入法会加入系统设置「键盘 → 输入法」列表并被选为当前输入法。"
+            Description(L"设为默认后，水杉会加入系统设置「键盘 → 输入法」列表并被选为当前输入法。"
                         L"不会改动语言顺序和界面语言"));
         state->defaultStatus = Description(L"正在检查…");
         state->defaultStatus->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});

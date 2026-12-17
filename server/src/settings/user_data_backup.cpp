@@ -176,11 +176,11 @@ bool SameNormalizedPath(const std::filesystem::path &left, const std::filesystem
     return CaseFoldPath(left.lexically_normal().u8string()) == CaseFoldPath(right.lexically_normal().u8string());
 }
 
-// macOS：输入法后台就是输入法进程本身（MetasequoiaIME.app，bundle id
+// macOS：输入法后台就是输入法进程本身（msime-macos.app，bundle id
 // com.metasequoiaime.inputmethod.MetasequoiaIME），没有 Watchdog。参考实现按 exe 路径枚举
 // MetasequoiaImeServer.exe / MetasequoiaImeWatchdog.exe 的进程；这里按 bundle id 找运行实例。
 // 停：经 Aux 通道发 StopServerForBackup，输入法进程退出；之后系统不会自动拉起它（下一次切到
-// 水杉输入法时才会）。启：直接启动输入法 bundle（与系统按需拉起等价）。
+// 水杉时才会）。启：直接启动输入法 bundle（与系统按需拉起等价）。
 std::vector<DWORD> FindServerProcesses()
 {
     std::vector<DWORD> result;
@@ -263,18 +263,18 @@ bool StartServer(std::string &message)
     std::error_code error;
     if (image.empty() || !std::filesystem::exists(image, error))
     {
-        message = "找不到 MetasequoiaIME.app，输入法未自动启动。";
+        message = "找不到 msime-macos.app，输入法未自动启动。";
         return false;
     }
     if (!msime::mac::workspace::LaunchApplication(image, {}, false))
     {
-        message = "启动输入法失败，请手动切换到水杉输入法。";
+        message = "启动输入法失败，请手动切换到“水杉”。";
         return false;
     }
     std::string wait_message;
     if (!WaitForServerToStart(kProcessExitTimeoutMs, wait_message))
     {
-        message = "输入法后台没有启动，请手动切换到水杉输入法。";
+        message = "输入法后台没有启动，请手动切换到“水杉”。";
         return false;
     }
     return true;
@@ -1255,7 +1255,7 @@ bool Import(const Context &context, const std::filesystem::path &source, const H
             // A stop without a matching start leaves the input method down; that
             // must never be reported as a successful import.
             start_ok = false;
-            start_message = "导入后无法重新启动输入法，请手动启动水杉输入法。";
+            start_message = "导入后无法重新启动输入法，请手动启动“水杉”。";
         }
         else
         {
@@ -1270,7 +1270,7 @@ bool Import(const Context &context, const std::filesystem::path &source, const H
     }
 
     if (!start_ok)
-        failures.push_back(start_message.empty() ? "输入法未自动启动，请手动启动水杉输入法。" : start_message);
+        failures.push_back(start_message.empty() ? "输入法未自动启动，请手动启动“水杉”。" : start_message);
     message = "导入未完全成功：";
     for (std::size_t index = 0; index < failures.size(); ++index)
     {

@@ -38,8 +38,8 @@ int main(int argc, const char *argv[])
         const auto sources = SourcesForBundle();
         for (const SourceInfo &info : sources)
         {
-            std::printf("%s enabled=%d selected=%d mode=%d name=%s\n", info.id.c_str(), info.enabled, info.selected,
-                        info.is_input_mode, info.localized_name.c_str());
+            std::printf("%s enabled=%d selected=%d mode=%d language=%s name=%s\n", info.id.c_str(), info.enabled, info.selected,
+                        info.is_input_mode, info.language.c_str(), info.localized_name.c_str());
         }
         if (sources.empty())
             std::printf("no input sources registered for %s\n", kBundleId);

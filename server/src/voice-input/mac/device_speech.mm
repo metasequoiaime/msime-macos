@@ -52,7 +52,7 @@ bool PrepareDeviceSpeech(const std::string &language)
         case SFSpeechRecognizerAuthorizationStatusAuthorized:
             break;
         default:
-            ShowNotice(L"请在“系统设置 → 隐私与安全性 → 语音识别”中允许水杉输入法。", true);
+            ShowNotice(L"请在“系统设置 → 隐私与安全性 → 语音识别”中允许“水杉”。", true);
             return false;
         }
         if (!Recognizer(language))

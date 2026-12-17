@@ -1,4 +1,4 @@
-# 水杉输入法 macOS 版
+# 水杉（msime-macos）
 
 输入法使用 InputMethodKit 接入 macOS。输入引擎、会话和界面控件使用 C++，`msimeui` 通过 Quartz、CoreText 和 ImageIO 自绘。主应用包含设置程序，两者通过本机消息通道通信。
 
@@ -17,13 +17,13 @@ scripts/verify-macos.sh
 
 设置 `MSIME_NETWORK_TESTS=1` 可额外执行真实云候选请求。`scripts/verify-macos.sh` 检查签名、架构对应的最低系统版本、动态库依赖、临时中文目录下的首次和重复启动、配置和用户词库保留情况，然后把界面截图写入 `build-release/preview-*`。这个检查不会注册输入源。
 
-项目仅支持 Apple Silicon（arm64），最低系统版本为 macOS 13。运行 `scripts/package-arm64.sh` 会构建并验证离线应用，生成 `build-release/MetasequoiaIME-arm64.zip` 和对应的 SHA-256 校验文件。ZIP 只包含应用，开发用输入源工具保留在 `build-release/app/`。
+项目仅支持 Apple Silicon（arm64），最低系统版本为 macOS 13。运行 `scripts/package-arm64.sh` 会构建并验证离线应用，生成 `build-release/msime-macos-arm64.zip` 和对应的 SHA-256 校验文件。ZIP 只包含应用，开发用输入源工具保留在 `build-release/app/`。
 
 ## 本机安装
 
 默认构建使用临时签名。系统可能拒绝注册临时签名的输入法。可通过 `SIGN_IDENTITY` 指定本机可用的开发者签名身份。开发构建没有经过 Apple 公证。
 
-`scripts/install.sh` 会停止并替换当前用户目录里的同名输入法，尝试签名、注册和启用输入源。首次安装可能需要重新登录，再在系统设置的键盘输入法列表中添加水杉输入法。配置和学习词库默认存放在 `~/Library/Application Support/metasequoiaime`。
+`scripts/install.sh` 将应用安装到 `~/Library/Input Methods/msime-macos.app`，迁移相同 Bundle ID 的旧版 `MetasequoiaIME.app`，保留另一套「水杉输入法」。首次安装可能需要重新登录。两个输入模式都在「系统设置 → 键盘 → 输入法 → 简体中文」下，中文名称为「水杉」，英文名称为 `msime-macos`。菜单栏只显示当前模式的「中」或「英」。配置和学习词库仍保存在 `~/Library/Application Support/metasequoiaime`。
 
 ## 功能与验证边界
 

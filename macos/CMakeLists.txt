@@ -2,7 +2,7 @@
 #
 #   msime_tip_core      参考实现 windows/src（TSF 文本服务）的移植，纯 C++，与 IMK 无关（测试直接链接它）
 #   msime_imk           IMK 胶水（IMKInputController、NSEvent → 按键、IMKTextInput 客户端、菜单），ObjC++
-#   MetasequoiaIME      输入法 app（IMKServer + 进程内 server），产物 MetasequoiaIME.app
+#   MetasequoiaIME      输入法 app（IMKServer + 进程内 server），产物 msime-macos.app
 #   msime-input-source  注册 / 启用 / 列出输入源的命令行工具（scripts/install.sh 用）
 
 set(MSIME_MACOS_DIR ${CMAKE_CURRENT_SOURCE_DIR})

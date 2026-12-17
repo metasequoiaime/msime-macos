@@ -20,7 +20,7 @@ add_executable(MetasequoiaIME MACOSX_BUNDLE
 )
 set_target_properties(MetasequoiaIME PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${MSIME_APP_INFO_PLIST}
-    OUTPUT_NAME MetasequoiaIME
+    OUTPUT_NAME msime-macos
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/app)
 target_link_libraries(MetasequoiaIME PRIVATE msime_imk)
 if(TARGET msime_voice)
@@ -38,6 +38,12 @@ endif()
 add_dependencies(MetasequoiaIME MetasequoiaImeSettings)
 set_property(TARGET MetasequoiaIME APPEND PROPERTY LINK_DEPENDS
     "$<TARGET_FILE:MetasequoiaImeSettings>"
+    "${MSIME_MACOS_DIR}/tools/make_icons.sh"
+    "${MSIME_MACOS_DIR}/tools/menu_icons.mm"
+    "${MSIME_MACOS_DIR}/resources/en.lproj/InfoPlist.strings"
+    "${MSIME_MACOS_DIR}/resources/zh_CN.lproj/InfoPlist.strings"
+    "${MSIME_MACOS_DIR}/resources/zh-Hans.lproj/InfoPlist.strings"
+    "${MSIME_APP_INFO_PLIST}"
     "${MSIME_REPO_ROOT}/resources/default_config/config.default.toml"
     "${MSIME_REPO_ROOT}/engine/radical/decomposition.txt")
 set(_helpers $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/Helpers)

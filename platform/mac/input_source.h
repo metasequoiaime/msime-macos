@@ -20,6 +20,7 @@ struct SourceInfo
     bool selected = false;
     bool select_capable = false;
     bool enable_capable = false;
+    std::string language;
     bool is_input_mode = false; // kTISTypeKeyboardInputMode（而不是 bundle 本身那一项）
 };
 
@@ -27,7 +28,7 @@ struct SourceInfo
 std::vector<SourceInfo> SourcesForBundle(const std::string &bundle_id = kBundleId);
 
 // 把 bundle 注册给系统（TISRegisterInputSource）。装到 ~/Library/Input Methods 之后、系统还没
-// 发现它之前调用。bundle_path 为空时用 ~/Library/Input Methods/MetasequoiaIME.app。
+// 发现它之前调用。bundle_path 为空时用 ~/Library/Input Methods/msime-macos.app。
 bool RegisterBundle(const std::string &bundle_path = {});
 
 // 启用 bundle 下全部可启用的输入源。全部已启用返回 true。
@@ -42,6 +43,6 @@ bool IsCurrentSourceFromBundle(const std::string &bundle_id = kBundleId);
 // 打开「系统设置 → 键盘 → 输入法」。
 void OpenKeyboardSettings();
 
-// 默认安装位置 ~/Library/Input Methods/MetasequoiaIME.app。
+// 默认安装位置 ~/Library/Input Methods/msime-macos.app。
 std::string DefaultInstalledBundlePath();
 } // namespace msime::mac::input_source

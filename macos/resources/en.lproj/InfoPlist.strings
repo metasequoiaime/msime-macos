@@ -1,4 +1,5 @@
-"CFBundleName" = "Metasequoia IME";
-"CFBundleDisplayName" = "Metasequoia IME";
-"com.metasequoiaime.inputmethod.MetasequoiaIME" = "Metasequoia IME";
-"com.metasequoiaime.inputmethod.MetasequoiaIME.Chinese" = "Metasequoia IME";
+"CFBundleName" = "msime-macos";
+"CFBundleDisplayName" = "msime-macos";
+"com.metasequoiaime.inputmethod.MetasequoiaIME" = "msime-macos";
+"com.metasequoiaime.inputmethod.MetasequoiaIME.Chinese" = "msime-macos";
+"com.metasequoiaime.inputmethod.MetasequoiaIME.English" = "msime-macos (English)";

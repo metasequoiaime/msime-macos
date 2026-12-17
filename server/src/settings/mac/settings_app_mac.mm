@@ -94,13 +94,13 @@ void InitializeApplication(const AppCallbacks &callbacks)
 
     NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@""];
     NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
-    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"水杉输入法设置"];
-    [appMenu addItemWithTitle:@"隐藏水杉输入法设置" action:@selector(hide:) keyEquivalent:@"h"];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"水杉设置"];
+    [appMenu addItemWithTitle:@"隐藏水杉设置" action:@selector(hide:) keyEquivalent:@"h"];
     NSMenuItem *hideOthers = [appMenu addItemWithTitle:@"隐藏其他" action:@selector(hideOtherApplications:)
                                          keyEquivalent:@"h"];
     hideOthers.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [appMenu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *quit = [appMenu addItemWithTitle:@"退出水杉输入法设置" action:@selector(quitSettings:)
+    NSMenuItem *quit = [appMenu addItemWithTitle:@"退出水杉设置" action:@selector(quitSettings:)
                                    keyEquivalent:@"q"];
     quit.target = delegate;
     appItem.submenu = appMenu;

@@ -140,7 +140,7 @@
 ## input-pipeline（ipc + IMK 前端）
 
 ### 架构
-- 一个进程：`MetasequoiaIME.app`（IMK，LSBackgroundOnly）。`macos/src/app/main.mm`：`InitializeSpdLog` → 把随包数据装进数据目录（`AppData::InstallBundledAppData`，对应安装程序的 [Files]）→ 检查词库（缺了打 error 日志，提示 `scripts/fetch-dictionaries.sh`）→ `StartImeService()`（`server/src/ime_service.h`，即参考实现 WinMain）→ `IMKServer`（连接名读 Info.plist 的 `InputMethodConnectionName` = `<bundleid>_Connection`）→ `NSApp run`。
+- 一个进程：`msime-macos.app`（IMK，LSBackgroundOnly）。`macos/src/app/main.mm`：`InitializeSpdLog` → 把随包数据装进数据目录（`AppData::InstallBundledAppData`，对应安装程序的 [Files]）→ 检查词库（缺了打 error 日志，提示 `scripts/fetch-dictionaries.sh`）→ `StartImeService()`（`server/src/ime_service.h`，即参考实现 WinMain）→ `IMKServer`（连接名读 Info.plist 的 `InputMethodConnectionName` = `<bundleid>_Connection`）→ `NSApp run`。
 - 线程：AppKit 主线程 = 参考实现的 TSF 线程 + 候选窗 UI 线程；**server 线程**（`FanyImeInproc`，串行执行原 Main 管道读线程的帧处理）；**worker 线程**（`FanyNamedPipe::WorkerThread`，原样）。主线程从不同步等 server。
 - 传输：`server/src/ipc/inproc_transport.h`。前端 `Connect(weak sink)` 拿 client_id（= pid<<32|序号），`PostMain(frame)` 投 FIFO 到 server 线程；回复 / worker 帧经 `ClientSink::OnReply/OnWorker` 回到主线程。hello/能力协商、activation epoch、焦点令牌（ClientActivated 的 request_id → FocusSessionReady）语义不变；进程内前端声明全部能力位。唯一新语义 `OnRequestSettled(request_id)`：worker 处理完（或丢弃）一个 KeyEvent/InputStateAction 后发出，保证排在它的全部回复之后——代替 TSF 侧 50ms 软等待 / 1500ms 上屏窗口（兜底定时器仍是 1500ms）。Diagnostic / Stats 管道 → `SubmitTsfDiagnosticLines` / `SubmitStatsFrame`（main.cpp 接到 `MsimeStats::SubmitStatsFrame`）。Aux → `msime::mac::StartAuxListener` → `FanyNamedPipe::HandleAuxMessage`（含新消息 `ClearDictCache`）。
 - 前端（`macos/src/core`，纯 C++）：`TextService` = `CMetasequoiaIME`，一个 IMK 控制器一个。`CompositionEngine` = `CCompositionProcessorEngine`（分类 / 缓冲 / 标点 / 模式 / preserved key）。IMK 胶水（`macos/src/imk`，ObjC++ 只做薄层）：`MSInputController`、`ImkTextClient`（TextClient 的 IMK 实现）、`key_translation.cpp`、菜单。`ImeSession`（`imk/ime_session.h`）是不含 Win32 类型的接缝。
@@ -201,7 +201,7 @@
 - `system_audio_muter.h`: `MuteOtherSystemAudio(unsigned delay_ms = 0)`.
 
 **Bundle (pipeline agent).**
-- Info.plist needs `NSMicrophoneUsageDescription`, for example "水杉输入法需要使用麦克风进行语音输入。".
+- Info.plist needs `NSMicrophoneUsageDescription`, for example "水杉需要使用麦克风进行语音输入。".
   - The service checks AVCaptureDevice authorization before capture.
   - When the status is undetermined it shows the TCC prompt and ends that attempt.
   - When access is denied it shows a notice.

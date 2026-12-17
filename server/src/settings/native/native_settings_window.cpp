@@ -176,7 +176,7 @@ class TitleBar : public msimeui::Visual
 
         TextStyle title;
         title.size = 13.0f;
-        DrawTextInRect(dr, L"水杉输入法设置", title, bounds_, WithAlpha(p.text, 0.92f * dim), true);
+        DrawTextInRect(dr, L"水杉设置", title, bounds_, WithAlpha(p.text, 0.92f * dim), true);
 
         for (LRESULT button : {HTMINBUTTON, HTMAXBUTTON, HTCLOSE})
             RenderButton(dr, button, dim);
@@ -1274,7 +1274,7 @@ class SidebarHeader : public msimeui::Visual
         TextStyle style;
         style.size = 19.0f;
         style.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
-        title_.Set(L"水杉 IME", style);
+        title_.Set(L"水杉", style);
         // padding 0 12px 12px 12px; margin-bottom 8px
         SetMargin({0.0f, 0.0f, 0.0f, 8.0f});
     }
@@ -2497,7 +2497,7 @@ class SettingsWindowImpl : public HostServices
           }),
           context_(model_, *this)
     {
-        window_ = std::make_unique<msimeui::Window>(L"MetasequoiaImeSettingsWindow", L"Metasequoia IME Settings", 0, 0);
+        window_ = std::make_unique<msimeui::Window>(L"MetasequoiaImeSettingsWindow", L"msime-macos Settings", 0, 0);
         window_->AdoptExistingHwnd(hwnd_);
         window_->SetQuitOnDestroy(false);
         // The frame is extended into the client area for the custom caption; DWM does not

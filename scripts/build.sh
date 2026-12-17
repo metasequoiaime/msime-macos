@@ -1,6 +1,6 @@
 #!/bin/sh
-# 配置并编译 Release 版的 MetasequoiaIME.app（与输入源工具）。
-#   scripts/build.sh            产物：$BUILD_DIR/app/MetasequoiaIME.app（BUILD_DIR 默认 build-release）
+# 配置并编译 Release 版的 msime-macos.app（与输入源工具）。
+#   scripts/build.sh            产物：$BUILD_DIR/app/msime-macos.app（BUILD_DIR 默认 build-release）
 #   BUNDLE_DICTIONARIES=1 scripts/build.sh   在构建目录下载和校验出厂词库，随 app 一起分发
 set -eu
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,7 +11,7 @@ cmake --build "$build" --target MetasequoiaIME msime-input-source
 if [ "${BUILD_TESTS:-0}" = 1 ]; then
     cmake --build "$build"
 fi
-app="$build/app/MetasequoiaIME.app"
+app="$build/app/msime-macos.app"
 resources="$app/Contents/Resources"
 if [ "${BUNDLE_DICTIONARIES:-0}" = 1 ]; then
     # This cache is private to the build. Never package the user's data directory.

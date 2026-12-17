@@ -37,22 +37,22 @@ bool SetAsDefault(std::string &error)
         tis::RegisterBundle();
     if (!IsRegistered())
     {
-        error = "水杉输入法没有在系统中注册，请重新安装输入法。";
+        error = "“水杉”没有在系统中注册，请重新安装输入法。";
         return false;
     }
     if (!before.enabled && !tis::EnableAll() && !QueryStatus().enabled)
     {
-        error = "无法启用水杉输入法，请在「系统设置 → 键盘 → 输入法」中手动添加。";
+        error = "无法启用“水杉”，请在「系统设置 → 键盘 → 输入法」中手动添加。";
         return false;
     }
     if (!tis::SelectPrimary())
     {
-        error = "系统拒绝了切换输入法的请求，请在菜单栏的输入法菜单中手动选择水杉输入法。";
+        error = "系统拒绝了切换输入法的请求，请在菜单栏的输入法菜单中手动选择“水杉”。";
         return false;
     }
     if (!QueryStatus().is_default)
     {
-        error = "系统没有应用这项设置，请在菜单栏的输入法菜单中手动选择水杉输入法。";
+        error = "系统没有应用这项设置，请在菜单栏的输入法菜单中手动选择“水杉”。";
         return false;
     }
     return true;

@@ -3,8 +3,8 @@
 set -eu
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 build="$(cd "${BUILD_DIR:-$repo/build-release}" && pwd)"
-app="${APP_DIR:-$build/app}/MetasequoiaIME.app"
-ime="$app/Contents/MacOS/MetasequoiaIME"
+app="${APP_DIR:-$build/app}/msime-macos.app"
+ime="$app/Contents/MacOS/msime-macos"
 settings="$app/Contents/Helpers/MetasequoiaImeSettings.app/Contents/MacOS/MetasequoiaImeSettings"
 panels="$build/server/msime_panels_snapshot.app/Contents/MacOS/msime_panels_snapshot"
 for file in "$ime" "$settings" "$panels" "$build/bin/msime_window_smoke"; do
@@ -16,6 +16,21 @@ for file in "$ime" "$settings" "$panels" "$build/bin/msime_window_smoke"; do
 done
 plutil -lint "$app/Contents/Info.plist" "$app/Contents/Helpers/MetasequoiaImeSettings.app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
+/usr/bin/python3 -I - "$app" <<'PY'
+from pathlib import Path
+import plistlib, sys
+contents = Path(sys.argv[1]) / 'Contents'
+info = plistlib.loads((contents / 'Info.plist').read_bytes())
+assert info['CFBundleName'] == info['CFBundleExecutable'] == 'msime-macos'
+modes = info['ComponentInputModeDict']['tsInputModeListKey']
+assert len(modes) == 2
+for suffix in ('Chinese', 'English'):
+    mode = modes[info['CFBundleIdentifier'] + '.' + suffix]
+    assert mode['TISIntendedLanguage'] == 'zh-Hans', mode
+    icon = suffix + '.tiff'
+    assert mode['tsInputModeMenuIconFileKey'] == mode['tsInputModePaletteIconFileKey'] == icon
+    assert (contents / 'Resources' / icon).is_file()
+PY
 for file in "$ime" "$settings" "$(dirname "$app")/msime-input-source"; do
     [ "$(lipo -archs "$file")" = arm64 ] || { echo "Expected arm64 only in $file" >&2; exit 1; }
     minos="$(vtool -show-build "$file" | awk '$1 == "minos" {print $2; exit}')"

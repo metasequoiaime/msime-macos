@@ -63,7 +63,7 @@ namespace json = boost::json;
 
 namespace
 {
-constexpr wchar_t kWindowTitle[] = L"水杉输入法设置";
+constexpr wchar_t kWindowTitle[] = L"水杉设置";
 constexpr wchar_t kSingleInstanceMutex[] = L"Local\\MetasequoiaImeSettings.SingleInstance";
 constexpr UINT kActivateExistingWindow = WM_APP + 1;
 constexpr UINT kOpenAboutSection = WM_APP + 2;
@@ -1457,7 +1457,7 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
                 return [saved, completion = std::move(completion)] {
                     completion();
                     if (!saved)
-                        settings_mac::ShowAlert(g_settings_hwnd, L"设置保存失败，请重试。", L"水杉输入法",
+                        settings_mac::ShowAlert(g_settings_hwnd, L"设置保存失败，请重试。", L"水杉",
                                                 settings_mac::AlertButtons::Ok, settings_mac::AlertStyle::Warning);
                 };
             });
@@ -1565,7 +1565,7 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
         {
             // Panels belong to the IMK process, which owns the active text client.
             if (!msime::mac::SendAuxMessage(type == "openKeyboardPanel" ? L"OpenKeyboardPanel" : L"OpenHandwritingPanel"))
-                settings_mac::ShowAlert(hwnd, L"请先在菜单栏选中水杉输入法，然后重试。", L"水杉输入法",
+                settings_mac::ShowAlert(hwnd, L"请先在菜单栏选中“水杉”，然后重试。", L"水杉",
                                         settings_mac::AlertButtons::Ok, settings_mac::AlertStyle::Warning);
         }
         else if (type == "restartServer")
@@ -1576,7 +1576,7 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
             const bool ok = NotifyImeServerRestart();
             if (!ok)
             {
-                settings_mac::ShowAlert(g_settings_hwnd, L"未能重启输入法进程，请稍后重试。", L"水杉输入法",
+                settings_mac::ShowAlert(g_settings_hwnd, L"未能重启输入法进程，请稍后重试。", L"水杉",
                                         settings_mac::AlertButtons::Ok, settings_mac::AlertStyle::Warning);
             }
             else
@@ -1716,7 +1716,7 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
                 {
                     ok = default_input_method::SetAsDefault(message);
                     if (ok)
-                        message = "已启用并选中水杉输入法。";
+                        message = "已启用并选中“水杉”。";
                 }
                 const default_input_method::Status status = default_input_method::QueryStatus();
                 json::value response = {{"type", "defaultImeResponse"},
@@ -2153,7 +2153,7 @@ int main(int argc, char **argv)
     g_worker = std::make_unique<SerialTaskQueue>(
         [hwnd] { PostMessageW(hwnd, kWorkerCompleted, 0, 0); },
         [] {
-            settings_mac::ShowAlert(g_settings_hwnd, L"设置操作失败，请重试。", L"水杉输入法",
+            settings_mac::ShowAlert(g_settings_hwnd, L"设置操作失败，请重试。", L"水杉",
                                     settings_mac::AlertButtons::Ok, settings_mac::AlertStyle::Warning);
         },
         [] {

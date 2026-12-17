@@ -218,7 +218,7 @@ void ShowNotice(const std::wstring &message, bool error)
         const std::u16string utf16 = msime::text::WideToUtf16(message);
         CFStringRef text = CFStringCreateWithCharacters(nullptr, reinterpret_cast<const UniChar *>(utf16.data()),
                                                         static_cast<CFIndex>(utf16.size()));
-        CFStringRef title = CFSTR("水杉输入法");
+        CFStringRef title = CFSTR("水杉");
         // Non-modal, returns immediately; the reference showed MessageBoxW on a helper thread
         // so the control queue never waits for the user.
         CFUserNotificationDisplayNotice(0, error ? kCFUserNotificationStopAlertLevel : kCFUserNotificationNoteAlertLevel,

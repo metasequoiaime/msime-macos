@@ -90,11 +90,18 @@ void EnsureInputSourceObserver()
 }
 } // namespace
 
+@protocol MSInputModeClient
+- (void)selectInputMode:(NSString *)mode;
+@end
+
 @implementation MSInputController
 {
     std::unique_ptr<ImkTextClient> _textClient;
     std::unique_ptr<ImkSession> _session;
     BOOL _active;
+    BOOL _selectingMode;
+    BOOL _modeSyncQueued;
+    NSString *_reportedMode;
 }
 
 - (instancetype)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)inputClient
@@ -104,6 +111,8 @@ void EnsureInputSourceObserver()
     {
         _textClient = std::make_unique<ImkTextClient>(self, inputClient);
         _session = ImkSession::Create(_textClient.get());
+        __weak MSInputController *weakSelf = self;
+        _session->SetStatusObserver([weakSelf] { [weakSelf scheduleModeSync]; });
         [LiveControllers() addObject:self];
         EnsureInputSourceObserver();
     }
@@ -159,6 +168,62 @@ void EnsureInputSourceObserver()
     return _session->HandleEvent(raw) ? YES : NO;
 }
 
+// IMK can report a mode before activation or synchronously during selectInputMode:.
+// Defer outbound changes until the current key and its composition callbacks finish.
+- (void)scheduleModeSync
+{
+    if (!_active || _modeSyncQueued || _selectingMode)
+        return;
+    _modeSyncQueued = YES;
+    __weak MSInputController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        MSInputController *controller = weakSelf;
+        if (!controller)
+            return;
+        controller->_modeSyncQueued = NO;
+        [controller syncInputMode];
+    });
+}
+
+- (void)syncInputMode
+{
+    if (!_active || !_session || _selectingMode || !IsOurInputSourceSelected())
+        return;
+    NSString *mode = [kOurBundleIdentifier stringByAppendingString:_session->IsImeOpen() ? @".Chinese" : @".English"];
+    id client = _textClient->Sender();
+    if ([_reportedMode isEqualToString:mode] || ![client respondsToSelector:@selector(selectInputMode:)])
+        return;
+    _selectingMode = YES;
+    @try
+    {
+        [(id<MSInputModeClient>)client selectInputMode:mode];
+        _reportedMode = mode;
+    }
+    @catch (NSException *exception)
+    {
+        _reportedMode = nil; // The host may have closed while the key was being handled.
+    }
+    @finally
+    {
+        _selectingMode = NO;
+    }
+}
+
+- (void)setValue:(id)value forTag:(long)tag client:(id)sender
+{
+    if (tag == kTextServiceInputModePropertyTag && !_selectingMode && [value isKindOfClass:NSString.class])
+    {
+        const BOOL chinese = [value isEqualToString:[kOurBundleIdentifier stringByAppendingString:@".Chinese"]];
+        if (chinese || [value isEqualToString:[kOurBundleIdentifier stringByAppendingString:@".English"]])
+        {
+            _reportedMode = [value copy];
+            if (_active && _session && _session->IsImeOpen() != chinese)
+                _session->SetImeOpen(chinese);
+        }
+    }
+    [super setValue:value forTag:tag client:sender];
+}
+
 - (void)activateServer:(id)sender
 {
     [super activateServer:sender];
@@ -169,6 +234,17 @@ void EnsureInputSourceObserver()
     _textClient->SetSender(sender);
     _active = YES;
     _session->Activate();
+    TISInputSourceRef current = TISCopyCurrentKeyboardInputSource();
+    if (current)
+    {
+        NSString *mode = (__bridge NSString *)TISGetInputSourceProperty(current, kTISPropertyInputSourceID);
+        if ([mode hasPrefix:[kOurBundleIdentifier stringByAppendingString:@"."]])
+            _reportedMode = [mode copy];
+        CFRelease(current);
+    }
+    if (_reportedMode && !_selectingMode)
+        _session->SetImeOpen([_reportedMode hasSuffix:@".Chinese"]);
+    [self scheduleModeSync];
 }
 
 - (void)deactivateServer:(id)sender
@@ -219,7 +295,7 @@ void EnsureInputSourceObserver()
         entry.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
         return entry;
     };
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"水杉输入法"];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"水杉"];
     [menu addItem:item(@"悬浮工具栏", kMenuTagFloatingToolbar, MenuActions::FloatingToolbarEnabled())];
 
     NSMenuItem *schemeItem = [[NSMenuItem alloc] initWithTitle:@"输入方案" action:nil keyEquivalent:@""];

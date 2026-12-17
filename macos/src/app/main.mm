@@ -33,7 +33,7 @@ int main(int argc, const char *argv[])
             if (!dictionaries || !controller || !NSClassFromString(controller) ||
                 !std::filesystem::equivalent(FindSettingsApplicationPath(), helper, ec))
             {
-                NSLog(@"MetasequoiaIME: missing dictionaries, IMK controller or bundled settings application");
+                NSLog(@"msime-macos: missing dictionaries, IMK controller or bundled settings application");
                 return 1;
             }
             ImeServiceOptions options;
@@ -49,15 +49,15 @@ int main(int argc, const char *argv[])
             NSUInteger selected = 0;
             for (NSMenuItem *scheme in schemes.itemArray)
                 selected += scheme.state == NSControlStateValueOn;
-            const bool menuOK = [[menu.itemArray valueForKey:@"title"] isEqualToArray:expected] && selected == 1;
+            const auto menuOK = [menu.title isEqualToString:@"水杉"] && [[menu.itemArray valueForKey:@"title"] isEqualToArray:expected] && selected == 1;
             StopImeService();
             if (!menuOK)
-                NSLog(@"MetasequoiaIME: unexpected IMK menu or input scheme selection");
+                NSLog(@"msime-macos: unexpected IMK menu or input scheme selection");
             return menuOK ? 0 : 1;
         }
         if (!StartImeService(ImeServiceOptions{}))
         {
-            NSLog(@"MetasequoiaIME: failed to start the input service");
+            NSLog(@"msime-macos: failed to start the input service");
             return 1;
         }
         NSString *connection = [bundle objectForInfoDictionaryKey:@"InputMethodConnectionName"];
@@ -65,7 +65,7 @@ int main(int argc, const char *argv[])
         server = [[IMKServer alloc] initWithName:connection bundleIdentifier:bundle.bundleIdentifier];
         if (server == nil)
         {
-            NSLog(@"MetasequoiaIME: IMKServer init failed for connection %@", connection);
+            NSLog(@"msime-macos: IMKServer init failed for connection %@", connection);
         }
         [NSApp run];
         StopImeService();
