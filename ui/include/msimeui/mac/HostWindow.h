@@ -38,6 +38,9 @@ HWND HwndFromNSWindow(void *nsWindow);
 // 非激活面板默认不能成为 key window（候选窗绝不能抢焦点）。需要键盘输入的面板（表情面板的搜索框）打开它；
 // 面板成为 key window 时也不会激活应用。
 void SetHostCanBecomeKey(HWND hwnd, bool canBecomeKey);
+// 浮动面板按抓取点手动移动，绕过系统窗口平铺手势。
+void EnableManualCaptionDrag(HWND hwnd);
+bool IsCaptionDragging(HWND hwnd);
 // 鼠标穿透（对应 WS_EX_TRANSPARENT 的动态切换）。
 void SetHostIgnoresMouseEvents(HWND hwnd, bool ignore);
 // 窗口圆角（point）；0 取消。无边框窗口用它代替 DWMWCP_ROUND。

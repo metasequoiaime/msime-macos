@@ -27,6 +27,7 @@
 #include "window/window_bridge_mac.h"
 #undef BOOL
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -37,6 +38,67 @@ namespace
 void Pump(double seconds)
 {
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+bool CheckToolbarEdgeDrag(HWND hwnd)
+{
+    NSWindow *window = (__bridge NSWindow *)msimeui::mac::GetNSWindow(hwnd);
+    NSView *view = (__bridge NSView *)msimeui::mac::GetNSView(hwnd);
+    if (!view || window.movable || !(window.collectionBehavior & NSWindowCollectionBehaviorFullScreenDisallowsTiling))
+        return false;
+    const NSSize size = window.frame.size;
+    const NSRect screen = NSScreen.screens.firstObject.frame;
+    const NSRect work = NSScreen.screens.firstObject.visibleFrame;
+    RECT frame{};
+    GetWindowRect(hwnd, &frame);
+    NSPoint grip = NSZeroPoint;
+    for (int y = 0; y < size.height && grip.x == 0; ++y)
+        for (int x = 20; x < size.width; ++x)
+            if (SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(frame.left + x, frame.top + y)) == HTCAPTION)
+            {
+                grip = NSMakePoint(x, size.height - y);
+                break;
+            }
+    if (grip.x == 0)
+    {
+        std::printf("toolbar drag area missing\n");
+        return false;
+    }
+    auto mouse = [&](NSEventType type, NSPoint location) {
+        return [NSEvent mouseEventWithType:type location:location modifierFlags:0
+                                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                                   context:nil eventNumber:1 clickCount:1 pressure:1];
+    };
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown, grip)];
+    if (!IsWindowInMoveSizeLoop(hwnd))
+    {
+        std::printf("toolbar drag did not start at %.0f,%.0f\n", grip.x, grip.y);
+        return false;
+    }
+    // Touch both sides without releasing. The panel must not snap, resize or end the drag.
+    bool tracked = true;
+    for (CGFloat x : {NSMinX(screen), NSMaxX(screen) - 1})
+    {
+        const NSPoint side = NSMakePoint(x, NSMidY(screen));
+        [view mouseDragged:mouse(NSEventTypeLeftMouseDragged, [window convertPointFromScreen:side])];
+        Pump(0.25);
+        const NSPoint actual = [window convertPointToScreen:grip];
+        tracked &= IsWindowInMoveSizeLoop(hwnd) && NSEqualSizes(window.frame.size, size) &&
+                   std::abs(actual.x - x) <= 1 && std::abs(actual.y - side.y) <= 1;
+    }
+    // Hold at the top edge longer than the move debounce, then release. The visible
+    // bar may clear the menu bar but must stay horizontally under the pointer.
+    const NSPoint edge = NSMakePoint(NSMidX(screen), NSMaxY(screen) - 1);
+    [view mouseDragged:mouse(NSEventTypeLeftMouseDragged, [window convertPointFromScreen:edge])];
+    Pump(0.3);
+    const NSPoint held = [window convertPointToScreen:grip];
+    [view mouseUp:mouse(NSEventTypeLeftMouseUp, [window convertPointFromScreen:edge])];
+    Pump(0.3);
+    const NSPoint end = [window convertPointToScreen:grip];
+    std::printf("toolbar edge drag: held=(%.0f,%.0f) released=(%.0f,%.0f)\n", held.x, held.y, end.x, end.y);
+    return tracked && !IsWindowInMoveSizeLoop(hwnd) && NSEqualSizes(window.frame.size, size) &&
+           std::abs(held.x - edge.x) <= 1 && std::abs(held.y - edge.y) <= 1 &&
+           std::abs(end.x - edge.x) <= 1 && std::abs(end.y - NSMaxY(work)) <= size.height;
 }
 
 bool Snapshot(HWND hwnd, const std::string &path)
@@ -115,6 +177,7 @@ int main(int argc, char **argv)
         if (GetConfiguredFloatingToolbarEnabled() && !CheckFullscreen(nullptr))
             ok &= IsWindowVisible(::global_hwnd_ftb) != FALSE;
 
+        ok &= CheckToolbarEdgeDrag(::global_hwnd_ftb);
         // Simulate a user drag, then force a full deactivate/reactivate layout.
         const auto work = GetMainMonitorCoordinates();
         const int x = work.left + 90, y = work.top + 110;

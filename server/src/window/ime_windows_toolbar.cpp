@@ -722,17 +722,19 @@ LRESULT CALLBACK WndProcFtbWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM
                                                wParam != 0 ? L"1" : L"0");
         break;
 
+    case WM_ENTERSIZEMOVE:
+        KillTimer(hwnd, TIMER_ID_FTB_EXIT_SIZE_MOVE);
+        return 0;
+
     case WM_MOVE:
+        if (IsWindowInMoveSizeLoop(hwnd))
+            return 0;
         KillTimer(hwnd, TIMER_ID_FTB_EXIT_SIZE_MOVE);
         SetTimer(hwnd, TIMER_ID_FTB_EXIT_SIZE_MOVE, kFloatingToolbarExitSizeMoveSettleMs, nullptr);
         return DefWindowProc(hwnd, message, wParam, lParam);
 
     case WM_EXITSIZEMOVE:
-        // Native caption dragging runs a modal move loop. Clamp only after that
-        // loop ends so movement remains smooth and crossing to another monitor
-        // is never blocked. A remeasure still pending from a mid-drag DPI change
-        // runs first, so the clamp sees the final size and the toolbar does not
-        // jump a second time when the timer fires.
+        // 手动拖动只在松手后修正越界位置，先处理可能改变工具栏尺寸的跨屏重排。
         if (KillTimer(hwnd, TIMER_ID_FTB_DPI_REMEASURE))
         {
             RemeasureFloatingToolbarAfterDpiChange(hwnd);

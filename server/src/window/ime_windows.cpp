@@ -285,7 +285,8 @@ bool CreateImeWindows()
         return true;
     }
     // PlaceResizedHost 必须能读到上次拖动后的外框，否则每次重新布局都从 (0, 0) 开始。
-    SetWindowUtilsHwndHooks({[](HWND hwnd, RECT &rect) { return GetWindowRect(hwnd, &rect) != FALSE; }, {}});
+    SetWindowUtilsHwndHooks({[](HWND hwnd, RECT &rect) { return GetWindowRect(hwnd, &rect) != FALSE; },
+                             msimeui::mac::IsCaptionDragging});
     RegisterCandidateWindowMessage();
 
     //
@@ -383,6 +384,7 @@ bool CreateImeWindows()
     ApplyConfiguredFloatingToolbarVisibility(L"startup");
     UpdateWindow(hwnd_ftb);
 
+    msimeui::mac::EnableManualCaptionDrag(hwnd_ftb);
     WindowPlatform::RestoreFloatingToolbarFrame(hwnd_ftb);
     StartImeWindowServices(hwnd_cand);
     return true;

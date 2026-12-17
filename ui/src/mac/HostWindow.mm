@@ -48,6 +48,9 @@ struct HostWindowImpl
     bool destroyed = false;
     bool trackLeave = false;
     bool mouseInside = false;
+    bool manualCaptionDrag = false;
+    bool captionDragging = false;
+    NSPoint captionOffset{};
     bool painting = false;
     CGContextRef paintContext = nullptr;
     std::map<UINT_PTR, NSTimer *> timers;
@@ -616,6 +619,13 @@ void ApplyLevel(HostWindowImpl *impl)
         return;
     if (hit == HTCAPTION)
     {
+        if (host->manualCaptionDrag)
+        {
+            host->captionOffset = event.locationInWindow;
+            host->captionDragging = true;
+            Send(host, WM_ENTERSIZEMOVE, 0, 0);
+            return;
+        }
         [self.window performWindowDragWithEvent:event];
         return;
     }
@@ -638,12 +648,31 @@ void ApplyLevel(HostWindowImpl *impl)
               event:event];
 }
 
+- (void)moveCaptionToEvent:(NSEvent *)event
+{
+    // 每次从全局鼠标位置减去按下时的抓取偏移，跨屏时也不累积舍入误差。
+    NSWindow *window = self.window;
+    const NSPoint offset = self.host->captionOffset;
+    const NSPoint cursor = [window convertPointToScreen:event.locationInWindow];
+    [window setFrameOrigin:NSMakePoint(cursor.x - offset.x, cursor.y - offset.y)];
+}
+
 - (void)mouseUp:(NSEvent *)event
 {
     EventScope eventScope(event);
     HostWindowImpl *host = self.host;
     if (!host)
         return;
+    if (host->captionDragging)
+    {
+        [self moveCaptionToEvent:event];
+        if (LiveWindows().count(host))
+        {
+            host->captionDragging = false;
+            Send(host, WM_EXITSIZEMOVE, 0, 0);
+        }
+        return;
+    }
     if (event.modifierFlags & NSEventModifierFlagControl)
     {
         [self sendMouse:WM_RBUTTONUP event:event];
@@ -705,6 +734,11 @@ void ApplyLevel(HostWindowImpl *impl)
 }
 - (void)mouseDragged:(NSEvent *)event
 {
+    if (self.host && self.host->captionDragging)
+    {
+        [self moveCaptionToEvent:event];
+        return;
+    }
     [self handleMove:event];
 }
 - (void)rightMouseDragged:(NSEvent *)event
@@ -1298,6 +1332,22 @@ void SetHostCanBecomeKey(HWND hwnd, bool canBecomeKey)
 {
     if (HostWindowImpl *impl = Impl(hwnd))
         impl->canBecomeKey = canBecomeKey;
+}
+
+void EnableManualCaptionDrag(HWND hwnd)
+{
+    if (HostWindowImpl *impl = Impl(hwnd))
+    {
+        impl->manualCaptionDrag = true;
+        impl->window.movable = NO;
+        impl->window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+    }
+}
+
+bool IsCaptionDragging(HWND hwnd)
+{
+    auto *impl = Impl(hwnd);
+    return impl && impl->captionDragging;
 }
 
 void SetHostIgnoresMouseEvents(HWND hwnd, bool ignore)
