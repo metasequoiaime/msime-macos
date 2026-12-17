@@ -1,6 +1,6 @@
 # msime-macos 移植约定
 
-本仓是 [msime-windows](../../Ref/msime-windows)（下称「参考实现」）在 macOS 上的 C++ 复刻。目标是**功能、行为和界面细节与参考实现对齐**，一切以性能为先。参考实现的源码在 `/Users/sonnycalcr/EDisk/CppCodes/IMECodes/Ref/msime-windows`，另一个参考 `/Users/sonnycalcr/EDisk/CppCodes/IMECodes/Ref/msime`（Rust + Swift 的跨平台版本，其 `platforms/macos` 可以参考 IMK 的接入细节，但不复用它的代码）。
+本仓是 [msime-windows](https://github.com/metasequoiaime/msime-windows)（下称「参考实现」）在 macOS 上的 C++ 复刻。目标是**功能、行为和界面细节与参考实现对齐**，一切以性能为先。另一个参考是 [msime](https://github.com/metasequoiaime/msime)（Rust + Swift 的跨平台版本，其 `platforms/macos` 可以参考 IMK 的接入细节，但不复用它的代码）。开发时建议把两者检出到本仓同级的 `../Ref/` 目录下，部分测试会按这个相对路径查找参考实现的示例文件。
 
 ## 总原则
 

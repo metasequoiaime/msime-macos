@@ -1,3 +1,5 @@
+> **WIP: work in progress** — 本项目仍在开发中，功能和接口随时可能变化，尚未发布正式版本。
+
 # 水杉（msime-macos）
 
 输入法使用 InputMethodKit 接入 macOS。输入引擎、会话和界面控件使用 C++，`msimeui` 通过 Quartz、CoreText 和 ImageIO 自绘。主应用包含设置程序，两者通过本机消息通道通信。
