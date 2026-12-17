@@ -188,6 +188,7 @@ class CandidateSkinScene
     Result Apply(const Settings &settings);
     // 皮肤开了 candidate_overlay 时，按它指定的第几个候选从当前页取词画到装饰图上，太宽就缩字号；
     // 其余皮肤什么也不画。selectedIndex 是当前页高亮的候选。
+    float ListVisibleBottom() const;
     void SetDecorationCandidates(const std::vector<PageWord> &page, size_t selectedIndex);
 
     // 场景的根（外框所在的竖排面板）；第一次 Apply 之前为空。
@@ -263,6 +264,7 @@ class CandidateSkinScene
     std::shared_ptr<msimeui::StackPanel> body_;
     std::shared_ptr<msimeui::TextBlock> preedit_;
     std::shared_ptr<msimeui::CandidateList> list_;
+    bool pagerBelowList_ = false;
     std::shared_ptr<msimeui::PagerArrows> pager_;
     std::shared_ptr<CandidateExpandToggle> expandToggle_;
     std::shared_ptr<msimeui::CandidateList> expandGrid_;

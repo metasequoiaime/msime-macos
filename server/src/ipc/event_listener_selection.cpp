@@ -7,6 +7,7 @@
 #include <cstdint>
 #include "ipc.h"
 #include "conversion/chinese_converter.h"
+#include "english/english_candidate_text_policy.h"
 #include "ipc/ai_context_policy.h"
 #include "ipc/candidate_render_sync.h"
 #include "ipc/candidate_selection_policy.h"
@@ -126,7 +127,7 @@ bool ResolveCandidateItem(int one_based_index, WordItem &item)
         return false;
     }
 
-    const size_t pageStart = static_cast<size_t>(ui.page_index) * static_cast<size_t>(ui.page_size);
+    const size_t pageStart = static_cast<size_t>(ui.current_page_start());
     if (pageStart > ui.items.size() || indexInPage >= ui.items.size() - pageStart)
     {
         return false;
@@ -297,8 +298,7 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
             !was_creating_word_before_selection || GlobalIme::composition.creating_word.all_segments_first;
         const bool first_word_hit = is_first_page_first && prior_segments_first;
         const size_t absolute_index =
-            static_cast<size_t>(Global::candidate_ui.page_index) * static_cast<size_t>(Global::candidate_ui.page_size) +
-            static_cast<size_t>(index);
+            static_cast<size_t>(Global::candidate_ui.current_page_start()) + static_cast<size_t>(index);
         if (japanese_candidate && !is_first_page_first && !ranking_entry_key.empty() &&
             GetConfiguredFrequencyAdjustment().japanese_mode != "disabled")
             EnqueueAdjustCandidateRankingTask(false, curWordItem.scheme, ranking_context_key, ranking_entry_key,
@@ -319,8 +319,19 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
             curWordItem.source == CandidateSource::DateTime ||
             (curWordItem.source == CandidateSource::Generated && !japanese_candidate))
         {
-            Global::candidate_ui.selected_text = string_to_wstring(FanyImeIpc::CommitTextAfterCreatingWordPrefix(
-                CreatingWordChosenText(), curChosen, IsRadicalCandidateListActive(), FirstSpellingOfText));
+            const auto prefix = CreatingWordChosenText();
+            const std::string committed = FanyImeIpc::CommitTextAfterCreatingWordPrefix(
+                prefix, curChosen, IsRadicalCandidateListActive(), FirstSpellingOfText);
+            Global::candidate_ui.selected_text = string_to_wstring(committed);
+            // 仅修改上屏文本，调频和上下文仍使用原词。回车和标点上屏不走选词路径。
+            if (g_english_input_mode && GetConfiguredEnglishCommitWithSpace() &&
+                (is_space || is_digit_selection || is_direct_selection) &&
+                (curWordItem.source == CandidateSource::EnglishDictionary ||
+                 curWordItem.source == CandidateSource::Generated) &&
+                prefix.word.empty() && EnglishIme::ShouldAppendCommitSpace(committed))
+            {
+                Global::candidate_ui.selected_text += L' ';
+            }
             // 整句候选走的是这条提前返回的捷径，到不了下面 creating_word 的收尾逻辑，
             // 因此造好的词必须在这里落库，否则前缀 + 整句只上屏、学不到。没有前缀时
             // 整句自己就是要落库的那条词：它在词库里没有行，下面的调频改不到它。
@@ -469,7 +480,7 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
             // it was recorded on, so a retraction can put that item back under
             // the highlight.
             GlobalIme::composition.push_selection_snapshot(
-                selection_transition.consumed_raw_input_with_cases, Global::candidate_ui.page_index * page_size + index,
+                selection_transition.consumed_raw_input_with_cases, Global::candidate_ui.current_page_start() + index,
                 selection_page_prefix, selection_transition.consumed_terminal_helpcode_with_cases);
             /* 打开造词开关 */
             GlobalIme::composition.creating_word.active = true;

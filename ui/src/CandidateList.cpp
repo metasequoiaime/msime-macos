@@ -161,6 +161,65 @@ const CandidateList::Item *CandidateList::GetItem(size_t index) const
     return index < items_.size() ? &items_[index] : nullptr;
 }
 
+size_t CandidateList::GetItemCount() const
+{
+    return items_.size();
+}
+
+const CandidateList::Appearance &CandidateList::GetAppearance() const
+{
+    return appearance_;
+}
+
+float CandidateList::UniformRowHeight() const
+{
+    // 参照串只含汉字与拉丁字母：行高跟字体走，不跟某个候选里的 emoji 或冷僻字回落字体走。
+    const float text = MeasureTextHeight(L"国Ag", appearance_.fontSize, 4096.0f);
+    const float annotation = MeasureTextHeight(L"Ag", appearance_.annotationFontSize, 4096.0f);
+    return std::max({appearance_.itemHeight, text, annotation});
+}
+
+size_t CandidateList::CountItemsOnFirstLine() const
+{
+    if (itemGeometry_.size() != items_.size() || itemGeometry_.empty())
+        return items_.size();
+    const float firstLineY = itemGeometry_.front().bounds.y;
+    size_t count = 0;
+    while (count < itemGeometry_.size() && itemGeometry_[count].bounds.y == firstLineY)
+        ++count;
+    return count;
+}
+
+size_t CandidateList::CountItemsEndingAbove(float bottom) const
+{
+    if (itemGeometry_.size() != items_.size() || itemGeometry_.empty())
+        return items_.size();
+    // 半个 DIP 的余量吸收浮点误差，不能因此把刚好放下的最后一行算成放不下。
+    const float limit = bottom - bounds_.y + 0.5f;
+    size_t count = 0;
+    while (count < itemGeometry_.size())
+    {
+        const RectF &bounds = itemGeometry_[count].bounds;
+        if (bounds.y + bounds.height > limit)
+            break;
+        ++count;
+    }
+    return count;
+}
+
+void CandidateList::TruncateItems(size_t count)
+{
+    if (count >= items_.size())
+        return;
+    items_.resize(count);
+    itemGeometry_.clear();
+    if (selectedIndex_ >= items_.size() && !items_.empty())
+        selectedIndex_ = items_.size() - 1;
+    hoveredIndex_ = static_cast<size_t>(-1);
+    pressedIndex_ = static_cast<size_t>(-1);
+    InvalidateMeasure();
+}
+
 void CandidateList::SetAppearance(Appearance appearance)
 {
     appearance_ = appearance;
@@ -254,7 +313,10 @@ AppleRef<CoreTextLayout> CandidateList::TextLayoutFor(CoreTextFactory *factory, 
     }
     AppleRef<CoreTextLayout> layout = CreateCachedTextLayout(
         factory, fontFamily, text, fontSize, CORETEXT_FONT_WEIGHT_NORMAL, width, height, CORETEXT_TEXT_ALIGNMENT_LEADING,
-        CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_WRAP, appearance_.fallbackFontFamilies);
+        CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+        appearance_.uniformRowHeight && orientation_ == Orientation::Vertical ? CORETEXT_WORD_WRAPPING_NO_WRAP
+                                                                             : CORETEXT_WORD_WRAPPING_WRAP,
+        appearance_.fallbackFontFamilies);
     if (!layout)
     {
         return {};
@@ -351,6 +413,32 @@ CandidateList::ItemGeometry CandidateList::MeasureItem(size_t index, float width
     const float textX = labelX + labelW + appearance_.labelGap;
     const float contentWidth = std::max(width - textX - appearance_.contentPadRight, 1.0f);
     const float textW = std::min(std::max(EstimateTextWidth(item.text, appearance_.fontSize), 8.0f), contentWidth);
+    if (appearance_.uniformRowHeight && orientation_ == Orientation::Vertical)
+    {
+        // 定高行：文字、辅助码、翻译都排在同一行里，行高不看内容；放不下的部分在行内裁掉。
+        const float rowH = UniformRowHeight();
+        geometry.label = {labelX, 0.0f, labelW, rowH};
+        geometry.text = {textX, 0.0f, textW, rowH};
+        float lineEnd = textW;
+        if (!item.annotation.empty())
+        {
+            const float annotationW = std::min(EstimateTextWidth(item.annotation, appearance_.annotationFontSize),
+                                               std::max(contentWidth - lineEnd - 4.0f, 0.0f));
+            geometry.annotation = {textX + lineEnd + 4.0f, 0.0f, annotationW, rowH};
+            lineEnd += 4.0f + annotationW;
+        }
+        if (!item.translation.empty())
+        {
+            const float fontSize = appearance_.fontSize * 0.78f;
+            const float gap = appearance_.fontSize * 0.65f;
+            const float translationW =
+                std::min(EstimateTextWidth(item.translation, fontSize),
+                         std::max(contentWidth - lineEnd - gap, 0.0f));
+            geometry.translation = {textX + lineEnd + gap, 0.0f, translationW, rowH};
+        }
+        geometry.bounds = {0.0f, 0.0f, width, rowH};
+        return geometry;
+    }
     const float textH = std::max(appearance_.itemHeight, MeasureTextHeight(item.text, appearance_.fontSize, textW));
     geometry.label = {labelX, 0.0f, labelW, appearance_.itemHeight};
     geometry.text = {textX, 0.0f, textW, textH};
@@ -518,7 +606,8 @@ SizeF CandidateList::Measure(const SizeF &availableSize)
         }
     }
     layoutWidth_ = measuredWidth;
-    const float height = items_.empty() ? appearance_.itemHeight : y + rowHeight;
+    const float emptyHeight = appearance_.uniformRowHeight && !horizontal ? UniformRowHeight() : appearance_.itemHeight;
+    const float height = items_.empty() ? emptyHeight : y + rowHeight;
     return {measuredWidth, std::min(height, availableSize.height)};
 }
 

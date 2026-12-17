@@ -1,6 +1,7 @@
 #pragma once
 
 #include "utils/window_utils.h"
+#include "window/candidate_layout_limits.h"
 
 #include <cstdint>
 #include <memory>
@@ -44,8 +45,9 @@ class CandidatePresenter
     // `scale` carries the scale resolved once per show in ShowFromGlobalState
     // so measure, clamping, sizing and rendering all share one source; an
     // unset (scale == 0) value makes PlaceAndShow resolve it itself.
+    // `layoutLimits` 是量版式时用的同一份尺寸上限，宿主窗口按它截，不另按半屏算。
     void PlaceAndShow(POINT caret, float widthDip, float heightDip, float cardLeftDip, float cardTopDip,
-                      const ResolvedCandidateScale &scale = {});
+                      const ResolvedCandidateScale &scale, const CandidateLayoutLimits &layoutLimits);
     // Hide leaves the host cloaked; clearing it keeps the next uncloak from
     // briefly showing the previous card.
     void PresentEmptyFrame();
@@ -98,6 +100,8 @@ class CandidatePresenter
     bool animationClockRunning_ = false;
     std::string lastSkinFingerprint_;
     int lastHostWidthPx_ = 0;
+    // 本次画的那一页第一个候选的绝对下标（取自快照），回报一页放得下几个时带给工作线程。
+    int renderedPageStart_ = 0;
     int lastHostHeightPx_ = 0;
     float lastLayoutWidthDip_ = 0.0f;
     float lastLayoutHeightDip_ = 0.0f;

@@ -627,6 +627,7 @@ class CandidateList : public Visual
         std::wstring fontFamily;
         std::vector<std::wstring> fallbackFontFamilies;
         float itemHeight = 28.0f;
+        bool uniformRowHeight = false;
         float itemGap = 2.0f;
         float fontSize = 16.0f;
         float labelFontSize = 12.8f;
@@ -715,6 +716,12 @@ class CandidateList : public Visual
     size_t GetSelectedIndex() const;
     const Item *GetItem(size_t index) const;
     // 候选项相对窗口的最终矩形（含铺满后的行宽），供命中测试与布局校验使用。
+    size_t GetItemCount() const;
+    const Appearance &GetAppearance() const;
+    float UniformRowHeight() const;
+    size_t CountItemsOnFirstLine() const;
+    size_t CountItemsEndingAbove(float bottom) const;
+    void TruncateItems(size_t count);
     RectF GetItemBounds(size_t index) const;
     void SetOnSelectionChanged(SelectionChangedHandler handler);
     void SetOnItemActivated(ItemActivatedHandler handler);

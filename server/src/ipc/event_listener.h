@@ -81,6 +81,9 @@ void EnqueueCandidateUiExpand();
 void EnqueuePipeSessionInvalidatedTask(uint64_t client_id, uint64_t invalidation_epoch);
 void EnqueueReloadInputSessionTask();
 void EnqueueEnsureInputSessionMatchesConfigTask();
+// 界面量出 page_generation 那一版的当前页（从绝对下标 page_start 起）只放得下前 count 个：
+// 横排固定宽度一行放不下，或一页高过窗口上限。工作线程据此把后面的候选划到下一页。
+void EnqueueCandidatePageFitted(uint64_t page_generation, int page_start, int count);
 void EnqueueApplyCandidatePageSizeTask();
 void EnqueueRefreshCandidatePageTask();
 void EnqueueResetInputSessionCacheTask();

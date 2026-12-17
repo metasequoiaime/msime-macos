@@ -285,6 +285,48 @@ TEST_CASE(candidate_translation_single_sense_defaults_and_round_trips)
     fs::remove_all(unique_root, ec);
 }
 
+TEST_CASE(handwriting_toolbar_item_defaults_off_and_round_trips)
+{
+    const auto root = MakeProfileRoot() / L"toolbar-handwriting";
+    const auto data = root / L"metasequoiaime";
+    std::filesystem::create_directories(data);
+    {
+        ScopedConfigLocation location(root);
+        WriteText(data / L"config.toml", "[general]\nfloating_toolbar_settings = true\n");
+        InitImeConfig();
+        REQUIRE(!GetConfiguredFloatingToolbarItems().handwriting);
+        for (bool enabled : {true, false})
+        {
+            REQUIRE(SetConfiguredFloatingToolbarItemEnabled("handwriting", enabled));
+            InitImeConfig();
+            REQUIRE_EQ(GetConfiguredFloatingToolbarItems().handwriting, enabled);
+            REQUIRE(GetConfiguredFloatingToolbarItems().settings);
+        }
+    }
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE(english_commit_with_space_defaults_and_round_trips)
+{
+    const auto root = MakeProfileRoot() / L"english-commit-space";
+    const auto data = root / L"metasequoiaime";
+    std::filesystem::create_directories(data);
+    {
+        ScopedConfigLocation location(root);
+        WriteText(data / L"config.toml", "[input]\nschema = \"quanpin\"\n");
+        InitImeConfig();
+        REQUIRE(GetConfiguredEnglishCommitWithSpace());
+        for (bool enabled : {false, true})
+        {
+            REQUIRE(SetConfiguredEnglishCommitWithSpace(enabled));
+            REQUIRE_EQ(GetConfiguredEnglishCommitWithSpace(), enabled);
+            InitImeConfig();
+            REQUIRE_EQ(GetConfiguredEnglishCommitWithSpace(), enabled);
+        }
+    }
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE(english_first_page_count_defaults_validates_and_round_trips)
 {
     namespace fs = std::filesystem;

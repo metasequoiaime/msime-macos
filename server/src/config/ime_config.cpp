@@ -90,6 +90,7 @@ bool g_wubi_mixed_pinyin = false;
 bool g_escape_keeps_selected_word = false;
 // 回车上屏英文时顺带写入英文词库。默认开启，保持原有行为。
 bool g_enter_learns_english_word = true;
+bool g_english_commit_with_space = true;
 // 五笔 z 键角色两态：off | wildcard。非法值回落 off（升级用户零变化）。
 std::string g_wubi_z_mode = "off";
 // 四码唯一自动上屏与顶字是两个独立开关，与混输、z 键角色都无关：前者决定第四键落下即上屏，
@@ -227,6 +228,10 @@ std::string g_candidate_window_layout = "vertical";
 bool g_candidate_window_follow_cursor = true;
 bool g_candidate_window_fit_content = false;
 bool g_candidate_window_single_line = false;
+bool g_candidate_window_fixed_width = false;
+double g_candidate_window_fixed_width_ratio = kCandidateWindowFixedWidthRatioDefault;
+bool g_candidate_window_fixed_height = false;
+double g_candidate_window_fixed_height_ratio = kCandidateWindowFixedHeightRatioDefault;
 std::string g_candidate_skin = "fluent";
 std::string g_candidate_window_preedit_style = "pinyin";
 bool g_candidate_fixed_badge = true;
@@ -545,6 +550,7 @@ bool LoadImeConfig()
         g_wubi_mixed_pinyin = tbl["input"]["wubi_mixed_pinyin"].value_or(false);
         g_escape_keeps_selected_word = tbl["input"]["escape_keeps_selected_word"].value_or(false);
         g_enter_learns_english_word = tbl["input"]["enter_learns_english_word"].value_or(true);
+        g_english_commit_with_space = tbl["input"]["english_commit_with_space"].value_or(true);
         const std::string z_mode = tbl["input"]["wubi_z_mode"].value_or(std::string("off"));
         g_wubi_z_mode = z_mode == "wildcard" ? "wildcard" : "off";
         g_wubi_four_code_auto_commit = tbl["input"]["wubi_four_code_auto_commit"].value_or(true);
@@ -636,6 +642,7 @@ bool LoadImeConfig()
         g_floating_toolbar_items.character_set = tbl["general"]["floating_toolbar_character_set"].value_or(true);
         g_floating_toolbar_items.emoji = tbl["general"]["floating_toolbar_emoji"].value_or(true);
         g_floating_toolbar_items.screen_keyboard = tbl["general"]["floating_toolbar_screen_keyboard"].value_or(false);
+        g_floating_toolbar_items.handwriting = tbl["general"]["floating_toolbar_handwriting"].value_or(false);
         g_floating_toolbar_items.settings = tbl["general"]["floating_toolbar_settings"].value_or(true);
         {
             const double scale = tbl["general"]["floating_toolbar_scale"].value_or(1.0);
@@ -835,6 +842,24 @@ bool LoadImeConfig()
         g_candidate_window_follow_cursor = tbl["appearance"]["candidate_window_follow_cursor"].value_or(true);
         g_candidate_window_fit_content = tbl["appearance"]["candidate_window_fit_content"].value_or(false);
         g_candidate_window_single_line = tbl["appearance"]["candidate_window_single_line"].value_or(false);
+        g_candidate_window_fixed_width = tbl["appearance"]["candidate_window_fixed_width"].value_or(false);
+        {
+            const double ratio = tbl["appearance"]["candidate_window_fixed_width_ratio"].value_or(
+                kCandidateWindowFixedWidthRatioDefault);
+            g_candidate_window_fixed_width_ratio =
+                ratio >= kCandidateWindowFixedWidthRatioMin && ratio <= kCandidateWindowFixedWidthRatioMax
+                    ? ratio
+                    : kCandidateWindowFixedWidthRatioDefault;
+        }
+        g_candidate_window_fixed_height = tbl["appearance"]["candidate_window_fixed_height"].value_or(false);
+        {
+            const double ratio = tbl["appearance"]["candidate_window_fixed_height_ratio"].value_or(
+                kCandidateWindowFixedHeightRatioDefault);
+            g_candidate_window_fixed_height_ratio =
+                ratio >= kCandidateWindowFixedHeightRatioMin && ratio <= kCandidateWindowFixedHeightRatioMax
+                    ? ratio
+                    : kCandidateWindowFixedHeightRatioDefault;
+        }
         const std::string skin = tbl["appearance"]["candidate_skin"].value_or(std::string("fluent"));
         g_candidate_skin = IsValidCandidateSkinId(skin) ? skin : "fluent";
         {

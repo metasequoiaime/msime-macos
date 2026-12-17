@@ -369,6 +369,8 @@ bool GetConfiguredEscapeKeepsSelectedWord();
 bool SetConfiguredEscapeKeepsSelectedWord(bool enabled);
 bool GetConfiguredEnterLearnsEnglishWord();
 bool SetConfiguredEnterLearnsEnglishWord(bool enabled);
+bool GetConfiguredEnglishCommitWithSpace();
+bool SetConfiguredEnglishCommitWithSpace(bool enabled);
 // 五笔 z 键角色："off" | "wildcard"。混输已拆成独立开关，这里只剩通配两态。
 const std::string &GetConfiguredWubiZMode();
 bool SetConfiguredWubiZMode(const std::string &mode);
@@ -530,6 +532,7 @@ struct FloatingToolbarItemsConfig
     bool character_set = true;
     bool emoji = true;
     bool screen_keyboard = false;
+    bool handwriting = false;
     bool settings = true;
 };
 const FloatingToolbarItemsConfig &GetConfiguredFloatingToolbarItems();
@@ -722,6 +725,26 @@ bool SetConfiguredCandidateWindowFitContent(bool enabled);
 // 横排强制单行：候选框最宽放开到当前屏幕宽度（默认半屏），超出才换行；竖排不受影响。
 bool GetConfiguredCandidateWindowSingleLine();
 bool SetConfiguredCandidateWindowSingleLine(bool enabled);
+// 横排固定宽度：候选框宽度始终是当前屏幕宽度的 ratio 倍，一行放不下的候选挪到下一页，
+// page_size 只作每页个数的上限。竖排不受影响。
+inline constexpr double kCandidateWindowFixedWidthRatioMin = 0.125;
+inline constexpr double kCandidateWindowFixedWidthRatioMax = 0.75;
+inline constexpr double kCandidateWindowFixedWidthRatioDefault = 0.25;
+bool GetConfiguredCandidateWindowFixedWidth();
+bool SetConfiguredCandidateWindowFixedWidth(bool enabled);
+double GetConfiguredCandidateWindowFixedWidthRatio();
+bool SetConfiguredCandidateWindowFixedWidthRatio(double ratio);
+// 横排且开了固定宽度：分页按界面量出的每页实际个数走。
+bool CandidateWindowFixedWidthActive();
+// 竖排固定高度：候选框高度始终是当前屏幕高度的 ratio 倍，候选少时下方留空，放不下的候选挪到下一页，
+// page_size 只作每页个数的上限。横排不受影响。
+inline constexpr double kCandidateWindowFixedHeightRatioMin = 0.125;
+inline constexpr double kCandidateWindowFixedHeightRatioMax = 0.75;
+inline constexpr double kCandidateWindowFixedHeightRatioDefault = 0.375;
+bool GetConfiguredCandidateWindowFixedHeight();
+bool SetConfiguredCandidateWindowFixedHeight(bool enabled);
+double GetConfiguredCandidateWindowFixedHeightRatio();
+bool SetConfiguredCandidateWindowFixedHeightRatio(double ratio);
 // 固定排位候选词徽标：总开关 + 样式枚举（"paperclip" | "pushpin" | "dot"）。
 bool GetConfiguredCandidateFixedBadge();
 bool SetConfiguredCandidateFixedBadge(bool enabled);

@@ -61,7 +61,13 @@ test "$(sqlite3 msime.db 'SELECT count(*) FROM wubixsj')" = 723832
 test "$(sqlite3 msime.db "SELECT weight FROM wubi98 WHERE value='保留九八'")" = 123
 test "$(sqlite3 msime.db "SELECT weight FROM wubi86 WHERE value='保留八六'")" = 456
 grep -q 'preserve-local-settings' config.toml
-/usr/bin/python3 -I -c 'from pathlib import Path; p=Path("config.toml"); p.write_text(p.read_text().replace("caret_state_indicator = false", "caret_state_indicator = true"))'
+/usr/bin/python3 -I - <<'PY'
+from pathlib import Path
+config = Path('config.toml')
+text = config.read_text().replace('caret_state_indicator = false', 'caret_state_indicator = true')
+assert 'floating_toolbar_handwriting = false' in text
+config.write_text(text.replace('floating_toolbar_handwriting = false', 'floating_toolbar_handwriting = true'))
+PY
 cd "$repo"
 output="$(mktemp -d "$build/preview-XXXXXX")"
 mkdir "$output/settings"
@@ -77,8 +83,14 @@ root = pathlib.Path(sys.argv[1])
 expected = ['candidate', 'candidate-helpcode', 'toolbar', 'menu', 'caret_state', 'msime-panel-emoji', 'msime-panel-handwriting',
             'msime-panel-keyboard', 'msime-voice-overlay-0', 'msime-voice-overlay-1']
 pages = list((root / 'settings').glob('*.png'))
-if len(pages) < 16:
-    raise SystemExit(f'Only {len(pages)} settings pages rendered')
+expected_pages = {
+    'input', 'appearance', 'helpcode', 'ai-settings', 'translation-settings', 'shortcut',
+    'dict', 'skin', 'voice', 'screenkb-settings', 'handwriting-settings', 'tools-settings',
+    'floating-toolbar', 'stats', 'advanced-settings', 'help-settings', 'about-settings', 'feedback-settings',
+}
+missing = expected_pages - {page.stem for page in pages}
+if missing:
+    raise SystemExit(f'Missing settings pages: {sorted(missing)}')
 for name in pages + [root / (stem + '.png') for stem in expected]:
     data = name.read_bytes()
     if data[:8] != b'\x89PNG\r\n\x1a\n' or min(struct.unpack('>II', data[16:24])) < 10:

@@ -409,9 +409,8 @@ struct AiPage : std::enable_shared_from_this<AiPage>
         mode = AiModeOf(stored);
         modeGroup->SetValue(mode);
         RefreshChoices();
-        // 生成式用 generate_provider 恢复上次选的服务商；它缺失或非法时退回 provider 本身。
-        const std::string remembered = m.GetString("ai_assistant.generate_provider");
-        provider = AiProviderForMode(mode, remembered.empty() ? stored : remembered);
+        // 当前服务商以 provider 为准。generate_provider 只用于从 Jev 切回生成式时恢复选择。
+        provider = AiProviderForMode(mode, stored);
         providerDropdown->SetValue(provider);
         ApplyProviderFields();
         limit->SetText(std::to_wstring(m.GetInt("ai_assistant.candidate_limit", 3)));
@@ -563,7 +562,8 @@ struct AiPage : std::enable_shared_from_this<AiPage>
 
     VisualPtr Build()
     {
-        PageBuilder page(L"AI 与云联想");
+        PageBuilder page(L"整句与云候选");
+        AddSentenceSection(page, context);
 
         // 状态区：总开关、当前配置摘要、数据去向。
         {

@@ -33,6 +33,7 @@ set(MSIME_SETTINGS_SOURCES
     settings/native/native_settings_theme.cpp
     settings/native/native_settings_window.cpp
     settings/native/native_page_about.cpp
+    settings/native/native_page_advanced.cpp
     settings/native/native_page_ai.cpp
     settings/native/native_page_appearance.cpp
     settings/native/native_page_dictionary.cpp

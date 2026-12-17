@@ -1628,6 +1628,11 @@ class Sidebar : public msimeui::Panel
         }
     }
 
+    RectF SelectedBounds() const
+    {
+        return items_[selected_]->GetBounds();
+    }
+
     SidebarSearch *Search()
     {
         return search_.get();
@@ -2664,8 +2669,13 @@ class SettingsWindowImpl : public HostServices
     {
         (void)fromHost;
         const auto &pages = Pages();
-        if (index >= pages.size() || index == current_)
+        if (index >= pages.size())
             return;
+        if (index == current_)
+        {
+            sidebarScroll_->ScrollIntoView(sidebar_->SelectedBounds());
+            return;
+        }
         current_ = index;
         highlight_->Stop();
         window_->GetScene()->ClearPopups(true);
@@ -2679,6 +2689,8 @@ class SettingsWindowImpl : public HostServices
         contentScroll_->SetScrollOffset(0.0f);
         window_->FocusVisual(nullptr);
         window_->Relayout();
+        // 搜索和外部入口可以直接跳到侧栏可视区域以外的页面。
+        sidebarScroll_->ScrollIntoView(sidebar_->SelectedBounds());
         window_->RefreshHover();
     }
 
@@ -2929,6 +2941,7 @@ class SettingsWindowImpl : public HostServices
             // without having to tab through the page that happens to be open.
             if (wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) && sidebar_)
             {
+                sidebarScroll_->ScrollIntoView(sidebar_->Search()->GetBounds());
                 sidebar_->Search()->Focus();
                 result = 0;
                 return true;

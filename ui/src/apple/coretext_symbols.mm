@@ -73,6 +73,7 @@ constexpr SymbolEntry kSymbols[] = {
     {0xED59, "character.bubble"},
     {0xED5F, "pencil.tip"},
     {0xEDA3, "eye"},
+    {0xEE56, "pencil.tip"},
     {0xEE65, "pencil.and.scribble"},
     {0xF4A9, "photo.on.rectangle"},
     {0xF4AA, "seal"},

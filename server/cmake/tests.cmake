@@ -54,7 +54,7 @@ if(BUILD_TESTING)
         test_chat_cancellation test_ai_provider_store test_ai_translation test_jev_candidates
         test_aliyun_mt test_custom_translation test_niutrans_translation test_translation_gloss
         test_default_config_credentials test_candidate_wubi_code_hint_policy
-        test_candidate_size_estimator test_serial_task_runner test_shuangpin_preedit_display test_network_proxy
+        test_candidate_layout_limits test_candidate_ui_state test_candidate_size_estimator test_serial_task_runner test_shuangpin_preedit_display test_network_proxy
         test_kaomoji_sql test_emoji_query test_kaomoji_query test_jianpin_query
         test_candidate_skin_catalog_bases test_candidate_skin_catalog_border_image_vertical
         test_candidate_skin_catalog_colors test_candidate_skin_catalog_images

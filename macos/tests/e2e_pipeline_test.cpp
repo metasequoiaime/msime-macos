@@ -358,6 +358,35 @@ int RunPipeline(bool checkReload)
         CHECK(!client.commits.empty() && client.commits.back() == L"你好");
         std::printf("space commit: %s\n", client.commits.empty() ? "" : U8(client.commits.back()).c_str());
 
+        // English candidate mode appends a space only for candidate selection, never raw Enter.
+        const auto toggleEnglishCandidates = [&] {
+            auto key = Key('E', L'E', true);
+            key.mods.ctrl = true;
+            CHECK(service.HandleKey(key));
+            key.kind = KeyInput::Kind::KeyUp;
+            service.HandleKey(key);
+            Settle(service);
+        };
+        toggleEnglishCandidates();
+        CHECK(GetConfiguredEnglishCommitWithSpace());
+        for (bool enabled : {true, false, true})
+        {
+            CHECK(SetConfiguredEnglishCommitWithSpace(enabled));
+            Type(service, "hello");
+            Settle(service);
+            const auto count = client.commits.size();
+            CHECK(enabled ? Press(service, VK_SPACE, L' ') : Press(service, '1', L'1'));
+            Settle(service);
+            CHECK(client.commits.size() == count + 1);
+            CHECK(!client.commits.empty() && client.commits.back() == (enabled ? L"hello " : L"hello"));
+        }
+        Type(service, "hello");
+        Settle(service);
+        CHECK(Press(service, VK_RETURN, L'\r'));
+        Settle(service);
+        CHECK(!client.commits.empty() && client.commits.back() == L"hello");
+        toggleEnglishCandidates();
+
         // 2. 数字选词
         Type(service, "shi");
         Settle(service);

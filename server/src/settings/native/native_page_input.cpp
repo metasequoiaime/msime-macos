@@ -1278,13 +1278,18 @@ ModelRow MakeModelRow(PageContext &context, const std::string &id, const std::ws
 // ---------------------------------------------------------------------------------
 struct InputPage
 {
-    PageContext *context = nullptr;
-
     // Input mode
     std::vector<std::shared_ptr<Hideable>> chineseSections;
-    std::shared_ptr<Hideable> japaneseSection;
+    // 只在中文模式且选中对应输入方案时显示的分区。
+    std::vector<std::shared_ptr<Hideable>> quanpinSections;
+    std::vector<std::shared_ptr<Hideable>> shuangpinSections;
+    std::vector<std::shared_ptr<Hideable>> wubiSections;
+    std::shared_ptr<Hideable> japaneseSection, japaneseFrequencySection;
+    std::string mode = "chinese";
+    std::string schema = "quanpin";
     std::shared_ptr<RadioGroup> modeGroup = std::make_shared<RadioGroup>();
     std::shared_ptr<RadioGroup> schemeGroup = std::make_shared<RadioGroup>();
+    std::shared_ptr<Hideable> zhuyinSchemeOption;
     std::shared_ptr<RadioGroup> japaneseGroup = std::make_shared<RadioGroup>();
     std::shared_ptr<Dropdown> shuangpin;
     std::shared_ptr<Label> shuangpinDirectory;
@@ -1304,6 +1309,28 @@ struct InputPage
     std::vector<std::shared_ptr<ToggleSwitch>> smartOptions;
     std::shared_ptr<Hideable> smartHint;
 
+    void SyncSections()
+    {
+        const bool japanese = mode == "japanese";
+        for (auto &section : chineseSections)
+            section->SetVisible(!japanese);
+        const auto show = [japanese, this](std::vector<std::shared_ptr<Hideable>> &sections, const char *id) {
+            for (auto &section : sections)
+                section->SetVisible(!japanese && schema == id);
+        };
+        show(quanpinSections, "quanpin");
+        show(shuangpinSections, "shuangpin");
+        show(wubiSections, "wubi");
+        if (zhuyinSchemeOption)
+            zhuyinSchemeOption->SetVisible(IsZhuyinDictionaryAvailable() || schema == "zhuyin");
+        japaneseSection->SetVisible(japanese);
+        japaneseFrequencySection->SetVisible(japanese);
+    }
+};
+
+struct TranslationPage
+{
+    PageContext *context = nullptr;
     // Translation
     std::string provider = "tencent";
     std::shared_ptr<ToggleSwitch> translationsToggle;
@@ -1318,23 +1345,7 @@ struct InputPage
     std::shared_ptr<Hideable> warningBox;
     std::unique_ptr<CredentialTest> credentialTest;
 
-    // Models
-    ModelRow lattice;
-    std::shared_ptr<ToggleSwitch> latticeToggle;
-    UINT_PTR latticePoll = 0;
-    bool latticeLinkShown = false;
-    std::string latticeUrl;
-    ModelRow neural;
-    std::shared_ptr<ToggleSwitch> neuralToggle;
-    UINT_PTR neuralPoll = 0;
-    bool neuralLinkShown = false;
-    std::string neuralUrl;
-    std::shared_ptr<Column> collocationList;
-    std::vector<ModelRow> collocationRows;
-    std::shared_ptr<ToggleSwitch> collocationToggle;
-    UINT_PTR collocationPoll = 0;
-
-    // 与「AI 与云联想」页共用同一份解析：分槽优先、单值键只在它就是当前服务商时作数，
+    // 与「整句与云候选」页共用同一份解析：分槽优先、单值键只在它就是当前服务商时作数，
     // 可用性判定与后端 AiTranslation::IsUsableConfig 同一口径。
     voice_fields::ActiveAiConfig AiState() const
     {
@@ -1374,7 +1385,7 @@ struct InputPage
             const voice_fields::ActiveAiConfig state = AiState();
             // 选择器模式下这里的 provider 已经解析成「生成式上次用的那家」，所以不再是 jev。
             // AI 联想总开关与这里无关，只要凭据齐就能用。
-            text = L"请先在「AI 与云联想」页面填写当前服务商的接口地址、模型和 Token（Ollama 不需要）";
+            text = L"请先在「整句与云候选」页面填写当前服务商的接口地址、模型和 Token（Ollama 不需要）";
             ok = state.usable;
         }
         else if (provider == "custom")
@@ -1427,14 +1438,25 @@ struct InputPage
         showPosBlock->SetDisabled(!enabled);
         singleSenseBlock->SetDisabled(!enabled);
     }
+};
 
-    void SyncMode(const std::string &mode)
-    {
-        const bool japanese = mode == "japanese";
-        for (auto &section : chineseSections)
-            section->SetVisible(!japanese);
-        japaneseSection->SetVisible(japanese);
-    }
+struct SentenceSection
+{
+    // Models
+    ModelRow lattice;
+    std::shared_ptr<ToggleSwitch> latticeToggle;
+    UINT_PTR latticePoll = 0;
+    bool latticeLinkShown = false;
+    std::string latticeUrl;
+    ModelRow neural;
+    std::shared_ptr<ToggleSwitch> neuralToggle;
+    UINT_PTR neuralPoll = 0;
+    bool neuralLinkShown = false;
+    std::string neuralUrl;
+    std::shared_ptr<Column> collocationList;
+    std::vector<ModelRow> collocationRows;
+    std::shared_ptr<ToggleSwitch> collocationToggle;
+    UINT_PTR collocationPoll = 0;
 };
 
 // Section card that can be hidden (`hidden` attribute) without leaving its margin behind.
@@ -1563,7 +1585,6 @@ VisualPtr ItemSetting(std::wstring title, std::wstring description, VisualPtr co
 VisualPtr BuildInputPage(PageContext &context)
 {
     auto state = std::make_shared<InputPage>();
-    state->context = &context;
     InputPage *s = state.get();
     SettingsModel *model = &context.model;
     HostServices *host = &context.host;
@@ -1575,12 +1596,12 @@ VisualPtr BuildInputPage(PageContext &context)
         auto japanese = s->modeGroup->Add(L"日文", "japanese");
         s->modeGroup->SetValue("chinese");
         s->modeGroup->SetOnChanged([s, model](const std::string &mode) {
-            s->SyncMode(mode);
+            s->mode = mode;
+            s->SyncSections();
             model->Update("input.mode", mode);
         });
         auto grid = std::make_shared<TwoColumns>(chinese, japanese);
-        page.AddSection(Col({MakeTitleBlock(L"输入模式", L"切换中文或日文输入，并保留各模式上次选择的方案"),
-                             WithMarginTop(grid, 12.0f)}));
+        page.AddSection(Col({MakeTitle(L"输入模式"), WithMarginTop(grid, 12.0f)}));
     }
 
     // ---- 输入方案 ----
@@ -1588,20 +1609,67 @@ VisualPtr BuildInputPage(PageContext &context)
         auto quanpin = s->schemeGroup->Add(L"全拼", "quanpin");
         auto shuangpin = s->schemeGroup->Add(L"双拼", "shuangpin");
         auto wubi = s->schemeGroup->Add(L"五笔", "wubi");
+        auto zhuyin = s->schemeGroup->Add(L"注音（大千）", "zhuyin");
         s->schemeGroup->SetValue("quanpin");
-        s->schemeGroup->SetOnChanged([model](const std::string &value) { model->Update("input.schema", value); });
+        s->schemeGroup->SetOnChanged([s, model](const std::string &value) {
+            s->schema = value;
+            s->SyncSections();
+            model->Update("input.schema", value);
+        });
+        s->zhuyinSchemeOption = std::make_shared<Hideable>(
+            Col({std::make_shared<Divider>(Divider::Kind::Option), zhuyin}, 8.0f), IsZhuyinDictionaryAvailable());
         // .input-option-content: margin-top 12px, gap 8px
         auto options = Col({quanpin, std::make_shared<Divider>(Divider::Kind::Option), shuangpin,
-                            std::make_shared<Divider>(Divider::Kind::Option), wubi},
+                            std::make_shared<Divider>(Divider::Kind::Option), wubi, s->zhuyinSchemeOption},
                            8.0f);
-        if (IsZhuyinDictionaryAvailable())
-        {
-            options->Add(std::make_shared<Divider>(Divider::Kind::Option));
-            options->Add(s->schemeGroup->Add(L"注音（大千标准键盘）", "zhuyin"));
-        }
         options->SetMargin({0.0f, 12.0f, 0.0f, 0.0f});
         s->chineseSections.push_back(AddHideableSection(page, Col({MakeTitle(L"输入方案"), options})));
     }
+
+    // ---- 候选词调频 ----
+    // 每个输入方案一块，跟在该方案自己的分区后面、只在选中它时显示。全拼与双拼查的是同一份拼音词库，
+    // 共用拼音的调频方式（frequency_adjustment.mode）；五笔用自己的（wubi_mode，默认关闭）。触发频次
+    // 与线性调频步长三个方案共用，同一个配置项在三块里各有一个控件，改一处另外两处跟着变。
+    // 触发频次只在调频开着时有用，线性调频步长只在线性调频下有用：两行随这一块自己的调频方式显隐，
+    // 连同各自上面的分隔线一起收起。
+    const auto frequencySection = [&context](std::wstring title, std::wstring description, const char *modePath) {
+        Dropdown::Options frequency;
+        frequency.minWidth = 110.0f;
+        frequency.menuMinWidth = 110.0f;
+        auto trigger = std::make_shared<Hideable>(
+            Col({std::make_shared<Divider>(Divider::Kind::Option),
+                 FrequencyRow(MakeSubTitle(L"触发频次"),
+                              BindDropdown(context, "frequency_adjustment.trigger_count", NumberOptions(1, 6),
+                                           frequency, ValueKind::Integer))}),
+            false);
+        auto step = std::make_shared<Hideable>(
+            Col({std::make_shared<Divider>(Divider::Kind::Option),
+                 FrequencyRow(MakeSubTitle(L"线性调频步长"),
+                              BindDropdown(context, "frequency_adjustment.linear_step", NumberOptions(1, 6), frequency,
+                                           ValueKind::Integer))}),
+            false);
+        const auto sync = [weakTrigger = std::weak_ptr<Hideable>(trigger),
+                           weakStep = std::weak_ptr<Hideable>(step)](const std::string &mode) {
+            if (auto box = weakTrigger.lock())
+                box->SetVisible(!mode.empty() && mode != "disabled");
+            if (auto box = weakStep.lock())
+                box->SetVisible(mode == "linear");
+        };
+        auto mode = BindDropdown(context, modePath,
+                                 Options({{"disabled", L"关闭"},
+                                          {"pin", L"一次置顶"},
+                                          {"halve", L"折半调频"},
+                                          {"linear", L"线性调频"},
+                                          {"promote", L"一次置前"}}),
+                                 frequency, ValueKind::String, sync);
+        context.OnConfig(
+            [sync, model = &context.model, path = std::string(modePath)]() { sync(model->GetString(path)); });
+        auto content = Col({FrequencyRow(MakeSubTitle(L"调频方式"), mode), trigger, step});
+        content->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
+        return Col({MakeTitleBlock(std::move(title), std::move(description)), content});
+    };
+    const std::wstring pinyinFrequencyNote =
+        L"选中非首选的候选后怎样调整它的位置；全拼与双拼共用同一种调频方式，触发频次与线性调频步长由各方案共用";
 
     // ---- 双拼方案 ----
     {
@@ -1610,7 +1678,7 @@ VisualPtr BuildInputPage(PageContext &context)
         settings.minWidth = 110.0f;
         settings.menuMinWidth = 110.0f;
         s->shuangpin = BindDropdown(context, "input.shuangpin_schema", BuiltinShuangpin(), settings);
-        s->chineseSections.push_back(AddHideableSection(page, MakeRow(L"双拼方案", L"", s->shuangpin)));
+        s->shuangpinSections.push_back(AddHideableSection(page, MakeRow(L"双拼方案", L"", s->shuangpin), false));
     }
 
     // ---- 自定义双拼 ----
@@ -1657,8 +1725,12 @@ VisualPtr BuildInputPage(PageContext &context)
         row->SetAlign(Row::Align::Start);
         row->Add(left, 1.0f);
         row->Add(actions);
-        s->chineseSections.push_back(AddHideableSection(page, row));
+        s->shuangpinSections.push_back(AddHideableSection(page, row, false));
     }
+
+    // ---- 双拼候选词调频 ----
+    s->shuangpinSections.push_back(AddHideableSection(
+        page, frequencySection(L"双拼候选词调频", pinyinFrequencyNote, "frequency_adjustment.mode"), false));
 
     // ---- 五笔方案 ----
     {
@@ -1666,7 +1738,8 @@ VisualPtr BuildInputPage(PageContext &context)
         settings.paddingLeft = 9.0f;
         settings.minWidth = 110.0f;
         settings.menuMinWidth = 110.0f;
-        auto scheme = BindDropdown(context, "input.wubi_schema",
+        auto scheme = BindDropdown(
+            context, "input.wubi_schema",
             Options({{"wubi86", L"86 五笔"}, {"wubi98", L"98 五笔"}, {"wubixsj", L"新世纪五笔"}}), settings);
         // z 键只剩通配两态，配置值仍是字符串 off | wildcard。
         auto zMode = std::make_shared<ToggleSwitch>(false);
@@ -1676,16 +1749,14 @@ VisualPtr BuildInputPage(PageContext &context)
             if (auto toggle = weakZ.lock())
                 toggle->SetChecked(model->GetString("input.wubi_z_mode") == "wildcard");
         });
-        s->chineseSections.push_back(AddHideableSection(
+        s->wubiSections.push_back(AddHideableSection(
             page,
             Col({MakeRow(L"五笔方案", L"", scheme),
-                 MakeRow(L"五笔调频方式", L"独立于拼音调频，触发频次和步长与拼音共用",
-                         BindDropdown(context, "frequency_adjustment.wubi_mode",
-                                      Options({{"disabled", L"关闭"}, {"pin", L"一次置顶"}, {"halve", L"折半调频"},
-                                               {"linear", L"线性调频"}, {"promote", L"一次置前"}}), settings)),
                  ItemSetting(L"拼音混输", L"同一串字母同时给五笔码表和全拼，五笔候选在前",
                              Toggle(context, "input.wubi_mixed_pinyin"), true, false),
-                 ItemSetting(L"拼音候选显示五笔码", L"开启拼音混输后，在拼音候选旁显示对应的五笔全码，方便记忆",
+                 ItemSetting(L"拼音候选显示五笔码",
+                             L"混输时在拼音打出的候选后显示该词的五笔全码（如「中 khk」），边打拼音边看五笔怎么敲；"
+                             L"只改候选窗显示，不影响排序与上屏",
                              Toggle(context, "input.wubi_code_hint"), false, false),
                  ItemSetting(L"z 键通配", L"开启后 z 可匹配码表中该位置的任意字母（含首位），常用于首码不确定时起头",
                              zMode, false, false),
@@ -1695,8 +1766,18 @@ VisualPtr BuildInputPage(PageContext &context)
                  ItemSetting(L"第五码将首选上屏",
                              L"完整四码后再敲字母时上屏首选，并把该字母留作下一组合开头；关闭只在拼音混输开启时生效，"
                              L"这个字母并入混输串；混输关闭时仍按顶字上屏，不会丢字",
-                             Toggle(context, "input.wubi_fifth_code_top_commit"), false, true)})));
+                             Toggle(context, "input.wubi_fifth_code_top_commit"), false, true)}),
+            false));
     }
+
+    // ---- 五笔候选词调频 ----
+    s->wubiSections.push_back(AddHideableSection(
+        page,
+        frequencySection(L"五笔候选词调频",
+                         L"选中非首选的五笔候选后怎样调整码表顺序；默认关闭，保持固定码序便于盲打。拼音混输追加的"
+                         L"拼音候选按全拼、双拼的调频方式；触发频次与线性调频步长由各方案共用",
+                         "frequency_adjustment.wubi_mode"),
+        false));
 
     // ---- 日语方案 ----
     {
@@ -1708,22 +1789,18 @@ VisualPtr BuildInputPage(PageContext &context)
         });
         auto options = Col({romaji}, 8.0f);
         options->SetMargin({0.0f, 12.0f, 0.0f, 0.0f});
-        Dropdown::Options frequency;
-        frequency.minWidth = 110.0f;
-        auto ranking = BindDropdown(context, "frequency_adjustment.japanese_mode",
-                                    Options({{"disabled", L"关闭"}, {"pin", L"一次置顶"}, {"halve", L"折半调频"},
-                                             {"linear", L"线性调频"}, {"promote", L"一次置前"}}), frequency);
-        s->japaneseSection = AddHideableSection(page,
-            Col({MakeTitle(L"日语方案"), options,
-                 Description(L"直接输入罗马音，提供平假名、片假名及日语词库候选", 10.0f),
-                 MakeRow(L"日语调频方式", L"按假名读音学习，触发频次和步长与拼音共用", ranking)}), false);
+        s->japaneseSection = AddHideableSection(page, Col({MakeTitle(L"日语方案"), options}), false);
+        s->japaneseFrequencySection = AddHideableSection(
+            page, frequencySection(L"日语候选词调频", L"", "frequency_adjustment.japanese_mode"), false);
     }
 
     // ---- 输入纠错 ----
-    page.AddSection(
-        Col({MakeTitleBlock(
-                 L"输入纠错",
-                 L"全拼输错时按误键类型给出纠正候选，默认关闭；开启后预编辑始终显示原始输入，纠正结果仅出现在候选中"),
+    // 与模糊音同一种折叠标题，默认收起；它没有总开关，五个开关都在展开的内容里。
+    {
+        auto details = Col(
+            {Description(
+                 L"全拼输错时按误键类型给出纠正候选，默认关闭；开启后预编辑始终显示原始输入，纠正结果仅出现在候选中",
+                 0.0f),
              ItemSetting(L"乱序纠错", L"相邻字母顺序打错时纠正，如 sahng → shang（上）；默认关闭",
                          Toggle(context, "quanpin.autocorrect_transposition"), true, false),
              ItemSetting(L"邻键纠错", L"误触相邻按键时纠正，如 shabg → shang（上）；默认关闭",
@@ -1733,7 +1810,10 @@ VisualPtr BuildInputPage(PageContext &context)
              ItemSetting(L"多字纠错", L"多敲一个相邻按键时纠正，如 sjhang → shang（上）；默认关闭",
                          Toggle(context, "quanpin.autocorrect_insertion"), false, false),
              ItemSetting(L"显示纠错标记", L"纠错得到的候选末尾显示 * 号，便于和正常候选区分；不影响上屏文字",
-                         Toggle(context, "quanpin.autocorrect_marker"), false, true)}));
+                         Toggle(context, "quanpin.autocorrect_marker"), false, true)});
+        auto section = MakeToggleSection(L"输入纠错", details);
+        s->quanpinSections.push_back(AddHideableSection(page, Col({section.expander, section.details})));
+    }
 
     // ---- 模糊音 ----
     {
@@ -1756,13 +1836,194 @@ VisualPtr BuildInputPage(PageContext &context)
         auto finalList = OptionList(finals);
         s->fuzzyRules = {std::make_shared<Dimmable>(initialList), std::make_shared<Dimmable>(finalList)};
         s->fuzzyHint = std::make_shared<Hideable>(DisabledHint(), false);
-        auto details =
-            Col({Description(L"开启后两个读音互相匹配，如输入 zhang 也可命中 zang 开头的词；全拼与双拼均生效", 0.0f),
-                 Padded(MakeSubTitle(L"声母"), {0.0f, 2.0f, 0.0f, 2.0f}), s->fuzzyRules[0],
-                 Padded(MakeSubTitle(L"韵母"), {0.0f, 2.0f, 0.0f, 2.0f}), s->fuzzyRules[1], s->fuzzyHint});
+        auto details = Col({Description(L"开启后两个读音互相匹配，如输入 zhang 也可命中 zang "
+                                        L"开头的词；全拼与双拼均生效。每页首个模糊音候选只在读音不同的字后显示正确拼写",
+                                        0.0f),
+                            Padded(MakeSubTitle(L"声母"), {0.0f, 2.0f, 0.0f, 2.0f}), s->fuzzyRules[0],
+                            Padded(MakeSubTitle(L"韵母"), {0.0f, 2.0f, 0.0f, 2.0f}), s->fuzzyRules[1], s->fuzzyHint});
         auto section = MakeToggleSection(L"模糊音", details);
+        s->quanpinSections.push_back(
+            AddHideableSection(page, Col({std::make_shared<SettingRow>(section.expander, master), section.details})));
+    }
+
+    // ---- 全拼候选词调频 ----
+    s->quanpinSections.push_back(AddHideableSection(
+        page, frequencySection(L"全拼候选词调频", pinyinFrequencyNote, "frequency_adjustment.mode")));
+
+    // ---- 以词定字 ----
+    {
+        s->wordKeysBrackets = PaddedRadio(s->wordKeys->Add(L"[ / ]", "brackets"));
+        s->wordKeysMinusEqual = PaddedRadio(s->wordKeys->Add(L"- / =", "minus_equal"));
+        s->wordKeys->SetValue("brackets");
+        s->wordKeysMinusEqual->SetDisabled(true);
+        s->wordKeys->SetOnChanged(
+            [model](const std::string &value) { model->Update("input.word_to_character_keys", value); });
+        auto keys = std::make_shared<TopRuled>(
+            Col({MakeSubTitle(L"以词定字快捷键"), OptionList({s->wordKeysBrackets, s->wordKeysMinusEqual})}), 16.0f);
+        keys->SetMargin({0.0f, 18.0f, 0.0f, 0.0f});
+        page.AddSection(Col({MakeRow(L"以词定字", L"开启后，按所选键组的左键上屏高亮候选的首个汉字，右键上屏末个汉字",
+                                     Toggle(context, "input.word_to_character")),
+                             keys}));
+    }
+
+    page.AddSection(MakeRow(L"Esc 保留已选词",
+                            L"造词时按 Esc 只清除还没选的拼音、保留已选的词，再按一次 Esc 整体取消（小狼毫风格）",
+                            Toggle(context, "input.escape_keeps_selected_word")));
+    page.AddSection(MakeRow(L"回车上屏英文时入库",
+                            L"按回车上屏输入的英文时，把这个单词写入英文词库，之后可作为候选出现",
+                            Toggle(context, "input.enter_learns_english_word")));
+
+    // ---- 固定标点 ----
+    {
+        auto follow = PaddedRadio(s->punctuationLock->Add(L"跟随中英文状态", "follow"));
+        auto chinese = PaddedRadio(s->punctuationLock->Add(L"始终使用中文标点", "chinese"));
+        auto english = PaddedRadio(s->punctuationLock->Add(L"始终使用英文标点", "english"));
+        s->punctuationLock->SetValue("follow");
+        s->punctuationLock->SetOnChanged(
+            [model](const std::string &value) { model->Update("input.punctuation_lock", value); });
+        page.AddSection(Col({MakeTitle(L"固定标点"), Description(L"切换中英文时的标点形态，三者互斥"),
+                             OptionList({follow, chinese, english})}));
+    }
+
+    // ---- 顿号自定义 ----
+    {
+        std::vector<VisualPtr> keys;
+        for (auto &check : AtLeastOneChecks(context, {{L"\\ 反斜杠", "input.enumeration_comma_backslash"},
+                                                      {L"/ 斜杠", "input.enumeration_comma_slash"}}))
+            keys.push_back(check);
+        page.AddSection(Col({MakeTitle(L"顿号自定义"),
+                             Description(L"中文标点状态下用哪些键输出顿号「、」，至少保留一个；未勾选的键按原样输出"),
+                             OptionList(keys)}));
+    }
+
+    // ---- 智能标点 ----
+    {
+        auto master = BindToggle(context, "input.smart_punctuation");
+        auto option = [s, &context](const char *path) {
+            auto toggle = BindToggle(context, path);
+            s->smartOptions.push_back(toggle);
+            return toggle;
+        };
+        s->smartHint = std::make_shared<Hideable>(DisabledHint(), false);
+        auto details = Col({Description(L"中文标点模式下的标点自动转换", 0.0f),
+                            DetailsRow(L"中文标点后按空格转换",
+                                       L"。，！？；：、 以及单独出现的 “ ” 【 】 《 》 （ ） 转为对应英文标点",
+                                       option("input.smart_punctuation_space_convert")),
+                            DetailsRow(L"同键转回中文", L"转换或直出的英文标点，2 秒内再按同一标点键转回中文",
+                                       option("input.smart_punctuation_repeat_to_chinese")),
+                            DetailsRow(L"数字后直出", L"数字后输入 , . : 直接输出英文标点（如 3.14）",
+                                       option("input.smart_punctuation_direct_digit")),
+                            DetailsRow(L"字母后直出", L"字母后输入 , . : 直接输出英文标点",
+                                       option("input.smart_punctuation_direct_letter")),
+                            s->smartHint});
+        auto section = MakeToggleSection(L"智能标点", details);
         page.AddSection(Col({std::make_shared<SettingRow>(section.expander, master), section.details}));
     }
+
+    page.AddSection(MakeRow(L"成对标点自动补全", L"输入左侧符号时自动补全右侧符号，并将光标置于中间",
+                            Toggle(context, "input.paired_punctuation")));
+    page.AddSection(MakeRow(
+        L"默认中英文", L"",
+        BindDropdown(context, "input.default_ime_mode", Options({{"chinese", L"中文"}, {"english", L"英文"}}))));
+    page.AddSection(MakeRow(
+        L"中英文状态", L"",
+        BindDropdown(context, "input.ime_mode_scope", Options({{"app", L"按应用记忆"}, {"global", L"全局统一"}}))));
+    page.AddSection(MakeRow(
+        L"简繁输入", L"",
+        BindDropdown(context, "input.character_set", Options({{"simplified", L"简体"}, {"traditional", L"繁体"}}))));
+
+    // ---- Snapshot -> page (config-sync.ts) ----
+    context.OnConfig([s, state, model, host]() {
+        (void)state;
+        const std::string mode = model->GetString("input.mode") == "japanese" ? "japanese" : "chinese";
+        s->modeGroup->SetValue(mode);
+        s->mode = mode;
+        const std::string schema = model->GetString("input.schema");
+        if (schema == "quanpin" || schema == "shuangpin" || schema == "wubi" || schema == "zhuyin")
+        {
+            s->schemeGroup->SetValue(schema);
+            s->schema = schema;
+        }
+        s->japaneseGroup->SetValue("romaji");
+        s->SyncSections();
+
+        // Custom shuangpin schemas follow the built-in ones; broken ones are listed greyed out.
+        if (const Json *schemas = model->Find("input.custom_shuangpin_schemas"); schemas && schemas->is_array())
+        {
+            std::vector<DropdownOption> options = BuiltinShuangpin();
+            size_t broken = 0;
+            size_t count = 0;
+            for (const Json &entry : *schemas)
+            {
+                if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_string() ||
+                    !entry.contains("name") || !entry["name"].is_string())
+                    continue;
+                ++count;
+                const bool error = !entry.value("error", std::string()).empty();
+                broken += error ? 1 : 0;
+                options.push_back({Widen(entry["name"].get<std::string>()), entry["id"].get<std::string>(), error, {}});
+            }
+            if (options.size() != s->shuangpin->GetOptions().size() || count > 0)
+            {
+                s->shuangpin->SetOptions(std::move(options));
+                s->shuangpin->SetValue(model->GetString("input.shuangpin_schema"));
+            }
+            if (s->shuangpinRefreshPending)
+            {
+                s->shuangpinRefreshPending = false;
+                PageTimers::Stop(s->shuangpinRefreshTimer);
+                if (count == 0)
+                    host->ShowToast(L"刷新成功，文件夹里还没有自定义双拼方案", true);
+                else if (broken > 0)
+                    host->ShowToast(L"找到 " + std::to_wstring(count) + L" 个自定义方案，其中 " +
+                                        std::to_wstring(broken) + L" 个有错误，悬停在灰色方案上可查看原因",
+                                    false);
+                else
+                    host->ShowToast(L"刷新成功，找到 " + std::to_wstring(count) + L" 个自定义方案", true);
+            }
+        }
+        if (const Json *directory = model->Find("input.custom_shuangpin_directory");
+            directory && directory->is_string())
+        {
+            s->shuangpinDirectory->SetText(L"文件夹：" + Widen(directory->get<std::string>()));
+            s->shuangpinDirectoryBox->SetVisible(true);
+        }
+
+        // 以词定字: a key pair that pages candidates cannot also pick characters.
+        if (const Json *paging = model->Find("general.paging_brackets"); paging && paging->is_boolean())
+            s->wordKeysBrackets->SetDisabled(paging->get<bool>());
+        if (const Json *paging = model->Find("general.paging_minus_equal"); paging && paging->is_boolean())
+            s->wordKeysMinusEqual->SetDisabled(paging->get<bool>());
+        if (const Json *keys = model->Find("input.word_to_character_keys"); keys && keys->is_string())
+            s->wordKeys->SetValue(keys->get<std::string>());
+        const std::string lock = model->GetString("input.punctuation_lock");
+        if (lock == "follow" || lock == "chinese" || lock == "english")
+            s->punctuationLock->SetValue(lock);
+
+        if (const Json *smart = model->Find("input.smart_punctuation"); smart && smart->is_boolean())
+        {
+            for (auto &toggle : s->smartOptions)
+                toggle->SetDisabled(!smart->get<bool>());
+            s->smartHint->SetVisible(!smart->get<bool>());
+        }
+        if (const Json *fuzzy = model->Find("input.fuzzy_pinyin"); fuzzy && fuzzy->is_boolean())
+        {
+            for (auto &rules : s->fuzzyRules)
+                rules->SetDisabled(!fuzzy->get<bool>());
+            s->fuzzyHint->SetVisible(!fuzzy->get<bool>());
+        }
+    });
+
+    return page.Build();
+}
+
+VisualPtr BuildTranslationPage(PageContext &context)
+{
+    auto state = std::make_shared<TranslationPage>();
+    state->context = &context;
+    TranslationPage *s = state.get();
+    SettingsModel *model = &context.model;
+    PageBuilder page(L"翻译与英文候选");
 
     // ---- 候选词翻译 ----
     {
@@ -1852,7 +2113,7 @@ VisualPtr BuildInputPage(PageContext &context)
                                              true}}))});
         s->aiSummary = std::make_shared<ApiField>(L"当前服务商与模型", L"未配置", false, true);
         auto ai = Col({heading(L"复用 AI 辅助配置",
-                               L"使用「AI 与云联想」页生成式服务商的接口地址、Token 与模型，无需在此重复填写。"
+                               L"使用「整句与云候选」页生成式服务商的接口地址、Token 与模型，无需在此重复填写。"
                                L"那边选了「从候选里挑」也照样能用，翻译会用生成式那一家。"
                                L"不依赖「启用 AI 联想」开关，凭据填好就能用于翻译。"),
                        blockInput(grid({{s->aiSummary, true}}))});
@@ -1909,87 +2170,42 @@ VisualPtr BuildInputPage(PageContext &context)
         s->translationsToggle = master;
     }
 
-    // ---- 以词定字 ----
-    {
-        s->wordKeysBrackets = PaddedRadio(s->wordKeys->Add(L"[ / ]", "brackets"));
-        s->wordKeysMinusEqual = PaddedRadio(s->wordKeys->Add(L"- / =", "minus_equal"));
-        s->wordKeys->SetValue("brackets");
-        s->wordKeysMinusEqual->SetDisabled(true);
-        s->wordKeys->SetOnChanged(
-            [model](const std::string &value) { model->Update("input.word_to_character_keys", value); });
-        auto keys = std::make_shared<TopRuled>(
-            Col({MakeSubTitle(L"以词定字快捷键"), OptionList({s->wordKeysBrackets, s->wordKeysMinusEqual})}), 16.0f);
-        keys->SetMargin({0.0f, 18.0f, 0.0f, 0.0f});
-        page.AddSection(Col({MakeRow(L"以词定字", L"开启后，按所选键组的左键上屏高亮候选的首个汉字，右键上屏末个汉字",
-                                     Toggle(context, "input.word_to_character")),
-                             keys}));
-    }
+    page.AddSection(MakeRow(L"英文上屏后自动补空格",
+                            L"英文候选模式下用空格、数字键或鼠标上屏英文单词后自动补一个空格；回车与标点上屏不补",
+                            Toggle(context, "input.english_commit_with_space")));
 
-    page.AddSection(MakeRow(L"Esc 保留已选词",
-                            L"造词时按 Esc 只清除还没选的拼音、保留已选的词，再按一次 Esc 整体取消（小狼毫风格）",
-                            Toggle(context, "input.escape_keeps_selected_word")));
-    page.AddSection(MakeRow(L"回车上屏英文时入库",
-                            L"按回车上屏输入的英文时，把这个单词写入英文词库，之后可作为候选出现",
-                            Toggle(context, "input.enter_learns_english_word")));
+    context.OnConfig([state, model]() {
+        TranslationPage *s = state.get();
+        if (const Json *translations = model->Find("general.candidate_translations");
+            translations && translations->is_boolean())
+        {
+            s->translationsToggle->SetChecked(translations->get<bool>());
+            s->SetTranslationsEnabled(translations->get<bool>());
+        }
+        const std::string provider = model->GetString("translation.provider");
+        s->provider = provider == "aliyun" || provider == "niutrans" || provider == "custom" || provider == "ai"
+                          ? provider
+                          : "tencent";
+        s->fields["tencentTmtSecretId"]->SetText(Widen(model->GetString("tencent_tmt.secret_id")));
+        s->fields["tencentTmtSecretKey"]->SetText(Widen(model->GetString("tencent_tmt.secret_key")));
+        s->fields["aliyunAccessKeyId"]->SetText(Widen(model->GetString("aliyun_mt.secret_id")));
+        s->fields["aliyunAccessKeySecret"]->SetText(Widen(model->GetString("aliyun_mt.secret_key")));
+        s->fields["niutransAppId"]->SetText(Widen(model->GetString("niutrans.app_id")));
+        s->fields["niutransApiKey"]->SetText(Widen(model->GetString("niutrans.apikey")));
+        s->fields["customTranslationEndpoint"]->SetText(Widen(model->GetString("custom_translation.endpoint")));
+        s->fields["customTranslationApiKey"]->SetText(Widen(model->GetString("custom_translation.api_key")));
+        s->SyncProviderView();
+    });
 
-    // ---- 固定标点 ----
-    {
-        auto follow = PaddedRadio(s->punctuationLock->Add(L"跟随中英文状态", "follow"));
-        auto chinese = PaddedRadio(s->punctuationLock->Add(L"始终使用中文标点", "chinese"));
-        auto english = PaddedRadio(s->punctuationLock->Add(L"始终使用英文标点", "english"));
-        s->punctuationLock->SetValue("follow");
-        s->punctuationLock->SetOnChanged(
-            [model](const std::string &value) { model->Update("input.punctuation_lock", value); });
-        page.AddSection(Col({MakeTitle(L"固定标点"), Description(L"切换中英文时的标点形态，三者互斥"),
-                             OptionList({follow, chinese, english})}));
-    }
+    return page.Build();
+}
 
-    // ---- 顿号自定义 ----
-    {
-        std::vector<VisualPtr> keys;
-        for (auto &check : AtLeastOneChecks(context, {{L"\\ 反斜杠", "input.enumeration_comma_backslash"},
-                                                      {L"/ 斜杠", "input.enumeration_comma_slash"}}))
-            keys.push_back(check);
-        page.AddSection(Col({MakeTitle(L"顿号自定义"),
-                             Description(L"中文标点状态下用哪些键输出顿号「、」，至少保留一个；未勾选的键按原样输出"),
-                             OptionList(keys)}));
-    }
-
-    // ---- 智能标点 ----
-    {
-        auto master = BindToggle(context, "input.smart_punctuation");
-        auto option = [s, &context](const char *path) {
-            auto toggle = BindToggle(context, path);
-            s->smartOptions.push_back(toggle);
-            return toggle;
-        };
-        s->smartHint = std::make_shared<Hideable>(DisabledHint(), false);
-        auto details = Col({Description(L"中文标点模式下的标点自动转换", 0.0f),
-                            DetailsRow(L"中文标点后按空格转换",
-                                       L"。，！？；：、 以及单独出现的 “ ” 【 】 《 》 （ ） 转为对应英文标点",
-                                       option("input.smart_punctuation_space_convert")),
-                            DetailsRow(L"同键转回中文", L"转换或直出的英文标点，2 秒内再按同一标点键转回中文",
-                                       option("input.smart_punctuation_repeat_to_chinese")),
-                            DetailsRow(L"数字后直出", L"数字后输入 , . : 直接输出英文标点（如 3.14）",
-                                       option("input.smart_punctuation_direct_digit")),
-                            DetailsRow(L"字母后直出", L"字母后输入 , . : 直接输出英文标点",
-                                       option("input.smart_punctuation_direct_letter")),
-                            s->smartHint});
-        auto section = MakeToggleSection(L"智能标点", details);
-        page.AddSection(Col({std::make_shared<SettingRow>(section.expander, master), section.details}));
-    }
-
-    page.AddSection(MakeRow(L"成对标点自动补全", L"输入左侧符号时自动补全右侧符号，并将光标置于中间",
-                            Toggle(context, "input.paired_punctuation")));
-    page.AddSection(MakeRow(
-        L"默认中英文", L"",
-        BindDropdown(context, "input.default_ime_mode", Options({{"chinese", L"中文"}, {"english", L"英文"}}))));
-    page.AddSection(MakeRow(
-        L"中英文状态", L"",
-        BindDropdown(context, "input.ime_mode_scope", Options({{"app", L"按应用记忆"}, {"global", L"全局统一"}}))));
-    page.AddSection(MakeRow(
-        L"简繁输入", L"",
-        BindDropdown(context, "input.character_set", Options({{"simplified", L"简体"}, {"traditional", L"繁体"}}))));
+void AddSentenceSection(PageBuilder &page, PageContext &context)
+{
+    auto state = std::make_shared<SentenceSection>();
+    SentenceSection *s = state.get();
+    SettingsModel *model = &context.model;
+    HostServices *host = &context.host;
 
     // ---- 整句候选 ----
     {
@@ -2014,7 +2230,7 @@ VisualPtr BuildInputPage(PageContext &context)
             L"Trigram 模型下载",
             L"三元语言模型不随安装包分发，下载后才能开启上面的 Trigram 整句开关，可随时删除；神经网络整句也会用它"
             L"给备选句打分。应用内下载较慢时，可点「浏览器下载」用浏览器下好，再点「导入」选中该 sc.lm 文件；"
-            L"也可以在「帮助」页设置网络代理",
+            L"也可以在「高级」页设置网络代理",
             s->lattice);
         s->latticeToggle = BindToggle(context, "association.sentence_wordlattice");
 
@@ -2024,7 +2240,7 @@ VisualPtr BuildInputPage(PageContext &context)
             downloadSection(L"神经网络模型（效果优先）下载",
                             L"效果优先模型不随安装包分发，下载后才能开启上面的整句开关，可随时删除。"
                             L"应用内下载较慢时，可点「浏览器下载」用浏览器下好，再点「导入」选中该 .safetensors 文件；"
-                            L"也可以在「帮助」页设置网络代理",
+                            L"也可以在「高级」页设置网络代理",
                             s->neural);
         s->neuralToggle = BindToggle(context, "association.sentence_neural_desktop");
 
@@ -2035,7 +2251,7 @@ VisualPtr BuildInputPage(PageContext &context)
                  MakeDescription(
                      L"内置目录里的模型包各自下载、状态独立，激活其中一个用于整句加成；默认未选择任何模型"
                      L"（整句加成保持关闭），下载后单选激活，可随时切换或删除。应用内下载较慢时，可点「浏览器下载」"
-                     L"用浏览器下好，再点「导入」选中该 .gram 文件；也可以在「帮助」页设置网络代理"),
+                     L"用浏览器下好，再点「导入」选中该 .gram 文件；也可以在「高级」页设置网络代理"),
                  s->collocationList});
         collocationBlock->SetMargin({0.0f, 0.0f, 10.0f, 0.0f});
         s->collocationToggle = BindToggle(context, "association.sentence_collocation_enabled");
@@ -2084,134 +2300,15 @@ VisualPtr BuildInputPage(PageContext &context)
                  SubBlock(L"云候选",
                           L"联网，把当前的全拼（双拼会先还原成全拼，日文输入时是罗马字）发送到 Google 的 inputtools "
                           L"服务换取一个候选。对方会收到拼音、你的 IP 地址和请求元数据，不会收到已上屏的文字、"
-                          L"词库或设置。默认开启，无需账号；需要走代理时在「帮助」页设置，详见 PRIVACY.md"),
+                          L"词库或设置。默认开启，无需账号；需要走代理时在「高级」页设置，详见 PRIVACY.md"),
                  Toggle(context, "general.cloud_candidates"))});
         content->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
         page.AddSection(
             Col({MakeTitleBlock(L"整句与云候选", L"输入多个拼音音节时，额外提供整句或云端给出的候选"), content}));
     }
 
-    // ---- 拼音方案调频 ----
-    {
-        Dropdown::Options frequency;
-        frequency.minWidth = 110.0f;
-        frequency.menuMinWidth = 110.0f;
-        auto content = Col({FrequencyRow(MakeSubTitle(L"调频方式"), BindDropdown(context, "frequency_adjustment.mode",
-                                                                                 Options({{"disabled", L"关闭"},
-                                                                                          {"pin", L"一次置顶"},
-                                                                                          {"halve", L"折半调频"},
-                                                                                          {"linear", L"线性调频"},
-                                                                                          {"promote", L"一次置前"}}),
-                                                                                 frequency)),
-                            std::make_shared<Divider>(Divider::Kind::Option),
-                            FrequencyRow(MakeSubTitle(L"触发频次(第几次上屏触发)"),
-                                         BindDropdown(context, "frequency_adjustment.trigger_count",
-                                                      NumberOptions(1, 6), frequency, ValueKind::Integer)),
-                            std::make_shared<Divider>(Divider::Kind::Option),
-                            FrequencyRow(MakeSubTitle(L"线性调频步长"),
-                                         BindDropdown(context, "frequency_adjustment.linear_step", NumberOptions(1, 6),
-                                                      frequency, ValueKind::Integer))});
-        content->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
-        page.AddSection(Col({MakeTitle(L"拼音方案调频"), content}));
-    }
-
-    // ---- Snapshot -> page (config-sync.ts) ----
-    context.OnConfig([s, state, model, host, &context]() {
-        (void)state;
-        const std::string mode = model->GetString("input.mode") == "japanese" ? "japanese" : "chinese";
-        s->modeGroup->SetValue(mode);
-        s->SyncMode(mode);
-        const std::string schema = model->GetString("input.schema");
-        if (schema == "quanpin" || schema == "shuangpin" || schema == "wubi" || schema == "zhuyin")
-            s->schemeGroup->SetValue(schema);
-        s->japaneseGroup->SetValue("romaji");
-
-        // Custom shuangpin schemas follow the built-in ones; broken ones are listed greyed out.
-        if (const Json *schemas = model->Find("input.custom_shuangpin_schemas"); schemas && schemas->is_array())
-        {
-            std::vector<DropdownOption> options = BuiltinShuangpin();
-            size_t broken = 0;
-            size_t count = 0;
-            for (const Json &entry : *schemas)
-            {
-                if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_string() ||
-                    !entry.contains("name") || !entry["name"].is_string())
-                    continue;
-                ++count;
-                const bool error = !entry.value("error", std::string()).empty();
-                broken += error ? 1 : 0;
-                options.push_back({Widen(entry["name"].get<std::string>()), entry["id"].get<std::string>(), error, {}});
-            }
-            if (options.size() != s->shuangpin->GetOptions().size() || count > 0)
-            {
-                s->shuangpin->SetOptions(std::move(options));
-                s->shuangpin->SetValue(model->GetString("input.shuangpin_schema"));
-            }
-            if (s->shuangpinRefreshPending)
-            {
-                s->shuangpinRefreshPending = false;
-                PageTimers::Stop(s->shuangpinRefreshTimer);
-                if (count == 0)
-                    host->ShowToast(L"刷新成功，文件夹里还没有自定义双拼方案", true);
-                else if (broken > 0)
-                    host->ShowToast(L"找到 " + std::to_wstring(count) + L" 个自定义方案，其中 " +
-                                        std::to_wstring(broken) + L" 个有错误，悬停在灰色方案上可查看原因",
-                                    false);
-                else
-                    host->ShowToast(L"刷新成功，找到 " + std::to_wstring(count) + L" 个自定义方案", true);
-            }
-        }
-        if (const Json *directory = model->Find("input.custom_shuangpin_directory");
-            directory && directory->is_string())
-        {
-            s->shuangpinDirectory->SetText(L"文件夹：" + Widen(directory->get<std::string>()));
-            s->shuangpinDirectoryBox->SetVisible(true);
-        }
-
-        // 以词定字: a key pair that pages candidates cannot also pick characters.
-        if (const Json *paging = model->Find("general.paging_brackets"); paging && paging->is_boolean())
-            s->wordKeysBrackets->SetDisabled(paging->get<bool>());
-        if (const Json *paging = model->Find("general.paging_minus_equal"); paging && paging->is_boolean())
-            s->wordKeysMinusEqual->SetDisabled(paging->get<bool>());
-        if (const Json *keys = model->Find("input.word_to_character_keys"); keys && keys->is_string())
-            s->wordKeys->SetValue(keys->get<std::string>());
-        const std::string lock = model->GetString("input.punctuation_lock");
-        if (lock == "follow" || lock == "chinese" || lock == "english")
-            s->punctuationLock->SetValue(lock);
-
-        if (const Json *smart = model->Find("input.smart_punctuation"); smart && smart->is_boolean())
-        {
-            for (auto &toggle : s->smartOptions)
-                toggle->SetDisabled(!smart->get<bool>());
-            s->smartHint->SetVisible(!smart->get<bool>());
-        }
-        if (const Json *fuzzy = model->Find("input.fuzzy_pinyin"); fuzzy && fuzzy->is_boolean())
-        {
-            for (auto &rules : s->fuzzyRules)
-                rules->SetDisabled(!fuzzy->get<bool>());
-            s->fuzzyHint->SetVisible(!fuzzy->get<bool>());
-        }
-
-        if (const Json *translations = model->Find("general.candidate_translations");
-            translations && translations->is_boolean())
-        {
-            s->translationsToggle->SetChecked(translations->get<bool>());
-            s->SetTranslationsEnabled(translations->get<bool>());
-        }
-        const std::string provider = model->GetString("translation.provider");
-        s->provider = provider == "aliyun" || provider == "niutrans" || provider == "custom" || provider == "ai"
-                          ? provider
-                          : "tencent";
-        s->fields["tencentTmtSecretId"]->SetText(Widen(model->GetString("tencent_tmt.secret_id")));
-        s->fields["tencentTmtSecretKey"]->SetText(Widen(model->GetString("tencent_tmt.secret_key")));
-        s->fields["aliyunAccessKeyId"]->SetText(Widen(model->GetString("aliyun_mt.secret_id")));
-        s->fields["aliyunAccessKeySecret"]->SetText(Widen(model->GetString("aliyun_mt.secret_key")));
-        s->fields["niutransAppId"]->SetText(Widen(model->GetString("niutrans.app_id")));
-        s->fields["niutransApiKey"]->SetText(Widen(model->GetString("niutrans.apikey")));
-        s->fields["customTranslationEndpoint"]->SetText(Widen(model->GetString("custom_translation.endpoint")));
-        s->fields["customTranslationApiKey"]->SetText(Widen(model->GetString("custom_translation.api_key")));
-        s->SyncProviderView();
-
+    context.OnConfig([state, model, host, &context]() {
+        SentenceSection *s = state.get();
         // Lattice language model row. Server 映射着 sc.lm 时删除只留标记（deletePending），
         // 下载按钮换成「重启输入法」，重启后 Server 在映射前把文件删掉。
         {
@@ -2349,7 +2446,5 @@ VisualPtr BuildInputPage(PageContext &context)
                 PageTimers::Stop(s->collocationPoll);
         }
     });
-
-    return page.Build();
 }
 } // namespace native_settings

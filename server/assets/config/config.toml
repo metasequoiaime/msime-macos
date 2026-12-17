@@ -28,6 +28,7 @@ floating_toolbar_punctuation = true
 floating_toolbar_character_set = true
 floating_toolbar_emoji = true
 floating_toolbar_screen_keyboard = false
+floating_toolbar_handwriting = false
 floating_toolbar_settings = true
 # 悬浮工具栏用户缩放（相对系统 DPI），可选：0.75 / 1.0 / 1.25 / 1.5
 floating_toolbar_scale = 1.0
@@ -239,6 +240,11 @@ candidate_window_follow_cursor = true
 candidate_window_layout = "vertical"
 # 横向排列时强制单行：候选窗口最宽可到当前屏幕宽度，放不下才换行；关闭时最宽为屏幕一半
 candidate_window_single_line = false
+# 横排固定宽度、竖排固定高度。比例为光标所在屏幕工作区的 1/8 到 3/4，放不下的候选移到下一页。
+candidate_window_fixed_width = false
+candidate_window_fixed_width_ratio = 0.25
+candidate_window_fixed_height = false
+candidate_window_fixed_height_ratio = 0.375
 # 候选窗口与悬浮工具栏皮肤，可选："fluent", "wechat", "wechat_scroll", "graphite", "willow_green", "autumn_osmanthus", "microsoft"，或外部皮肤的 id
 candidate_skin = "fluent"
 # 候选窗口顶部预编辑，可选："pinyin", "empty"
@@ -353,6 +359,8 @@ japanese_schema = "romaji"
 escape_keeps_selected_word = false
 # 回车上屏英文时把该英文单词写入英文词库，下次可作为候选
 enter_learns_english_word = true
+# 英文候选模式下用空格、数字键或鼠标选词后自动补一个空格，回车和标点上屏不补
+english_commit_with_space = true
 # 模糊音，全拼与双拼均生效；默认全部关闭，升级用户零行为变化
 # 总开关：关闭时所有规则不生效，已选规则保留，便于临时停用后恢复
 fuzzy_pinyin = false

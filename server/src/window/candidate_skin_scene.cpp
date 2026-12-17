@@ -471,6 +471,7 @@ void CandidateSkinScene::Build(bool horizontal, bool pageArrows, bool expandPane
                 callbacks_.pageArrow(part == msimeui::PagerArrows::Part::Next);
         });
     }
+    pagerBelowList_ = pager_ && !horizontal;
     if (expandBody_)
     {
         // 候选行已经放在展开区里了。
@@ -930,6 +931,15 @@ CandidateSkinScene::Result CandidateSkinScene::Apply(const Settings &settings)
     result.tokens = tokens;
     result.palette = palette;
     return result;
+}
+
+float CandidateSkinScene::ListVisibleBottom() const
+{
+    const auto body = body_->GetBounds();
+    float bottom = body.y + body.height;
+    if (pagerBelowList_)
+        bottom -= pager_->GetBounds().height + kCandidateBodyRowSpacingDip;
+    return bottom;
 }
 
 void CandidateSkinScene::SetDecorationCandidates(const std::vector<PageWord> &page, size_t selectedIndex)

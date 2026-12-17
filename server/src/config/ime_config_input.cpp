@@ -357,6 +357,19 @@ bool SetConfiguredEscapeKeepsSelectedWord(bool enabled)
     return true;
 }
 
+bool GetConfiguredEnglishCommitWithSpace()
+{
+    return g_english_commit_with_space;
+}
+
+bool SetConfiguredEnglishCommitWithSpace(bool enabled)
+{
+    if (!WriteConfiguredValue("input", "english_commit_with_space", enabled ? "true" : "false"))
+        return false;
+    g_english_commit_with_space = enabled;
+    return true;
+}
+
 bool GetConfiguredEnterLearnsEnglishWord()
 {
     return g_enter_learns_english_word;

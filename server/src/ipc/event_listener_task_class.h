@@ -36,6 +36,7 @@ enum class TaskType
     UiPageDown,
     UiCommitCandidateAt,
     UiExpandCandidates,
+    UiCandidatePageFitted,
     ReloadInputSession,
     EnsureInputSessionMatchesConfig,
     ApplyCandidatePageSize,
