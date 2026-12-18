@@ -23,6 +23,7 @@ class ImkTextClient final : public TextClient
     bool CaretAnchor(int point[2]) override;
     std::wstring TextBeforeCaret(std::size_t count) override;
     std::wstring TextAfterCaret(std::size_t count) override;
+    bool ReadTextBesideCaret(bool before, std::size_t count, std::wstring &text) override;
     bool ReplaceTextBeforeCaret(std::size_t count, const std::wstring &replacement) override;
     bool MoveCaret(int delta) override;
     std::string BundleIdentifier() override;

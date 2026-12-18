@@ -1787,8 +1787,8 @@ void CuePlayer::play_end()
 {
 }
 
-DoubaoAsrClient::DoubaoAsrClient(std::string, bool, std::string, std::string, std::string, bool, bool, bool,
-                                 std::string, TranscriptCallback)
+DoubaoAsrClient::DoubaoAsrClient(std::string, bool, std::string, std::string, std::string, nlohmann::json,
+                                 TranscriptCallback)
 {
 }
 

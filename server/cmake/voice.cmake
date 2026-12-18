@@ -186,6 +186,7 @@ if(BUILD_TESTING)
     # DoubaoAsrClient end to end: binary protocol + gzip over the NSURLSession transport.
     msime_voice_test(test_voice_doubao_loopback
         SOURCES ${_voice_mac_tests_dir}/test_doubao_asr_loopback.cpp ${MSIME_VOICE_SRC_DIR}/doubao_asr_client.cpp
+                ${MSIME_VOICE_SRC_DIR}/voice_providers.cpp
                 ${MSIME_VOICE_SRC_DIR}/mac/websocket_mac.mm
         LIBS nlohmann_json::nlohmann_json tomlplusplus::tomlplusplus Boost::headers ZLIB::ZLIB
              "-framework Foundation" "-framework CFNetwork")

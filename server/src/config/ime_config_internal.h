@@ -136,6 +136,12 @@ extern bool g_wubi_code_hint;
 extern bool g_escape_keeps_selected_word;
 extern bool g_enter_learns_english_word;
 extern bool g_english_commit_with_space;
+extern bool g_chinese_ascii_spacing;
+extern bool g_chinese_ascii_spacing_within_word;
+extern bool g_second_third_semicolon_quote;
+extern bool g_second_third_shift;
+extern bool g_second_third_ctrl;
+extern bool g_quanpin_quote_selects_third;
 extern std::string g_wubi_z_mode;
 extern bool g_wubi_four_code_auto_commit;
 extern bool g_wubi_fifth_code_top_commit;
@@ -245,6 +251,7 @@ extern bool g_smart_punctuation_direct_digit_enabled;
 extern bool g_smart_punctuation_direct_letter_enabled;
 extern bool g_smart_punctuation_repeat_to_chinese_enabled;
 extern bool g_paired_punctuation_enabled;
+extern bool g_discard_spelling_on_blur_enabled;
 extern bool g_enumeration_comma_backslash_enabled;
 extern bool g_enumeration_comma_slash_enabled;
 extern std::string g_punctuation_lock;
@@ -339,6 +346,9 @@ uint64_t HashFileContents(const std::filesystem::path &path);
 
 // ime_config_write.cpp
 bool WriteConfiguredValues(const std::vector<ConfigValueUpdate> &updates);
+// ime_config_input.cpp：辅助码设置写成功之后调用。分号此刻成了生效的引导键而二三候选勾着「; 与 '」时，把后者
+// 取消（两者互斥，后改的一方赢）。
+void ReleaseSecondThirdSemicolonForHelpcode();
 bool WriteConfiguredValue(const std::string &section, const std::string &key, const std::string &replacement);
 void NotifyImeServer(UINT windowMessage, const wchar_t *auxMessage, WPARAM wParam = 0);
 } // namespace ime_config_detail

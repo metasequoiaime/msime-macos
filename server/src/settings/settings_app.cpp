@@ -372,6 +372,12 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"escape_keeps_selected_word", GetConfiguredEscapeKeepsSelectedWord()},
             {"enter_learns_english_word", GetConfiguredEnterLearnsEnglishWord()},
             {"english_commit_with_space", GetConfiguredEnglishCommitWithSpace()},
+            {"chinese_ascii_spacing", GetConfiguredChineseAsciiSpacing()},
+            {"chinese_ascii_spacing_within_word", GetConfiguredChineseAsciiSpacingWithinWord()},
+            {"second_third_semicolon_quote", GetConfiguredSecondThirdSemicolonQuote()},
+            {"second_third_shift", GetConfiguredSecondThirdShift()},
+            {"second_third_ctrl", GetConfiguredSecondThirdCtrl()},
+            {"quanpin_quote_selects_third", GetConfiguredQuanpinQuoteSelectsThird()},
             {"wubi_z_mode", GetConfiguredWubiZMode()},
             {"wubi_four_code_auto_commit", GetConfiguredWubiFourCodeAutoCommit()},
             {"wubi_fifth_code_top_commit", GetConfiguredWubiFifthCodeTopCommit()},
@@ -383,6 +389,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"smart_punctuation_direct_letter", GetConfiguredSmartPunctuationDirectLetterEnabled()},
             {"smart_punctuation_repeat_to_chinese", GetConfiguredSmartPunctuationRepeatToChineseEnabled()},
             {"paired_punctuation", GetConfiguredPairedPunctuationEnabled()},
+            {"discard_spelling_on_blur", GetConfiguredDiscardSpellingOnBlurEnabled()},
             {"enumeration_comma_backslash", GetConfiguredEnumerationCommaBackslashEnabled()},
             {"enumeration_comma_slash", GetConfiguredEnumerationCommaSlashEnabled()},
             {"punctuation_lock", GetConfiguredPunctuationLock()},
@@ -584,6 +591,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"doubao_enable_itn", voice.doubao_enable_itn},
             {"doubao_enable_punc", voice.doubao_enable_punc},
             {"doubao_enable_ddc", voice.doubao_enable_ddc},
+            {"doubao_enable_nonstream", voice.doubao_enable_nonstream},
             {"doubao_boosting_table_id", voice.doubao_boosting_table_id},
             {"asr_model", voice.asr_model},
             {"polish_provider", voice.polish_provider},
@@ -740,6 +748,18 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredEscapeKeepsSelectedWord(json::value_to<bool>(data.at("value")));
     if (path == "input.english_commit_with_space")
         return SetConfiguredEnglishCommitWithSpace(json::value_to<bool>(data.at("value")));
+    if (path == "input.chinese_ascii_spacing")
+        return SetConfiguredChineseAsciiSpacing(json::value_to<bool>(data.at("value")));
+    if (path == "input.chinese_ascii_spacing_within_word")
+        return SetConfiguredChineseAsciiSpacingWithinWord(json::value_to<bool>(data.at("value")));
+    if (path == "input.second_third_semicolon_quote")
+        return SetConfiguredSecondThirdSemicolonQuote(json::value_to<bool>(data.at("value")));
+    if (path == "input.second_third_shift")
+        return SetConfiguredSecondThirdShift(json::value_to<bool>(data.at("value")));
+    if (path == "input.second_third_ctrl")
+        return SetConfiguredSecondThirdCtrl(json::value_to<bool>(data.at("value")));
+    if (path == "input.quanpin_quote_selects_third")
+        return SetConfiguredQuanpinQuoteSelectsThird(json::value_to<bool>(data.at("value")));
     if (path == "input.enter_learns_english_word")
         return SetConfiguredEnterLearnsEnglishWord(json::value_to<bool>(data.at("value")));
     if (path == "input.wubi_z_mode")
@@ -764,6 +784,8 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredSmartPunctuationRepeatToChineseEnabled(json::value_to<bool>(data.at("value")));
     if (path == "input.paired_punctuation")
         return SetConfiguredPairedPunctuationEnabled(json::value_to<bool>(data.at("value")));
+    if (path == "input.discard_spelling_on_blur")
+        return SetConfiguredDiscardSpellingOnBlurEnabled(json::value_to<bool>(data.at("value")));
     if (path == "input.enumeration_comma_backslash")
         return SetConfiguredEnumerationCommaBackslashEnabled(json::value_to<bool>(data.at("value")));
     if (path == "input.enumeration_comma_slash")

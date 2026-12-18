@@ -173,6 +173,13 @@ constexpr std::uint32_t HorizontalArrowSelection = 0x01000000u;
 constexpr std::uint32_t DirectHelpcodeEndTriggerRewrite = 0x00800000u;
 // The client waits for CompositionRestored after a paging letter or its backspace.
 constexpr std::uint32_t PagingHelpcodeRewrite = 0x00400000u;
+// KeyEvent only: a second/third candidate key (FanyImeCandidateSelectKeys) the DLL classified as a number selection --
+// ';' or '\'' with the keycode and character as typed, or a bare left/right Shift or Ctrl release sent as VK_LSHIFT /
+// VK_RSHIFT / VK_LCONTROL / VK_RCONTROL. The Server rewrites it to the digit FanyImeCandidateSelectKeys::DigitForKey
+// names, with no character and no modifiers, before any other policy looks at the key, and answers like that digit.
+// The DLL only sets it after the Server sent CandidateSelectKeysChanged; the Server decides by the flag, not by its
+// configuration, so a setting changed while the key is queued cannot split the two sides.
+constexpr std::uint32_t CandidateSlotSelect = 0x00040000u;
 
 constexpr std::uint32_t EncodeImeSwitchCapsLockSnapshot(bool enabled)
 {
@@ -503,7 +510,27 @@ constexpr std::uint32_t UpdateInstallerReady = 40;
 constexpr std::uint32_t DirectHelpcodeEndTriggerChanged = 41;
 // Keep the upstream wire number. Groups are encoded by FanyImePagingHelpcode.
 constexpr std::uint32_t PagingHelpcodeKeysChanged = 44;
-constexpr std::uint32_t MaxKnown = PagingHelpcodeKeysChanged;
+// macOS：45..48 还没有移植，保留参考实现的编号。
+// Whether unselected spelling is removed when the composition ends because the user left it (another application
+// became foreground, the selection moved out of the composition, the host ended it, or the TIP was deactivated).
+// Payload "0" keeps the spelling in the document, "1" removes it. Voice previews are always removed regardless.
+// Older DLLs drop frames above their MaxKnown and keep the spelling.
+constexpr std::uint32_t DiscardSpellingOnBlurChanged = 49;
+// Whether input.chinese_ascii_spacing is on. Payload "0"/"1". With "1" TSF adds one ASCII space where committed text
+// meets the document text on either side and a Han character touches an ASCII letter or digit (rules in
+// chinese_ascii_spacing.h). TSF reads both neighbours from the document and falls back to the last character it wrote
+// only where the host exposes no text. Spacing inside one candidate stays on the Server. Older DLLs ignore the opcode
+// and commit text unchanged.
+constexpr std::uint32_t ChineseAsciiSpacingChanged = 50;
+// Which keys select the second and third candidate (input.second_third_semicolon_quote / _shift / _ctrl, any
+// combination). Payload one character, see FanyImeCandidateSelectKeys::PayloadFor: bit 1 ';', bit 2 '\'', bit 4
+// left/right Shift, bit 8 left/right Ctrl, OR'd together; "0" when all are off or the active scheme is Japanese or
+// Zhuyin. While a candidate page is up the DLL classifies
+// such a key as a number selection (after every encoding use of ';' / '\''), sends it with
+// FanyImePipeFlags::CandidateSlotSelect and applies the reply like a digit's. Older DLLs ignore the opcode and keep the
+// keys as punctuation, separator and language toggle.
+constexpr std::uint32_t CandidateSelectKeysChanged = 51;
+constexpr std::uint32_t MaxKnown = CandidateSelectKeysChanged;
 // Source compatibility for the Server's historical spellings.
 constexpr std::uint32_t SwitchToEn = SwitchToEnglish;
 constexpr std::uint32_t SwitchToCn = SwitchToChinese;

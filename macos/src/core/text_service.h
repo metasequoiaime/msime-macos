@@ -27,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "composition_engine.h"
@@ -36,6 +37,7 @@
 #include "zhuyin_input.h"
 #include "tip_defs.h"
 #include "tip_session.h"
+#include "engine/contracts/chinese_ascii_spacing.h"
 #include "engine/contracts/windows_ipc.h"
 
 struct CreatingWordPayload
@@ -309,6 +311,10 @@ class TextService final : public CompositionEngine::Host
     bool _MatchChordInputHotkey(UINT code, CompositionEngine::PreservedKey *hotkey) const;
     bool _MatchModifierReleaseHotkey(UINT code, CompositionEngine::PreservedKey *hotkey);
     bool _QueueInputHotkey(CompositionEngine::PreservedKey hotkey, BOOL *pIsEaten);
+    // 二三候选键里的左右 Shift / Ctrl（engine/contracts/candidate_select_keys.h）：沿用切换中英文的单按判定（中间
+    // 没按过别的键、500 ms 内松开）；有输入时把这次松开排进延迟队列当选词键，并解除切换中英文的判定。
+    // macOS：左右由 flagsChanged 的键码给出（KeyInput::rightSide），不看扫描码。
+    bool _TryQueueCandidateSlotRelease(UINT code, bool right);
     static bool _CanQueueHotkeyBehindBarrier(CompositionEngine::PreservedKey hotkey);
 
     // 延迟队列（KeyEventSink_DeferredKeys.cpp）
@@ -389,8 +395,25 @@ class TextService final : public CompositionEngine::Host
     HRESULT _SetCompositionTextAndSelection(const std::wstring &text);
     HRESULT _CommitMultilineCandidate(const std::wstring &text);
     void _RemoveDummyCompositionForComposing();
-    void _TerminateComposition();
+    // hostEnded：宿主或焦点离开替用户结束了组合（参考实现 OnCompositionTerminated / EndComposition 的
+    // discardPreview），不补中英文间的空格。
+    void _TerminateComposition(bool hostEnded = false);
+    // 离开输入（deactivateServer、commitComposition、切走输入法）时结束组合：开了「离开时清除未选词的拼音」且
+    // 组合里是拼音时删掉它，否则拼音留在文档里。
+    void _EndCompositionOnBlur();
     void _FlushMarkedText();
+
+    // 中英文间加空格（Composition.cpp）。规则在 engine/contracts/chinese_ascii_spacing.h；Server 只管同一次
+    // 上屏内部，上屏文字与文档前后文字的交界在这里补。
+    bool _IsChineseAsciiSpacingActive() const;
+    FanyImeChineseAsciiSpacing::Neighbor _ReadChineseAsciiSpacingNeighbor(bool before);
+    // 要写在光标（或组合）位置的 text 首尾各补不补空格，左边读不到时用 _chineseAsciiSpacingMemory。
+    FanyImeChineseAsciiSpacing::Padding _DecideChineseAsciiSpacing(std::wstring_view text);
+    std::wstring _ApplyChineseAsciiSpacing(const std::wstring &text);
+    void _RememberChineseAsciiSpacingText(std::wstring_view written);
+    void _ForgetChineseAsciiSpacingMemory();
+    // 每个按键（含交还宿主的）都经过这里，维护上面的后备记录。
+    void _NoteKeyForChineseAsciiSpacing(UINT code, WCHAR wch, bool isEaten);
 
     // 候选窗会话（CandidateListUIPresenter 的 Begin/Update/Move/EndCandidateUiSession）
     void _NotifyCandidateUI();
@@ -471,6 +494,9 @@ class TextService final : public CompositionEngine::Host
     bool _markedTextDirty = false;
     std::uint64_t _compositionEpoch = 1;
     bool _voiceCompositionActive = false;
+    // 组合里显示的是可丢弃的拼音（参考实现 InlinePreview::Spelling）：「离开时清除未选词的拼音」开着、且没有已选的
+    // 造词前缀时由组字路径置上，其余写组合的路径清掉。
+    bool _spellingPreview = false;
     std::wstring _wordForCreatingWord;
     std::wstring _pendingCreateWordPreedit;
     std::wstring _toggleImeFallbackBuffer;
@@ -523,6 +549,16 @@ class TextService final : public CompositionEngine::Host
 
     // 智能标点 / 成对标点
     SmartPunctuationAction _smartPunctuationAction;
+    // 中英文间加空格的后备记录：宿主读不出文档时，用最近一次写进文档的字符判断左边（参考实现
+    // ChineseAsciiSpacingMemory）。lastUnit 是上屏文字的最后一个字符，透传的按键记 0。
+    struct ChineseAsciiSpacingMemory
+    {
+        FanyImeChineseAsciiSpacing::CharClass lastClass = FanyImeChineseAsciiSpacing::CharClass::Other;
+        WCHAR lastUnit = 0;
+        bool valid = false;
+        std::uint64_t focusToken = 0;
+    };
+    ChineseAsciiSpacingMemory _chineseAsciiSpacingMemory;
     WCHAR _smartPunctuationShadowChar = 0;
     bool _smartPunctuationShadowValid = false;
     std::vector<PairedPunctuationEntry> _pairedPunctuationStack;

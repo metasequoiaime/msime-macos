@@ -38,6 +38,7 @@ struct VoiceInputConfig
     bool doubao_enable_itn = true;
     bool doubao_enable_punc = true;
     bool doubao_enable_ddc = false;
+    bool doubao_enable_nonstream = false;
     std::string doubao_boosting_table_id;
     // OpenAI-compatible transcriptions model. Unused for doubao streaming.
     std::string asr_model;
@@ -371,6 +372,30 @@ bool GetConfiguredEnterLearnsEnglishWord();
 bool SetConfiguredEnterLearnsEnglishWord(bool enabled);
 bool GetConfiguredEnglishCommitWithSpace();
 bool SetConfiguredEnglishCommitWithSpace(bool enabled);
+// 汉字与 ASCII 英文字母/数字相邻上屏时补半角空格（input.chinese_ascii_spacing）。上屏文字与文档
+// 前后文字的交界由 TSF 读文档处理（ChineseAsciiSpacingChanged 告诉它开关），Server 只管同一次上屏内部。
+bool GetConfiguredChineseAsciiSpacing();
+bool SetConfiguredChineseAsciiSpacing(bool enabled);
+// 开着上面的开关时，一条候选内部的汉字与 ASCII 字母/数字也隔开（input.chinese_ascii_spacing_within_word）。
+bool GetConfiguredChineseAsciiSpacingWithinWord();
+bool SetConfiguredChineseAsciiSpacingWithinWord(bool enabled);
+// ChineseAsciiSpacingChanged 的载荷：开关开着是 "1"，否则 "0"。
+std::wstring FormatChineseAsciiSpacingWorkerPayload();
+// 二三候选键，三组可以同时开，默认都关：; 与 '（input.second_third_semicolon_quote）、左右 Shift
+// （input.second_third_shift）、左右 Ctrl（input.second_third_ctrl）。规则与生效条件见
+// engine/contracts/candidate_select_keys.h。「; 与 '」与分号辅助码引导键互斥，见
+// IsConfiguredSemicolonHelpcodeLeaderInUse：勾上时一并撤下生效的分号引导键。
+bool GetConfiguredSecondThirdSemicolonQuote();
+bool SetConfiguredSecondThirdSemicolonQuote(bool enabled);
+bool GetConfiguredSecondThirdShift();
+bool SetConfiguredSecondThirdShift(bool enabled);
+bool GetConfiguredSecondThirdCtrl();
+bool SetConfiguredSecondThirdCtrl(bool enabled);
+// 全拼下单引号也选第三候选（input.quanpin_quote_selects_third）。关着时全拼的单引号仍是隔音符。
+bool GetConfiguredQuanpinQuoteSelectsThird();
+bool SetConfiguredQuanpinQuoteSelectsThird(bool enabled);
+// CandidateSelectKeysChanged 的载荷（FanyImeCandidateSelectKeys::PayloadFor）：此刻生效的键，日语、注音方案下为 "0"。
+std::wstring FormatCandidateSelectKeysWorkerPayload();
 // 五笔 z 键角色："off" | "wildcard"。混输已拆成独立开关，这里只剩通配两态。
 const std::string &GetConfiguredWubiZMode();
 bool SetConfiguredWubiZMode(const std::string &mode);
@@ -390,6 +415,10 @@ bool GetConfiguredTsfPreeditShuangpinQuanpin();
 bool SetConfiguredTsfPreeditShuangpinQuanpin(bool enabled);
 bool GetConfiguredShuangpinHelpcodeEnabled();
 bool SetConfiguredShuangpinHelpcodeEnabled(bool enabled);
+// 分号此刻是不是生效的双拼辅助码引导键（不看当前方案）：末尾引导键在用（末尾辅助码是引导键式，或直接辅助码下
+// 开了用引导键进入末尾辅助码）且勾了分号，或句中引导键式开着且勾了分号。它与二三候选的「; 与 '」互斥：勾上
+// 「; 与 '」会撤下分号引导键；反过来，下面任何一项辅助码设置让分号成了生效的引导键，就取消「; 与 '」。
+bool IsConfiguredSemicolonHelpcodeLeaderInUse();
 // 双拼末尾辅助码直接触发（helpcode.shuangpin_helpcode_direct，默认开）：按输入形状认辅码。关掉后改由引导键
 // 触发（间接），触发键见下。
 bool GetConfiguredShuangpinHelpcodeDirect();
@@ -702,6 +731,10 @@ bool GetConfiguredSmartPunctuationRepeatToChineseEnabled();
 bool SetConfiguredSmartPunctuationRepeatToChineseEnabled(bool enabled);
 bool GetConfiguredPairedPunctuationEnabled();
 bool SetConfiguredPairedPunctuationEnabled(bool enabled);
+// 离开输入（切换窗口、点到输入区外、宿主结束或切走输入法）时是否删掉还没选词的拼音（input.discard_spelling_on_blur）。
+// 默认关：拼音留在原处。经 DiscardSpellingOnBlurChanged 告诉 TSF。
+bool GetConfiguredDiscardSpellingOnBlurEnabled();
+bool SetConfiguredDiscardSpellingOnBlurEnabled(bool enabled);
 // 顿号自定义：中文标点下 \（input.enumeration_comma_backslash）和 /（input.enumeration_comma_slash）是否出「、」，
 // 新装默认都开（升级用户的 / 由模板合并补成关），至少留一个，关掉最后一个的写入不收。
 bool GetConfiguredEnumerationCommaBackslashEnabled();

@@ -21,6 +21,7 @@
 #include "tip_log.h"
 #include "engine/contracts/preedit_caret_map.h"
 #include "engine/contracts/trilingual_input.h"
+#include "config/ime_config.h"
 
 namespace
 {
@@ -588,6 +589,10 @@ HRESULT TextService::_HandleCompositionInputWorker(std::uint64_t requestId, bool
         {
             return hr;
         }
+        // A partially selected word already owns part of the range. With the setting off (the default)
+        // unselected spelling stays in the document when the user leaves, as most input methods do.
+        _spellingPreview =
+            Global::DiscardSpellingOnBlurEnabled.load(std::memory_order_relaxed) && _wordForCreatingWord.empty();
         _markedCaret = (std::min)(displayCaret, _compositionText.size());
     }
 
@@ -1154,6 +1159,11 @@ HRESULT TextService::_HandleCandidateFinalizeForVKReturn()
         committedLastChar = commitText.back();
     }
     _HandleComplete();
+    // 中英文间加空格可能在上屏的原文后面补了一个空格（光标右边紧挨着汉字时），那时光标左边是空格。
+    if (committedLastChar != 0 && _chineseAsciiSpacingMemory.valid && _chineseAsciiSpacingMemory.lastUnit != 0)
+    {
+        committedLastChar = _chineseAsciiSpacingMemory.lastUnit;
+    }
     if (committedLastChar != 0)
     {
         _smartPunctuationShadowChar = committedLastChar;
@@ -1213,6 +1223,7 @@ void TextService::_StartComposition()
 HRESULT TextService::_AddComposingAndChar(const std::wstring &text, bool voicePreview)
 {
     _voiceCompositionActive = voicePreview;
+    _spellingPreview = false;
     if (!_composing)
     {
         _StartComposition();
@@ -1238,15 +1249,24 @@ HRESULT TextService::_AddCharAndFinalize(const std::wstring &text)
     {
         return E_FAIL;
     }
-    _client->InsertText(text);
+    // Direct write with no composition never reaches _TerminateComposition, so the Chinese/ASCII spacing for
+    // its two edges is decided here, against the text around the selection it replaces.
+    const bool spacing = _IsChineseAsciiSpacingActive();
+    const std::wstring written = spacing ? _ApplyChineseAsciiSpacing(text) : text;
+    _client->InsertText(written);
     // 没有组合时直接写进文档：第三个上屏出口，在这里计数。
-    MsimeStats::QueueStatisticsEvent(MsimeStats::ClassifyText(text.c_str(), text.size()));
+    MsimeStats::QueueStatisticsEvent(MsimeStats::ClassifyText(written.c_str(), written.size()));
+    if (spacing)
+        _RememberChineseAsciiSpacingText(written);
+    else
+        _ForgetChineseAsciiSpacingMemory();
     return S_OK;
 }
 
 HRESULT TextService::_InsertTextToComposition(const std::wstring &text)
 {
     _voiceCompositionActive = false;
+    _spellingPreview = false;
     if (!_composing)
     {
         return E_FAIL;
@@ -1278,6 +1298,8 @@ HRESULT TextService::_CommitMultilineCandidate(const std::wstring &text)
     // 参考实现逐行提交（CRLF）是为 Chromium 系宿主；macOS 的文本系统用 \n，整段一次写入即可。
     _client->InsertText(text);
     MsimeStats::QueueStatisticsEvent(MsimeStats::ClassifyText(text.c_str(), text.size()));
+    // 多行快捷短语按用户写好的原样上屏，不补空格；只记下它的结尾给下一次上屏判断左边。
+    _RememberChineseAsciiSpacingText(text);
     return S_OK;
 }
 
@@ -1291,7 +1313,7 @@ void TextService::_RemoveDummyCompositionForComposing()
     }
 }
 
-void TextService::_TerminateComposition()
+void TextService::_TerminateComposition(bool hostEnded)
 {
     if (!_composing)
     {
@@ -1304,19 +1326,211 @@ void TextService::_TerminateComposition()
     _markedCaret = 0;
     _markedTextDirty = false;
     _voiceCompositionActive = false;
+    _spellingPreview = false;
     _BumpCompositionEpoch();
     if (_client == nullptr)
     {
         return;
     }
-    if (text.empty() || discardVoicePreview)
+    if (discardVoicePreview)
     {
+        _ForgetChineseAsciiSpacingMemory();
         _client->ClearMarkedText();
         return;
     }
+    if (text.empty())
+    {
+        // 取消或已清空的组合：什么都没写进文档，中英文间加空格的记录保持原样。
+        _client->ClearMarkedText();
+        return;
+    }
+    // 中英文间加空格：只在主动上屏时补（候选、回车上屏原文、切换中英文）。hostEnded 表示宿主或焦点离开替用户
+    // 结束了组合，那不是用户要上屏的时刻，文字原样留下，后备记录也不再可信。
+    // 上屏文字都很短（管道一帧放得下的候选）。比这还长的组合不补，也不知道它的结尾，记录作废。
+    constexpr size_t kMaxSpacedUnits = 1024;
+    std::wstring written = text;
+    if (hostEnded || !_IsChineseAsciiSpacingActive() || text.size() > kMaxSpacedUnits)
+    {
+        _ForgetChineseAsciiSpacingMemory();
+    }
+    else
+    {
+        // 和其余上屏路径一样整段替换组合，宿主按一次上屏处理；光标落在补出来的尾随空格之后。
+        written = _ApplyChineseAsciiSpacing(text);
+        _RememberChineseAsciiSpacingText(written);
+    }
     // _CaptureCompositionStats：结束组合时留在文档里的文本就是上屏的文本。
-    MsimeStats::QueueStatisticsEvent(MsimeStats::ClassifyText(text.c_str(), text.size()));
-    _client->InsertText(text);
+    MsimeStats::QueueStatisticsEvent(MsimeStats::ClassifyText(written.c_str(), written.size()));
+    _client->InsertText(written);
+}
+
+void TextService::_EndCompositionOnBlur()
+{
+    // 参考实现里这是宿主替用户结束组合（OnCompositionTerminated、EndComposition 的 discardPreview）：标成可丢弃
+    // 拼音（InlinePreview::Spelling）的组合删掉，其余的文字原样留在文档里，都不补中英文间的空格。
+    const bool discardSpelling = _spellingPreview;
+    _toggleImeFallbackBuffer.clear();
+    _wordForCreatingWord.clear();
+    _pendingCreateWordPreedit.clear();
+    if (discardSpelling)
+    {
+        _RemoveDummyCompositionForComposing();
+    }
+    _DeleteCandidateList();
+    _TerminateComposition(/*hostEnded=*/true);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 中英文间加空格（Composition.cpp）
+//
+// 上屏文字与文档前后文字的交界在前端这里补，因为只有这里看得见文档：光标被鼠标挪走、直接敲进宿主的
+// 空格和回车、带标点上屏，Server 一样都看不到。规则在 engine/contracts/chinese_ascii_spacing.h。
+// ---------------------------------------------------------------------------------------------------
+
+bool TextService::_IsChineseAsciiSpacingActive() const
+{
+    // 日语模式和注音方案不补，和 Server 的 SchemeAllowsChineseAsciiSpacing 一致。
+    // macOS：前端没有 ZhuyinSchemeChanged 的同步，直接读 Server 的当前方案（与 _OnKeyDown 的注音判断相同）。
+    return Global::ChineseAsciiSpacingEnabled.load(std::memory_order_relaxed) &&
+           !Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed) &&
+           GetConfiguredActiveInputScheme() != SchemeType::Zhuyin;
+}
+
+FanyImeChineseAsciiSpacing::Neighbor TextService::_ReadChineseAsciiSpacingNeighbor(bool before)
+{
+    namespace Spacing = FanyImeChineseAsciiSpacing;
+    Spacing::Neighbor neighbor;
+    if (_client == nullptr)
+    {
+        return neighbor;
+    }
+    // macOS：std::wstring 是 UTF-32，一个字符就是一个码点，不用像参考实现那样读两个单元凑代理对。
+    std::wstring text;
+    if (!_client->ReadTextBesideCaret(before, 1, text))
+    {
+        // 宿主不给读（终端一类、或不暴露文档的输入框）：Unavailable，左边退回后备记录。
+        return neighbor;
+    }
+    if (text.empty())
+    {
+        neighbor.read = Spacing::NeighborRead::DocumentEdge;
+        return neighbor;
+    }
+    neighbor.read = Spacing::NeighborRead::Known;
+    neighbor.cls = before ? Spacing::LastClass(text.data(), text.size()) : Spacing::FirstClass(text.data(), text.size());
+    return neighbor;
+}
+
+FanyImeChineseAsciiSpacing::Padding TextService::_DecideChineseAsciiSpacing(std::wstring_view text)
+{
+    namespace Spacing = FanyImeChineseAsciiSpacing;
+    if (text.empty())
+    {
+        return {};
+    }
+    const bool memoryValid =
+        _chineseAsciiSpacingMemory.valid && _IsFocusSessionCurrent(_chineseAsciiSpacingMemory.focusToken);
+    const Spacing::CharClass left = Spacing::ResolveLeft(_ReadChineseAsciiSpacingNeighbor(true), memoryValid,
+                                                         _chineseAsciiSpacingMemory.lastClass);
+    const Spacing::CharClass right = Spacing::ResolveRight(_ReadChineseAsciiSpacingNeighbor(false));
+    return Spacing::DecidePadding(left, text.data(), text.size(), right);
+}
+
+std::wstring TextService::_ApplyChineseAsciiSpacing(const std::wstring &text)
+{
+    const FanyImeChineseAsciiSpacing::Padding padding = _DecideChineseAsciiSpacing(text);
+    if (!padding.before && !padding.after)
+    {
+        return text;
+    }
+    std::wstring spaced;
+    spaced.reserve(text.size() + 2);
+    if (padding.before)
+    {
+        spaced.push_back(L' ');
+    }
+    spaced += text;
+    if (padding.after)
+    {
+        spaced.push_back(L' ');
+    }
+    return spaced;
+}
+
+void TextService::_RememberChineseAsciiSpacingText(std::wstring_view written)
+{
+    if (written.empty())
+    {
+        return;
+    }
+    _chineseAsciiSpacingMemory.lastClass = FanyImeChineseAsciiSpacing::LastClass(written.data(), written.size());
+    _chineseAsciiSpacingMemory.lastUnit = written.back();
+    _chineseAsciiSpacingMemory.valid = true;
+    _chineseAsciiSpacingMemory.focusToken = _CaptureFocusSessionToken();
+}
+
+void TextService::_ForgetChineseAsciiSpacingMemory()
+{
+    _chineseAsciiSpacingMemory = {};
+}
+
+void TextService::_NoteKeyForChineseAsciiSpacing(UINT code, WCHAR wch, bool isEaten)
+{
+    switch (code)
+    {
+    case VK_SHIFT:
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+    case VK_CONTROL:
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU:
+    case VK_CAPITAL:
+        // 修饰键不改文档。
+        return;
+    case VK_BACK:
+    case VK_DELETE:
+    case VK_INSERT:
+    case VK_RETURN:
+    case VK_TAB:
+    case VK_ESCAPE:
+    case VK_LEFT:
+    case VK_RIGHT:
+    case VK_UP:
+    case VK_DOWN:
+    case VK_HOME:
+    case VK_END:
+    case VK_PRIOR:
+    case VK_NEXT:
+        // 组合里吃掉的这些键只改预编辑；交还宿主的会移动光标或改文字，记录不再描述光标左边。
+        if (!isEaten)
+        {
+            _ForgetChineseAsciiSpacingMemory();
+        }
+        return;
+    default:
+        break;
+    }
+
+    if (isEaten)
+    {
+        // 吃掉的键进组合或换成标点，真正写进文档时由上屏路径记录。
+        return;
+    }
+    if (wch == 0 || std::iswprint(static_cast<wint_t>(wch)) == 0)
+    {
+        // Ctrl / Command 组合键（粘贴、撤销……）和功能键：不知道宿主拿它做了什么。
+        _ForgetChineseAsciiSpacingMemory();
+        return;
+    }
+    // 透传给宿主的可打印字符就是光标左边的新字符：直接敲的空格让下一次上屏不再补，直接敲的字母数字
+    // 让紧接着的汉字补上。
+    _chineseAsciiSpacingMemory.lastClass = FanyImeChineseAsciiSpacing::Classify(static_cast<char32_t>(wch));
+    _chineseAsciiSpacingMemory.lastUnit = 0;
+    _chineseAsciiSpacingMemory.valid = true;
+    _chineseAsciiSpacingMemory.focusToken = _CaptureFocusSessionToken();
 }
 
 void TextService::_FlushMarkedText()
@@ -1738,6 +1952,8 @@ void TextService::_UpdateSmartPunctuationShadow(UINT code, WCHAR wch, bool isEat
 void TextService::_NoteKeyForSmartPunctuation(UINT code, WCHAR wch, bool isEaten, KEYSTROKE_FUNCTION function)
 {
     _UpdateSmartPunctuationShadow(code, wch, isEaten);
+    // 中英文间加空格的后备记录跟着同一批按键走：每个按键（含交还宿主的）都经过这里。
+    _NoteKeyForChineseAsciiSpacing(code, wch, isEaten);
     _NoteKeyForPairedPunctuation(code);
     if (function == FUNCTION_SMART_PUNCTUATION_CONVERT || function == FUNCTION_SMART_PUNCTUATION_REVERT)
     {

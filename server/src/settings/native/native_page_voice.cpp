@@ -1,5 +1,6 @@
 #include "settings/native/native_page_voice_fields.h"
 #include "settings/native/native_page_model_combo.h"
+#include "voice-input/voice_providers.h"
 
 #include <algorithm>
 #include <iterator>
@@ -200,6 +201,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
     std::shared_ptr<Hideable> asrModelField;
     std::shared_ptr<Hideable> resourceIdField;
     std::shared_ptr<Hideable> doubaoOptions;
+    std::shared_ptr<Hideable> doubaoSecondPass;
     std::shared_ptr<Field> asrTokenField;
     std::shared_ptr<Hideable> cloudToken, cloudEndpoint, cloudTest, cloudPolish;
     std::shared_ptr<InputBox> appKey;
@@ -282,6 +284,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
         cloudTest->SetVisible(!device);
         cloudPolish->SetVisible(!device);
         doubaoOptions->SetVisible(doubao);
+        doubaoSecondPass->SetVisible(Value(asrEndpoint) == VoiceInput::kDoubaoEndpointAsync);
         const auto it = AsrDefaults().find(asrProvider);
         if (it != AsrDefaults().end() && *it->second.model)
             asrModel->SetPlaceholder(Widen(it->second.model));
@@ -662,6 +665,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
                 Write("voice_input.asr_endpoint", Narrow(Trim(text)));
                 if (!Value(asrEndpoint).empty())
                     doubaoEndpoint->SetValue(Value(asrEndpoint));
+                SyncAsrProviderUi();
             });
             cloudEndpoint = std::make_shared<Hideable>(std::make_shared<Field>(L"接口地址", asrEndpoint));
             grid->Add(cloudEndpoint, true);
@@ -712,6 +716,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
             doubaoEndpoint->SetOnChanged([this](size_t, const DropdownOption &option) {
                 asrEndpoint->SetText(Widen(option.value));
                 Write("voice_input.asr_endpoint", option.value);
+                SyncAsrProviderUi();
             });
             // A plain `.voice-field` outside the grid: 16px label inline with the dropdown.
             auto endpointRow = std::make_shared<Row>(4.0f);
@@ -733,6 +738,10 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
                 left->Add(desc);
                 return BasicRow(left, BindToggle(context, path), 50.0f);
             };
+            doubaoSecondPass = std::make_shared<Hideable>(
+                optionRow(L"二遍识别", L"边说边显示文字，句末重新识别并修正结果，可能稍晚定稿",
+                          "voice_input.doubao_enable_nonstream"));
+            options->Add(doubaoSecondPass);
             options->Add(
                 optionRow(L"数字格式化", L"将口述数字转换为常用数字格式（ITN）", "voice_input.doubao_enable_itn"));
             options->Add(optionRow(L"标点预测", L"根据语义自动补充标点符号", "voice_input.doubao_enable_punc"));

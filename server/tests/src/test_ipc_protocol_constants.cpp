@@ -73,6 +73,9 @@ TEST_CASE(ipc_pipe_ready_is_a_distinct_server_reply)
     REQUIRE_EQ(Global::DataFromServerMsgTypeToTsfWorkerThread::UpdateInstallerReady, 40u);
     REQUIRE_EQ(Global::DataFromServerMsgTypeToTsfWorkerThread::DirectHelpcodeEndTriggerChanged, 41u);
     REQUIRE_EQ(Global::DataFromServerMsgTypeToTsfWorkerThread::PagingHelpcodeKeysChanged, 44u);
+    REQUIRE_EQ(Global::DataFromServerMsgTypeToTsfWorkerThread::DiscardSpellingOnBlurChanged, 49u);
+    REQUIRE_EQ(Global::DataFromServerMsgTypeToTsfWorkerThread::ChineseAsciiSpacingChanged, 50u);
+    REQUIRE_EQ(Global::DataFromServerMsgTypeToTsfWorkerThread::CandidateSelectKeysChanged, 51u);
     REQUIRE(Global::DataFromServerMsgTypeToTsfWorkerThread::FocusSessionReady >
             Global::DataFromServerMsgTypeToTsfWorkerThread::PagingCommaPeriodChanged);
     REQUIRE(Global::DataFromServerMsgTypeToTsfWorkerThread::PipeReady >
@@ -137,8 +140,14 @@ TEST_CASE(ipc_pipe_ready_is_a_distinct_server_reply)
             Global::DataFromServerMsgTypeToTsfWorkerThread::HorizontalArrowSelectionChanged);
     REQUIRE(Global::DataFromServerMsgTypeToTsfWorkerThread::DirectHelpcodeEndTriggerChanged >
             Global::DataFromServerMsgTypeToTsfWorkerThread::UpdateInstallerReady);
+    REQUIRE(Global::DataFromServerMsgTypeToTsfWorkerThread::DiscardSpellingOnBlurChanged >
+            Global::DataFromServerMsgTypeToTsfWorkerThread::PagingHelpcodeKeysChanged);
+    REQUIRE(Global::DataFromServerMsgTypeToTsfWorkerThread::ChineseAsciiSpacingChanged >
+            Global::DataFromServerMsgTypeToTsfWorkerThread::DiscardSpellingOnBlurChanged);
+    REQUIRE(Global::DataFromServerMsgTypeToTsfWorkerThread::CandidateSelectKeysChanged >
+            Global::DataFromServerMsgTypeToTsfWorkerThread::ChineseAsciiSpacingChanged);
     REQUIRE_EQ(Global::DataFromServerMsgTypeToTsfWorkerThread::MaxKnown,
-               Global::DataFromServerMsgTypeToTsfWorkerThread::PagingHelpcodeKeysChanged);
+               Global::DataFromServerMsgTypeToTsfWorkerThread::CandidateSelectKeysChanged);
 }
 
 TEST_CASE(ipc_client_suspension_is_a_distinct_nonterminal_route_reset)

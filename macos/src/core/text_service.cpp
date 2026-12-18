@@ -12,6 +12,7 @@
 #include "tip_config.h"
 #include "tip_globals.h"
 #include "tip_log.h"
+#include "engine/contracts/candidate_select_keys.h"
 #include "engine/contracts/direct_helpcode.h"
 #include "engine/contracts/enumeration_comma.h"
 #include "engine/contracts/ipc_negotiation.h"
@@ -249,10 +250,11 @@ void TextService::Deactivate()
     BindScope bind(this);
     _zhuyin.Finish(_client);
     TIP_LOG(L"deactivate client_id={} composing={}", _clientId, _composing);
-    // 参考实现 OnKillThreadFocus：组合留在文档里（上屏），候选会话结束；焦点会话挂起（ClientSuspended）。
+    // 参考实现 OnKillThreadFocus：组合留在文档里（上屏；开了「离开时清除未选词的拼音」时拼音删掉，见
+    // _EndCompositionOnBlur），候选会话结束；焦点会话挂起（ClientSuspended）。
     if (_composing || _candidatePresenter)
     {
-        _HandleCompleteCommitFirst();
+        _EndCompositionOnBlur();
     }
     _ClearDeferredKeyDowns();
     _ClearPendingKeyRequests();
@@ -278,7 +280,7 @@ void TextService::TerminalDeactivate()
     const std::uint64_t focusToken = _expectedWorkerFocusToken;
     if (_composing || _candidatePresenter)
     {
-        _HandleCompleteCommitFirst();
+        _EndCompositionOnBlur();
     }
     _ClearDeferredKeyDowns();
     _ClearPendingKeyRequests();
@@ -307,7 +309,7 @@ void TextService::CommitComposition()
     // 宿主要求结束组合（参考实现：OnCompositionTerminated —— 宿主结束组合，文本留在文档里）。
     _ClearDeferredKeyDowns();
     _ClearPendingKeyRequests();
-    _HandleCompleteCommitFirst();
+    _EndCompositionOnBlur();
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -777,7 +779,12 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
     case FanyImeWorkerReplyType::StatisticsEnabledChanged:
     case FanyImeWorkerReplyType::AiContextUploadChanged:
     case FanyImeWorkerReplyType::HorizontalArrowSelectionChanged:
+    case FanyImeWorkerReplyType::DiscardSpellingOnBlurChanged:
+    case FanyImeWorkerReplyType::ChineseAsciiSpacingChanged:
         validFrame = IsSingleFlag(payload);
+        break;
+    case FanyImeWorkerReplyType::CandidateSelectKeysChanged:
+        validFrame = payload.size() == 1 && FanyImeCandidateSelectKeys::IsValidPayload(payload[0]);
         break;
     case FanyImeWorkerReplyType::PunctuationLockChanged:
     case FanyImeWorkerReplyType::VModeChanged:
@@ -947,6 +954,16 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
         break;
     case FanyImeWorkerReplyType::VModeChanged:
         Global::VModeTrigger.store(FanyImeVModeInput::TriggerFromPayload(payload[0]), std::memory_order_relaxed);
+        break;
+    case FanyImeWorkerReplyType::DiscardSpellingOnBlurChanged:
+        Global::DiscardSpellingOnBlurEnabled.store(payload[0] == L'1', std::memory_order_relaxed);
+        break;
+    case FanyImeWorkerReplyType::ChineseAsciiSpacingChanged:
+        Global::ChineseAsciiSpacingEnabled.store(payload[0] == L'1', std::memory_order_relaxed);
+        break;
+    case FanyImeWorkerReplyType::CandidateSelectKeysChanged:
+        Global::CandidateSelectKeys.store(FanyImeCandidateSelectKeys::FlagsFromPayload(payload[0]),
+                                          std::memory_order_relaxed);
         break;
     case FanyImeWorkerReplyType::TemporaryJapanesePolicyChanged:
         _bound.temporaryJapanesePolicy = FanyImeTemporaryJapanese::FromPayload(payload[0]);

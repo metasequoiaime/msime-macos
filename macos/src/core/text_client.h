@@ -37,6 +37,14 @@ class TextClient
     // 从组合终点往后读。宿主不暴露文档内容时返回空串（参考实现：浅文本存储读回 0）。
     virtual std::wstring TextBeforeCaret(std::size_t count) = 0;
     virtual std::wstring TextAfterCaret(std::size_t count) = 0;
+    // 中英文间加空格读光标一侧的字符（before 为真读前面，与上面两个函数同一个锚点），区分三种结果：返回 true 且
+    // text 非空是读到了；返回 true 且 text 为空是文档在这一侧到头了；返回 false 是宿主不给读。默认实现分不出
+    // 「到头」和「不给读」，读不到一律当成不给读。
+    virtual bool ReadTextBesideCaret(bool before, std::size_t count, std::wstring &text)
+    {
+        text = before ? TextBeforeCaret(count) : TextAfterCaret(count);
+        return !text.empty();
+    }
     // 把光标前 count 个字符换成 replacement，光标留在 replacement 之后。宿主不支持时返回 false。
     virtual bool ReplaceTextBeforeCaret(std::size_t count, const std::wstring &replacement) = 0;
     // 光标左右移动 delta 个字符（成对标点把光标放回两半之间）。宿主不支持时返回 false。

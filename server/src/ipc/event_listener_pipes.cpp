@@ -218,6 +218,9 @@ void SendInitialWorkerConfiguration(uint64_t client_id)
     SendToTsfWorkerThreadClientViaNamedpipe(client_id,
                                             Global::DataFromServerMsgTypeToTsfWorkerThread::PairedPunctuationChanged,
                                             GetConfiguredPairedPunctuationEnabled() ? L"1" : L"0");
+    SendToTsfWorkerThreadClientViaNamedpipe(
+        client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::DiscardSpellingOnBlurChanged,
+        GetConfiguredDiscardSpellingOnBlurEnabled() ? L"1" : L"0");
     SendToTsfWorkerThreadClientViaNamedpipe(client_id,
                                             Global::DataFromServerMsgTypeToTsfWorkerThread::EnumerationCommaKeysChanged,
                                             FormatEnumerationCommaWorkerPayload());
@@ -244,6 +247,12 @@ void SendInitialWorkerConfiguration(uint64_t client_id)
         FormatPagingHelpcodeWorkerPayload());
     SendToTsfWorkerThreadClientViaNamedpipe(client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::VModeChanged,
                                             FormatVModeWorkerPayload());
+    SendToTsfWorkerThreadClientViaNamedpipe(
+        client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::ChineseAsciiSpacingChanged,
+        FormatChineseAsciiSpacingWorkerPayload());
+    SendToTsfWorkerThreadClientViaNamedpipe(
+        client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::CandidateSelectKeysChanged,
+        FormatCandidateSelectKeysWorkerPayload());
     SendToTsfWorkerThreadClientViaNamedpipe(
         client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::MidSentenceHelpcodeUppercaseChanged,
         FormatMidSentenceHelpcodeUppercaseWorkerPayload());

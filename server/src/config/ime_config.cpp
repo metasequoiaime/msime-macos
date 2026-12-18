@@ -91,6 +91,16 @@ bool g_escape_keeps_selected_word = false;
 // 回车上屏英文时顺带写入英文词库。默认开启，保持原有行为。
 bool g_enter_learns_english_word = true;
 bool g_english_commit_with_space = true;
+// 汉字与 ASCII 英文字母/数字相邻上屏时补半角空格。默认关闭，升级用户零行为变化。
+bool g_chinese_ascii_spacing = false;
+// 开着上面那个开关时，把一条候选内部的汉字与 ASCII 字母/数字也隔开。默认关闭。
+bool g_chinese_ascii_spacing_within_word = false;
+// 二三候选键：; 与 '、左右 Shift、左右 Ctrl 三组可以同时开。默认都关，升级用户的分号、单引号、Shift 和 Ctrl 保持原样。
+bool g_second_third_semicolon_quote = false;
+bool g_second_third_shift = false;
+bool g_second_third_ctrl = false;
+// 全拼下单引号是隔音符；开了这项才让它也选第三候选（分号不受影响）。默认关闭。
+bool g_quanpin_quote_selects_third = false;
 // 五笔 z 键角色两态：off | wildcard。非法值回落 off（升级用户零变化）。
 std::string g_wubi_z_mode = "off";
 // 四码唯一自动上屏与顶字是两个独立开关，与混输、z 键角色都无关：前者决定第四键落下即上屏，
@@ -221,6 +231,7 @@ bool g_smart_punctuation_direct_digit_enabled = false;
 bool g_smart_punctuation_direct_letter_enabled = false;
 bool g_smart_punctuation_repeat_to_chinese_enabled = false;
 bool g_paired_punctuation_enabled = true;
+bool g_discard_spelling_on_blur_enabled = false;
 bool g_enumeration_comma_backslash_enabled = true;
 bool g_enumeration_comma_slash_enabled = true;
 std::string g_punctuation_lock = "follow";
@@ -551,6 +562,12 @@ bool LoadImeConfig()
         g_escape_keeps_selected_word = tbl["input"]["escape_keeps_selected_word"].value_or(false);
         g_enter_learns_english_word = tbl["input"]["enter_learns_english_word"].value_or(true);
         g_english_commit_with_space = tbl["input"]["english_commit_with_space"].value_or(true);
+        g_chinese_ascii_spacing = tbl["input"]["chinese_ascii_spacing"].value_or(false);
+        g_chinese_ascii_spacing_within_word = tbl["input"]["chinese_ascii_spacing_within_word"].value_or(false);
+        g_second_third_semicolon_quote = tbl["input"]["second_third_semicolon_quote"].value_or(false);
+        g_second_third_shift = tbl["input"]["second_third_shift"].value_or(false);
+        g_second_third_ctrl = tbl["input"]["second_third_ctrl"].value_or(false);
+        g_quanpin_quote_selects_third = tbl["input"]["quanpin_quote_selects_third"].value_or(false);
         const std::string z_mode = tbl["input"]["wubi_z_mode"].value_or(std::string("off"));
         g_wubi_z_mode = z_mode == "wildcard" ? "wildcard" : "off";
         g_wubi_four_code_auto_commit = tbl["input"]["wubi_four_code_auto_commit"].value_or(true);
@@ -776,6 +793,7 @@ bool LoadImeConfig()
         g_smart_punctuation_repeat_to_chinese_enabled =
             tbl["input"]["smart_punctuation_repeat_to_chinese"].value_or(false);
         g_paired_punctuation_enabled = tbl["input"]["paired_punctuation"].value_or(true);
+        g_discard_spelling_on_blur_enabled = tbl["input"]["discard_spelling_on_blur"].value_or(false);
         g_enumeration_comma_backslash_enabled = tbl["input"]["enumeration_comma_backslash"].value_or(true);
         g_enumeration_comma_slash_enabled = tbl["input"]["enumeration_comma_slash"].value_or(true);
         // 至少留一个出顿号的键：手改成两个都关时按默认处理。
@@ -958,6 +976,7 @@ bool LoadImeConfig()
         voice.doubao_enable_itn = tbl["voice_input"]["doubao_enable_itn"].value_or(true);
         voice.doubao_enable_punc = tbl["voice_input"]["doubao_enable_punc"].value_or(true);
         voice.doubao_enable_ddc = tbl["voice_input"]["doubao_enable_ddc"].value_or(false);
+        voice.doubao_enable_nonstream = tbl["voice_input"]["doubao_enable_nonstream"].value_or(false);
         voice.doubao_boosting_table_id = tbl["voice_input"]["doubao_boosting_table_id"].value_or(std::string());
         voice.asr_model = tbl["voice_input"]["asr_model"].value_or(std::string());
         voice.polish_provider = tbl["voice_input"]["polish_provider"].value_or(std::string("siliconflow"));

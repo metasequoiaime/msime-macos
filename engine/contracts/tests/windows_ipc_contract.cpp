@@ -1,3 +1,5 @@
+#include "../candidate_select_keys.h"
+#include "../chinese_ascii_spacing.h"
 #include "../date_time_input.h"
 #include "../direct_helpcode.h"
 #include "../enumeration_comma.h"
@@ -46,7 +48,7 @@ int main()
            FanyImeProtocol::TemporaryJapaneseLongVowel) == 0);
     CHECK(FanyImeWorkerReplyType::TemporaryJapanesePolicyChanged == 36);
     CHECK(FanyImeWorkerReplyType::UpdateInstallerReady == 40);
-    CHECK(FanyImeWorkerReplyType::MaxKnown == FanyImeWorkerReplyType::PagingHelpcodeKeysChanged);
+    CHECK(FanyImeWorkerReplyType::MaxKnown == FanyImeWorkerReplyType::CandidateSelectKeysChanged);
     for (const wchar_t payload : FanyImeTemporaryJapanese::PayloadAlphabet)
     {
         CHECK(FanyImeTemporaryJapanese::IsValidPayload(payload));
@@ -247,6 +249,124 @@ int main()
     CHECK(FanyImeWorkerReplyType::DirectHelpcodeEndTriggerChanged == 41);
     CHECK(FanyImeWorkerReplyType::PagingHelpcodeKeysChanged == 44);
     CHECK(FanyImePipeFlags::PagingHelpcodeRewrite == 0x00400000u);
+    // 49 是离开时清除未选词拼音的开关；中英文间加空格的同步是 50。
+    CHECK(FanyImeWorkerReplyType::DiscardSpellingOnBlurChanged == 49);
+    CHECK(FanyImeWorkerReplyType::ChineseAsciiSpacingChanged == 50);
+    // 二三候选键的同步是 51。
+    CHECK(FanyImeWorkerReplyType::CandidateSelectKeysChanged == 51);
+    {
+        // 二三候选键：设置值 → 生效的键 → 载荷，两侧对同一颗键算出同一个序号。
+        namespace Keys = FanyImeCandidateSelectKeys;
+        using Keys::Selection;
+        CHECK(Keys::FlagsFor(Selection{}, true) == 0u);
+        CHECK(Keys::FlagsFor(Selection{true, false, false}, true) == (Keys::kSemicolon | Keys::kQuote));
+        // 全拼没另开单引号时只留分号：单引号仍是隔音符。
+        CHECK(Keys::FlagsFor(Selection{true, false, false}, false) == Keys::kSemicolon);
+        CHECK(Keys::FlagsFor(Selection{false, true, false}, false) == Keys::kShift &&
+              Keys::FlagsFor(Selection{false, false, true}, true) == Keys::kControl);
+        // 三组可以同时开。
+        CHECK(Keys::FlagsFor(Selection{true, true, true}, true) == Keys::kAll);
+        CHECK(Keys::FlagsFor(Selection{true, false, true}, false) == (Keys::kSemicolon | Keys::kControl));
+        CHECK(Keys::ModifierReleaseKey(Keys::kShift | Keys::kControl, true, false) == Keys::kVkLShift &&
+              Keys::ModifierReleaseKey(Keys::kShift | Keys::kControl, false, true) == Keys::kVkRControl);
+        CHECK(Keys::PayloadFor<wchar_t>(0) == L'0' && Keys::PayloadFor<wchar_t>(Keys::kAll) == L'?');
+        for (unsigned flags = 0; flags <= Keys::kAll; ++flags)
+        {
+            CHECK(Keys::IsValidPayload(Keys::PayloadFor<wchar_t>(flags)));
+            CHECK(Keys::FlagsFromPayload(Keys::PayloadFor<wchar_t>(flags)) == flags);
+            CHECK(Keys::FlagsFromPayload(Keys::PayloadFor<char>(flags)) == flags);
+        }
+        // 不认识的载荷当成全关：TSF 不会因为一帧坏数据开始吃键。
+        CHECK(!Keys::IsValidPayload(L'@') && Keys::FlagsFromPayload(L'@') == 0u && Keys::FlagsFromPayload(L'/') == 0u);
+        // 键位与字符都要对上：Shift+; 打出 ':'，Shift+' 打出 '"'，都不是选词键。
+        CHECK(Keys::SlotForKey(0xBAu, ';') == 1 && Keys::SlotForKey(0xDEu, '\'') == 2);
+        CHECK(Keys::SlotForKey(0xBAu, ':') == -1 && Keys::SlotForKey(0xDEu, '"') == -1);
+        CHECK(Keys::SlotForKey('2', '2') == -1 && Keys::SlotForKey(0x10u, 0) == -1);
+        CHECK(Keys::SlotForKey(0xA0u, 0) == 1 && Keys::SlotForKey(0xA1u, 0) == 2);
+        CHECK(Keys::SlotForKey(0xA2u, 0) == 1 && Keys::SlotForKey(0xA3u, 0) == 2);
+        CHECK(Keys::DigitForKey(0xBAu, ';') == '2' && Keys::DigitForKey(0xDEu, '\'') == '3');
+        CHECK(Keys::DigitForKey(0xA1u, 0) == '3' && Keys::DigitForKey(0xBAu, ':') == 0u);
+        CHECK(Keys::IsEnabledCharacterKey(Keys::kSemicolon, 0xBAu, ';') &&
+              !Keys::IsEnabledCharacterKey(Keys::kSemicolon, 0xDEu, '\'') &&
+              Keys::IsEnabledCharacterKey(Keys::kSemicolon | Keys::kQuote, 0xDEu, '\''));
+        CHECK(!Keys::IsEnabledCharacterKey(Keys::kShift, 0xBAu, ';') &&
+              !Keys::IsEnabledCharacterKey(Keys::kAll, 0xA0u, 0));
+        CHECK(Keys::ModifierReleaseKey(Keys::kShift, true, false) == 0xA0u &&
+              Keys::ModifierReleaseKey(Keys::kShift, true, true) == 0xA1u &&
+              Keys::ModifierReleaseKey(Keys::kShift, false, true) == 0u);
+        CHECK(Keys::ModifierReleaseKey(Keys::kControl, false, false) == 0xA2u &&
+              Keys::ModifierReleaseKey(Keys::kControl, false, true) == 0xA3u &&
+              Keys::ModifierReleaseKey(Keys::kSemicolon | Keys::kQuote, true, false) == 0u);
+    }
+    {
+        // 中英文间加空格：TSF 处理上屏文字与文档的交界，Server 处理同一次上屏内部。
+        namespace Spacing = FanyImeChineseAsciiSpacing;
+        using Spacing::CharClass;
+        CHECK(Spacing::Classify(U'中') == CharClass::Han && Spacing::Classify(U'〇') == CharClass::Han &&
+              Spacing::Classify(0x20BB7) == CharClass::Han && Spacing::Classify(U'a') == CharClass::AsciiAlnum &&
+              Spacing::Classify(U'Z') == CharClass::AsciiAlnum && Spacing::Classify(U'7') == CharClass::AsciiAlnum);
+        // 全角字母数字、标点、空格、假名都是 Other：挨着它们不补。
+        CHECK(Spacing::Classify(U'Ａ') == CharClass::Other && Spacing::Classify(U'３') == CharClass::Other &&
+              Spacing::Classify(U'，') == CharClass::Other && Spacing::Classify(U' ') == CharClass::Other &&
+              Spacing::Classify(U'か') == CharClass::Other && Spacing::Classify(U'_') == CharClass::Other);
+        CHECK(Spacing::NeedsSpace(CharClass::Han, CharClass::AsciiAlnum) &&
+              Spacing::NeedsSpace(CharClass::AsciiAlnum, CharClass::Han) &&
+              !Spacing::NeedsSpace(CharClass::Han, CharClass::Han) &&
+              !Spacing::NeedsSpace(CharClass::AsciiAlnum, CharClass::AsciiAlnum) &&
+              !Spacing::NeedsSpace(CharClass::Other, CharClass::Han));
+        // 宽字符的首尾类别：代理对（扩展 B 的 𠮷）算一个汉字，落单的代理项是 Other。
+        const std::u16string surrogate = u"\U00020BB7";
+        CHECK(Spacing::FirstClass(surrogate.data(), surrogate.size()) == CharClass::Han &&
+              Spacing::LastClass(surrogate.data(), surrogate.size()) == CharClass::Han);
+        CHECK(Spacing::FirstClass(surrogate.data(), 1) == CharClass::Other &&
+              Spacing::LastClass(surrogate.data() + 1, 1) == CharClass::Other);
+        const std::wstring python = L"Python";
+        CHECK(Spacing::FirstClass(python.data(), python.size()) == CharClass::AsciiAlnum &&
+              Spacing::FirstClass(python.data(), 0) == CharClass::Other);
+        // 左边：文档读得到就用文档；文档到头不补；读不到才用 TSF 自己记的上一次写入，作废了就不补。
+        const Spacing::Neighbor known{Spacing::NeighborRead::Known, CharClass::Han};
+        const Spacing::Neighbor edge{Spacing::NeighborRead::DocumentEdge, CharClass::Other};
+        const Spacing::Neighbor unavailable{Spacing::NeighborRead::Unavailable, CharClass::Other};
+        CHECK(Spacing::ResolveLeft(known, true, CharClass::AsciiAlnum) == CharClass::Han);
+        CHECK(Spacing::ResolveLeft(edge, true, CharClass::Han) == CharClass::Other);
+        CHECK(Spacing::ResolveLeft(unavailable, true, CharClass::Han) == CharClass::Han &&
+              Spacing::ResolveLeft(unavailable, false, CharClass::Han) == CharClass::Other);
+        CHECK(Spacing::ResolveRight(known) == CharClass::Han && Spacing::ResolveRight(unavailable) == CharClass::Other);
+        // 「我用|写」中间上屏 Python：两边都补；已有空格或标点的一边不补；空文字（取消）什么都不补。
+        auto padding = Spacing::DecidePadding(CharClass::Han, python.data(), python.size(), CharClass::Han);
+        CHECK(padding.before && padding.after);
+        padding = Spacing::DecidePadding(CharClass::Other, python.data(), python.size(), CharClass::Han);
+        CHECK(!padding.before && padding.after);
+        const std::wstring chinese = L"写了";
+        padding = Spacing::DecidePadding(CharClass::AsciiAlnum, chinese.data(), chinese.size(), CharClass::Other);
+        CHECK(padding.before && !padding.after);
+        padding = Spacing::DecidePadding(CharClass::Han, chinese.data(), 0, CharClass::AsciiAlnum);
+        CHECK(!padding.before && !padding.after);
+        // 已经带着空格的上屏文字（英文模式补的尾随空格）不再补。
+        const std::wstring spaced = L"Python ";
+        padding = Spacing::DecidePadding(CharClass::Han, spaced.data(), spaced.size(), CharClass::Han);
+        CHECK(padding.before && !padding.after);
+        // Server：一条候选内部和造词前缀的交界。
+        CHECK(Spacing::SpaceWithinUtf8("卡拉OK") == "卡拉 OK" && Spacing::SpaceWithinUtf8("3D打印") == "3D 打印" &&
+              Spacing::SpaceWithinUtf8("A股T恤") == "A 股 T 恤" && Spacing::SpaceWithinUtf8("Python") == "Python" &&
+              Spacing::SpaceWithinUtf8("我用 Python") == "我用 Python" && Spacing::SpaceWithinUtf8("") == "");
+        CHECK(Spacing::SpaceWithinUtf8("\xE6\x88\x91\xFF"
+                                       "A") == "\xE6\x88\x91\xFF"
+                                               "A");
+        CHECK(Spacing::JoinUtf8("我用", "Python") == "我用 Python" &&
+              Spacing::JoinUtf8("我用，", "Python") == "我用，Python" && Spacing::JoinUtf8("T恤", "衫") == "T恤衫" &&
+              Spacing::JoinUtf8("", "Python") == "Python");
+        CHECK(Spacing::FirstClassUtf8("𠮷a") == CharClass::Han && Spacing::LastClassUtf8("a𠮷") == CharClass::Han &&
+              Spacing::LastClassUtf8("我a") == CharClass::AsciiAlnum &&
+              Spacing::LastClassUtf8("\xE6\x88") == CharClass::Other);
+    }
+    // The second/third candidate flag stays clear of every other flag bit.
+    CHECK((FanyImePipeFlags::CandidateSlotSelect & 7u) == 0);
+    CHECK((FanyImePipeFlags::CandidateSlotSelect &
+           (FanyImePipeFlags::UiLess | FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
+            FanyImePipeFlags::ImeSwitchCapsSnapshotEnabled | FanyImeTrilingualInput::CycleRequestMask |
+            FanyImePipeFlags::SensitiveField | FanyImePipeFlags::HorizontalArrowSelection |
+            FanyImePipeFlags::DirectHelpcodeEndTriggerRewrite | FanyImePipeFlags::PagingHelpcodeRewrite)) == 0);
     // EnumerationCommaKeysChanged 的载荷：\ 和 / 各一位，两个都没勾按只有 \ 发。
     CHECK(FanyImeEnumerationComma::PayloadFor(true, false) == L'1' &&
           FanyImeEnumerationComma::PayloadFor(false, true) == L'2' &&

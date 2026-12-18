@@ -10,6 +10,7 @@
 #include "tip_globals.h"
 #include "tip_session.h"
 #include "config/ime_config.h"
+#include "engine/contracts/candidate_select_keys.h"
 #include "engine/contracts/date_time_input.h"
 #include "engine/contracts/direct_helpcode.h"
 #include "engine/contracts/enumeration_comma.h"
@@ -148,6 +149,19 @@ bool IsCommitWithHighlightedCandidatePunctuationInCandidateMode(UINT uCode, WCHA
     }
 
     return wch != 0 && Global::CommitWithHighlightedCandPunc.count(wch) > 0;
+}
+
+// 二三候选的 ; 与 '（engine/contracts/candidate_select_keys.h）：Server 发来的生效键里有它时，有候选（与数字选词同一个
+// 条件）就按数字 2 / 3 选词。调用方先把编码用途（双拼 ing 韵母、辅助码引导键）判掉；日语模式下照旧，英文候选模式里
+// 单引号仍是输入的一部分。生效时单引号不再是手动隔音符。
+bool IsCandidateSlotCharacterKey(UINT uCode, WCHAR wch, const WCHAR *raw, size_t length)
+{
+    const unsigned flags = Global::CandidateSelectKeys.load(std::memory_order_relaxed);
+    if (!FanyImeCandidateSelectKeys::IsEnabledCharacterKey(flags, uCode, wch) || IsJapaneseKeyMode(raw, length))
+    {
+        return false;
+    }
+    return uCode != VK_OEM_7 || (GetTemporaryJapanesePolicy() & FanyImeTemporaryJapanese::EnglishCandidates) == 0;
 }
 
 bool IsManualPinyinSeparatorInComposition(WCHAR wch, BOOL fComposing, CANDIDATE_MODE candidateMode,
@@ -299,7 +313,8 @@ BOOL CompositionEngine::IsVirtualKeyNeed(UINT uCode, WCHAR *pwch, BOOL fComposin
         return TRUE;
     };
 
-    if (IsManualPinyinSeparatorInComposition(pwch ? *pwch : 0, fComposing, candidateMode, length))
+    if (IsManualPinyinSeparatorInComposition(pwch ? *pwch : 0, fComposing, candidateMode, length) &&
+        !IsCandidateSlotCharacterKey(uCode, pwch ? *pwch : 0, buffer, length))
     {
         return set(CATEGORY_COMPOSING, FUNCTION_INPUT);
     }
@@ -364,6 +379,14 @@ BOOL CompositionEngine::IsVirtualKeyNeed(UINT uCode, WCHAR *pwch, BOOL fComposin
         IsDirectHelpcodeSlashKey(uCode, pwch ? *pwch : 0, buffer, length, _caretPosition))
     {
         return set(CATEGORY_COMPOSING, FUNCTION_INPUT);
+    }
+
+    // 二三候选的 ; '：编码用途（上面的 ing 韵母、辅助码引导键）之后、标点顶高亮候选之前。派发时打上
+    // FanyImePipeFlags::CandidateSlotSelect，Server 改写成数字 2 / 3 选词。
+    if ((candidateMode != CANDIDATE_NONE || length > 0) &&
+        IsCandidateSlotCharacterKey(uCode, pwch ? *pwch : 0, buffer, length))
+    {
+        return set(CATEGORY_CANDIDATE, FUNCTION_SELECT_BY_NUMBER);
     }
 
     if (IsCommitWithHighlightedCandidatePunctuationInCandidateMode(uCode, pwch ? *pwch : 0, candidateMode, buffer,
