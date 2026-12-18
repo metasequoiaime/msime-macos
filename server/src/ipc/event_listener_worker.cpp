@@ -156,6 +156,8 @@ struct Task
     std::vector<EnglishIme::TranslationResult> translation_results;
     uint64_t translation_generation = 0;
     bool translation_merge = false;
+    // ApplyCandidatePhonetics：词库查回来的音标。
+    std::vector<EnglishIme::Phonetic> phonetics;
     MixedCandidates::Result mixed_result;
     std::string mixed_input;
     uint64_t mixed_generation = 0;
@@ -565,6 +567,11 @@ void WorkerThread()
         case TaskType::ApplyCandidateTranslations: {
             ApplyCandidateTranslations(std::move(task.translation_results), task.translation_generation,
                                        task.translation_merge);
+            break;
+        }
+
+        case TaskType::ApplyCandidatePhonetics: {
+            ApplyCandidatePhonetics(std::move(task.phonetics));
             break;
         }
 
@@ -986,7 +993,8 @@ void WorkerThread()
                 std::to_string(GetConfiguredCandidateFontSize()) + '|' +
                 std::to_string(GetConfiguredCandidateWindowPreeditFontSize()) + '|' +
                 GetConfiguredCandidateEnglishFont() + '|' + GetConfiguredCandidateFont() + '|' +
-                GetConfiguredCandidateSkin();
+                GetConfiguredCandidateSkin() + '|' + GetConfiguredCandidateTranslationFont() + '|' +
+                std::to_string(GetConfiguredCandidateTranslationFontSize());
             const bool fit_layout_changed = fit_layout_signature != layout_signature;
             fit_layout_signature = layout_signature;
             const bool page_size_changed = Global::candidate_ui.page_size != pageSize ||
@@ -1194,6 +1202,18 @@ void EnqueueEnglishCandidates(std::vector<WordItem> candidates, const std::strin
         task.english_generation = generation;
         task.client_id = origin.client_id;
         task.activation_epoch = origin.activation_epoch;
+        PushTaskLocked(std::move(task));
+    }
+    pipe_queueCv.notify_one();
+}
+
+void EnqueueCandidatePhonetics(std::vector<EnglishIme::Phonetic> phonetics)
+{
+    {
+        std::lock_guard lock(queueMutex);
+        Task task;
+        task.type = TaskType::ApplyCandidatePhonetics;
+        task.phonetics = std::move(phonetics);
         PushTaskLocked(std::move(task));
     }
     pipe_queueCv.notify_one();

@@ -360,6 +360,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
     const CustomTranslationConfig &custom_translation = GetConfiguredCustomTranslation();
     const AliyunMtConfig &aliyun_mt = GetConfiguredAliyunMt();
     const NiuTransConfig &niutrans = GetConfiguredNiuTrans();
+    const BilibiliTranslateConfig &bilibili_translate = GetConfiguredBilibiliTranslate();
     const auto translation = GetConfiguredTranslation();
     const NetworkProxyConfig network_proxy = GetConfiguredNetworkProxy();
     const SyncConfig sync = GetConfiguredSync();
@@ -475,8 +476,13 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"floating_toolbar_shadow", GetConfiguredFloatingToolbarShadow()},
             {"cn_en_mixed_input", GetConfiguredEnglishCandidatesEnabled()},
             {"candidate_translations", GetConfiguredCandidateTranslationsEnabled()},
+            {"english_candidate_translations", GetConfiguredEnglishCandidateTranslationsEnabled()},
             {"candidate_translation_show_pos", GetConfiguredCandidateTranslationShowPos()},
             {"candidate_translation_single_sense", GetConfiguredCandidateTranslationSingleSense()},
+            {"english_candidate_translation_show_pos", GetConfiguredEnglishCandidateTranslationShowPos()},
+            {"english_candidate_translation_single_sense", GetConfiguredEnglishCandidateTranslationSingleSense()},
+            {"candidate_translation_phonetics", GetConfiguredCandidateTranslationPhonetics()},
+            {"english_candidate_phonetics", GetConfiguredEnglishCandidatePhonetics()},
             {"cn_en_mixed_input_min_chars", GetConfiguredEnglishMixedInputMinChars()},
             {"cn_en_mixed_input_first_page_count", GetConfiguredEnglishMixedInputFirstPageCount()},
             {"emoji_mixed_input", GetConfiguredEmojiMixedInputEnabled()},
@@ -615,6 +621,8 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"default_font_css_family", ResolveSystemFontFamilyForCss(GetConfiguredCandidateDefaultFont())},
             {"font_size", GetConfiguredCandidateFontSize()},
             {"candidate_window_preedit_font_size", GetConfiguredCandidateWindowPreeditFontSize()},
+            {"translation_font", GetConfiguredCandidateTranslationFont()},
+            {"translation_font_size", GetConfiguredCandidateTranslationFontSize()},
             {"cand_text_color", GetConfiguredCandidateTextColor()},
             {"system_fonts", GetSystemFontFamilies()},
             {"external_candidate_skins", std::move(external_skins)},
@@ -691,7 +699,11 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"endpoint", custom_translation.endpoint},
             {"api_key", custom_translation.api_key}}},
           {"niutrans", {{"enabled", niutrans.enabled}, {"app_id", niutrans.app_id}, {"apikey", niutrans.apikey}}},
-          {"translation", {{"provider", translation->provider}}},
+          {"bilibili_translate", {{"model", bilibili_translate.model}}},
+          {"translation",
+           {{"provider", translation->provider},
+            {"english_provider", translation->english_provider},
+            {"english_target_language", translation->english_target_language}}},
           {"network", {{"proxy_mode", network_proxy.mode}, {"proxy_server", network_proxy.server}}},
           {"sync",
            {{"enabled", sync.enabled},
@@ -908,6 +920,10 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredCandidateFontSize(static_cast<int>(data.at("value").as_int64()));
     if (path == "appearance.candidate_window_preedit_font_size")
         return SetConfiguredCandidateWindowPreeditFontSize(static_cast<int>(data.at("value").as_int64()));
+    if (path == "appearance.translation_font")
+        return SetConfiguredCandidateTranslationFont(json::value_to<std::string>(data.at("value")));
+    if (path == "appearance.translation_font_size")
+        return SetConfiguredCandidateTranslationFontSize(static_cast<int>(data.at("value").as_int64()));
     if (path == "appearance.cand_text_color")
         return SetConfiguredCandidateTextColor(json::value_to<std::string>(data.at("value")));
     if (path == "appearance.theme_mode")
@@ -967,10 +983,20 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredEnglishCandidatesEnabled(json::value_to<bool>(data.at("value")));
     if (path == "general.candidate_translations")
         return SetConfiguredCandidateTranslationsEnabled(json::value_to<bool>(data.at("value")));
+    if (path == "general.english_candidate_translations")
+        return SetConfiguredEnglishCandidateTranslationsEnabled(json::value_to<bool>(data.at("value")));
     if (path == "general.candidate_translation_show_pos")
         return SetConfiguredCandidateTranslationShowPos(json::value_to<bool>(data.at("value")));
     if (path == "general.candidate_translation_single_sense")
         return SetConfiguredCandidateTranslationSingleSense(json::value_to<bool>(data.at("value")));
+    if (path == "general.english_candidate_translation_show_pos")
+        return SetConfiguredEnglishCandidateTranslationShowPos(json::value_to<bool>(data.at("value")));
+    if (path == "general.english_candidate_translation_single_sense")
+        return SetConfiguredEnglishCandidateTranslationSingleSense(json::value_to<bool>(data.at("value")));
+    if (path == "general.candidate_translation_phonetics")
+        return SetConfiguredCandidateTranslationPhonetics(json::value_to<bool>(data.at("value")));
+    if (path == "general.english_candidate_phonetics")
+        return SetConfiguredEnglishCandidatePhonetics(json::value_to<bool>(data.at("value")));
     if (path == "general.cn_en_mixed_input_min_chars")
         return SetConfiguredEnglishMixedInputMinChars(static_cast<int>(data.at("value").as_int64()));
     if (path == "general.cn_en_mixed_input_first_page_count")
@@ -1151,10 +1177,19 @@ bool ApplyConfigUpdate(const json::object &data)
         return value.is_string() && SetConfiguredNiuTransString(path.substr(std::string("niutrans.").size()),
                                                                 json::value_to<std::string>(value));
     }
-    if (path == "translation.provider")
+    if (path.rfind("bilibili_translate.", 0) == 0)
     {
         const json::value &value = data.at("value");
-        return value.is_string() && SetConfiguredTranslationString("provider", json::value_to<std::string>(value));
+        return value.is_string() &&
+               SetConfiguredBilibiliTranslateString(path.substr(std::string("bilibili_translate.").size()),
+                                                    json::value_to<std::string>(value));
+    }
+    if (path == "translation.provider" || path == "translation.english_provider" ||
+        path == "translation.english_target_language")
+    {
+        const json::value &value = data.at("value");
+        return value.is_string() && SetConfiguredTranslationString(path.substr(std::string("translation.").size()),
+                                                                   json::value_to<std::string>(value));
     }
     if (path.rfind("network.", 0) == 0)
     {

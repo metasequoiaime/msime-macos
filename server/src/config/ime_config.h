@@ -187,18 +187,32 @@ struct NiuTransConfig
     std::string apikey;
 };
 
+// [bilibili_translate] 段：哔哩哔哩 Index-Translate 免费接口，不需要凭据，只选模型。
+struct BilibiliTranslateConfig
+{
+    std::string model = "Index-Translate-2B";
+};
+
 // 候选词翻译读取的整份配置快照。provider 来自 [translation].provider，旧配置没有这个键时由
 // [tencent_tmt]/[aliyun_mt]/[custom_translation]/[niutrans] 的 enabled 布尔在加载时推导；其余字段是各提供方
 // 配置的副本，ai 复用 AI 辅助当前服务商。配置加载和相关设置写入后整份替换，翻译 worker 与
 // 候选线程只读快照，不直接读会被重载改写的各段全局字符串。
 struct TranslationConfig
 {
-    // tencent | aliyun | niutrans | custom | ai
+    // tencent | aliyun | niutrans | custom | ai | bilibili
     std::string provider = "tencent";
+    // 英文候选（英文候选模式与中文里混输的英文）译成的语种，来自 [translation].english_target_language：
+    // zh / fr / ja / es / ru / de / ko / th / vi / it。中文候选的目标语种仍是 tencent.target_language。
+    std::string english_target_language = "zh";
+    // 英文候选用的在线翻译服务，来自 [translation].english_provider，取值同 provider。配置里没有或不合法时
+    // 跟着 provider 走（english_provider_explicit 为假，腾讯云的旧门禁也跟着中文那边）。
+    std::string english_provider = "tencent";
+    bool english_provider_explicit = false;
     TencentTmtConfig tencent;
     AliyunMtConfig aliyun;
     CustomTranslationConfig custom;
     NiuTransConfig niutrans;
+    BilibiliTranslateConfig bilibili;
     struct Ai
     {
         std::string provider;
@@ -287,6 +301,11 @@ int GetConfiguredCandidateFontSize();
 bool SetConfiguredCandidateFontSize(int font_size);
 int GetConfiguredCandidateWindowPreeditFontSize();
 bool SetConfiguredCandidateWindowPreeditFontSize(int font_size);
+// 候选译文（含音标）的字体与字号。字体为空跟随候选窗主字体；字号 0 为自动（候选字号的 78%）。
+const std::string &GetConfiguredCandidateTranslationFont();
+bool SetConfiguredCandidateTranslationFont(const std::string &font);
+int GetConfiguredCandidateTranslationFontSize();
+bool SetConfiguredCandidateTranslationFontSize(int font_size);
 bool GetConfiguredDiagnosticLogEnabled();
 bool SetConfiguredDiagnosticLogEnabled(bool enabled);
 bool GetConfiguredTsfDiagnosticLogEnabled();
@@ -577,12 +596,27 @@ bool GetConfiguredFloatingToolbarShadow();
 bool SetConfiguredFloatingToolbarShadow(bool enabled);
 bool GetConfiguredEnglishCandidatesEnabled();
 bool SetConfiguredEnglishCandidatesEnabled(bool enabled);
+// 中文候选的译文（译成 tencent_tmt.target_language）。
 bool GetConfiguredCandidateTranslationsEnabled();
 bool SetConfiguredCandidateTranslationsEnabled(bool enabled);
+// 英文候选的译文（英文候选模式与中文里混输的英文，译成 translation.english_target_language）。
+bool GetConfiguredEnglishCandidateTranslationsEnabled();
+bool SetConfiguredEnglishCandidateTranslationsEnabled(bool enabled);
 bool GetConfiguredCandidateTranslationShowPos();
 bool SetConfiguredCandidateTranslationShowPos(bool show);
 bool GetConfiguredCandidateTranslationSingleSense();
 bool SetConfiguredCandidateTranslationSingleSense(bool single);
+// 英文候选（含中文候选里混输的英文）译文的显示方式，与上面中文候选那一套分开设。
+bool GetConfiguredEnglishCandidateTranslationShowPos();
+bool SetConfiguredEnglishCandidateTranslationShowPos(bool show);
+bool GetConfiguredEnglishCandidateTranslationSingleSense();
+bool SetConfiguredEnglishCandidateTranslationSingleSense(bool single);
+// 音标（english.db 的 en_ipa，由 CMUdict 转写）：中文候选那边只在目标语种是英语时生效，
+// 标的是英文译文的音标；英文候选那边标候选词本身的音标，不依赖英文候选翻译开关。
+bool GetConfiguredCandidateTranslationPhonetics();
+bool SetConfiguredCandidateTranslationPhonetics(bool show);
+bool GetConfiguredEnglishCandidatePhonetics();
+bool SetConfiguredEnglishCandidatePhonetics(bool show);
 int GetConfiguredEnglishMixedInputMinChars();
 bool SetConfiguredEnglishMixedInputMinChars(int min_chars);
 int GetConfiguredEnglishMixedInputFirstPageCount();
@@ -836,8 +870,13 @@ bool SetConfiguredAliyunMtString(const std::string &key, const std::string &valu
 const NiuTransConfig &GetConfiguredNiuTrans();
 bool SetConfiguredNiuTransBool(const std::string &key, bool value);
 bool SetConfiguredNiuTransString(const std::string &key, const std::string &value);
+const BilibiliTranslateConfig &GetConfiguredBilibiliTranslate();
+bool SetConfiguredBilibiliTranslateString(const std::string &key, const std::string &value);
 bool IsValidTranslationProvider(const std::string &provider);
+// 英文候选可选的目标语种：中文，加上中文候选可选的除英语外的那些。
+bool IsValidEnglishTranslationTargetLanguage(const std::string &language);
 std::shared_ptr<const TranslationConfig> GetConfiguredTranslation();
+// key 为 provider、english_provider 或 english_target_language。
 bool SetConfiguredTranslationString(const std::string &key, const std::string &value);
 // Snapshot by value: download threads and the cloud worker read it while the settings host rewrites it.
 NetworkProxyConfig GetConfiguredNetworkProxy();

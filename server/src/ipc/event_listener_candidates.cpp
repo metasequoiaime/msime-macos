@@ -14,6 +14,8 @@
 #include "ipc/candidate_expansion_policy.h"
 #include "ipc/queried_candidate_arrangement_policy.h"
 #include "ipc/candidate_ui_owner.h"
+#include "ipc/candidate_translation_query.h"
+#include "ipc/translation_page_visibility.h"
 #include "ipc/input_key_policy.h"
 #include "utils/common_utils.h"
 #include "utils/hanzi_pinyin.h"
@@ -25,6 +27,7 @@
 #include "engine/user_dictionary/user_dictionary_journal.h"
 #include "cloud/cloud_translation.h"
 #include "english/english_ime.h"
+#include "conversion/chinese_converter.h"
 #include "config/configured_wubi.h"
 #include "ai/jev_candidate_policy.h"
 #include "settings/collocation_model.h"
@@ -57,59 +60,18 @@ void PrepareCandidateTranslationRequest();
 
 std::string g_candidate_translation_scope;
 
+// 键的推导本身在 FanyImeIpc::CandidateTranslationQuery，发请求、组页和重绘判断都走这一个入口，两边的键才一致。
+// 注音候选是原生繁体，没有简体底词，键取它的简体形式（OpenCC）；其余方案的键与转换无关。
+bool CanonicalTranslationQuery(const WordItem &item, EnglishIme::TranslationQuery &query)
+{
+    return FanyImeIpc::CandidateTranslationQuery(
+        item, query, [](const std::string &text) { return ChineseConverter::ToSimplified(text); });
+}
+
+// 只认开关打开的那一边：英文候选的译文由英文候选那边的开关管，中文里混输的英文也一样。
 bool BuildTranslationQuery(const WordItem &item, EnglishIme::TranslationQuery &query)
 {
-    // Dictionary keys remain simplified even when the visible candidate is
-    // converted to traditional Chinese at render/commit time.
-    const std::string visible = item.word;
-    if (visible.empty())
-        return false;
-    if (item.source == CandidateSource::Emoji || item.source == CandidateSource::Kaomoji ||
-        item.source == CandidateSource::Symbol || item.source == CandidateSource::DateTime)
-        return false;
-    if (item.source == CandidateSource::EnglishDictionary && !item.pinyin.empty())
-    {
-        query = {item.pinyin, EnglishIme::TranslationDirection::EnglishToChinese};
-        return true;
-    }
-
-    bool has_ascii_letter = false;
-    bool english = true;
-    std::string normalized;
-    normalized.reserve(visible.size());
-    for (const unsigned char ch : visible)
-    {
-        if (ch >= 'A' && ch <= 'Z')
-        {
-            normalized.push_back(static_cast<char>(ch + ('a' - 'A')));
-            has_ascii_letter = true;
-        }
-        else if (ch >= 'a' && ch <= 'z')
-        {
-            normalized.push_back(static_cast<char>(ch));
-            has_ascii_letter = true;
-        }
-        else if (ch == ' ' || ch == '-' || ch == '\'')
-        {
-            normalized.push_back(static_cast<char>(ch));
-        }
-        else
-        {
-            english = false;
-            break;
-        }
-    }
-    if (english && has_ascii_letter)
-    {
-        query = {std::move(normalized), EnglishIme::TranslationDirection::EnglishToChinese};
-        return true;
-    }
-    if (HelpcodeUtils::count_han_chars(visible) > 0)
-    {
-        query = {visible, EnglishIme::TranslationDirection::ChineseToEnglish};
-        return true;
-    }
-    return false;
+    return CanonicalTranslationQuery(item, query) && CandidateTranslationsEnabledFor(query.direction);
 }
 
 bool IsQuickPhraseInput(const std::string &raw)
@@ -257,6 +219,16 @@ std::wstring BuildUiLessCandidatePageW()
     }
     return page;
 }
+
+std::vector<std::string> CurrentPageTranslationKeys()
+{
+    const auto &ui = Global::candidate_ui;
+    return FanyImeIpc::VisiblePageTranslationKeys(
+        ui.items, ui.current_page_start(), ui.current_page_count(), [](const WordItem &item) {
+            EnglishIme::TranslationQuery query;
+            return BuildTranslationQuery(item, query) ? std::move(query.key) : std::string{};
+        });
+}
 } // namespace event_listener_detail
 
 namespace
@@ -291,8 +263,18 @@ std::string BuildCurrentCandidatePage()
     const std::string ai_badge = AiSuggestionBadge(GetConfiguredCandidateAiBadgeStyle());
     const bool show_sentence_source_badge = GetConfiguredAssocSentenceSourceBadge();
     const bool show_autocorrect_marker = GetConfiguredQuanpinAutocorrectMarker();
+    // 译文的显示方式中文候选、英文候选（含中文里混输的英文）各一套。
     const bool show_translation_pos = GetConfiguredCandidateTranslationShowPos();
     const bool single_translation_sense = GetConfiguredCandidateTranslationSingleSense();
+    const bool show_english_translation_pos = GetConfiguredEnglishCandidateTranslationShowPos();
+    const bool single_english_translation_sense = GetConfiguredEnglishCandidateTranslationSingleSense();
+    // 音标：英文候选标它自己（不依赖英文候选翻译开关）；中文候选只在译成英语时标英文译文的音标。
+    const bool phonetics_allowed = !translation_page && !IsUiLessMode() && !IsCandidateSubPageActive();
+    const bool english_phonetics = phonetics_allowed && GetConfiguredEnglishCandidatePhonetics();
+    const bool chinese_phonetics =
+        phonetics_allowed && GetConfiguredCandidateTranslationPhonetics() &&
+        TranslationTargetLanguage(EnglishIme::TranslationDirection::ChineseToEnglish) == "en";
+    std::vector<std::string> missing_phonetics;
     // 徽标开启时才解析模型包的来源标签，每次组页解析一次，不逐候选查。标签由目录条目
     // 自己声明（万象/八股/墨奇），各家互不冒名；激活值留空时不产生整句候选，徽章分支
     // 不会被走到。
@@ -378,7 +360,10 @@ std::string BuildCurrentCandidatePage()
         std::string raw_translation;
         bool dictionary_translation = false;
         EnglishIme::TranslationQuery translation_query;
-        if (!translation_page && BuildTranslationQuery(item, translation_query))
+        const bool has_query = !translation_page && CanonicalTranslationQuery(item, translation_query);
+        const bool english_source =
+            has_query && translation_query.direction == EnglishIme::TranslationDirection::EnglishToChinese;
+        if (has_query && CandidateTranslationsEnabledFor(translation_query.direction))
         {
             const auto gloss = g_candidate_translation_glosses.find(TranslationIdentity(translation_query));
             if (gloss != g_candidate_translation_glosses.end())
@@ -387,9 +372,24 @@ std::string BuildCurrentCandidatePage()
                 dictionary_translation = gloss->second.from_dictionary;
             }
         }
+        const bool single_sense = english_source ? single_english_translation_sense : single_translation_sense;
         view.translation = FanyImeIpc::FormatTranslationGlossForDisplay(
-            raw_translation, show_translation_pos, single_translation_sense,
-            single_translation_sense && dictionary_translation);
+            raw_translation, english_source ? show_english_translation_pos : show_translation_pos, single_sense,
+            single_sense && dictionary_translation);
+        std::string phonetic_term;
+        if (english_source && english_phonetics)
+            phonetic_term = translation_query.key;
+        else if (has_query && !english_source && chinese_phonetics && !raw_translation.empty())
+            phonetic_term = FanyImeIpc::TranslationPhoneticTerm(raw_translation);
+        if (!phonetic_term.empty())
+        {
+            const auto phonetic = g_candidate_phonetics.find(phonetic_term);
+            if (phonetic != g_candidate_phonetics.end())
+                view.phonetic = phonetic->second;
+            else if (std::find(missing_phonetics.begin(), missing_phonetics.end(), phonetic_term) ==
+                     missing_phonetics.end())
+                missing_phonetics.push_back(std::move(phonetic_term));
+        }
         const std::string visible = view.text + view.annotation + view.badge;
         const int display_length = static_cast<int>(utf8::distance(visible.begin(), visible.end()));
         candidate_string += CandidateViewHtml(view);
@@ -401,6 +401,19 @@ std::string BuildCurrentCandidatePage()
         if (i < loop - 1)
         {
             candidate_string += ",";
+        }
+    }
+
+    // 这一页还没查过的音标一批发给英文词库线程；答复回来之前重组同一页不再重复请求。
+    if (!missing_phonetics.empty())
+    {
+        std::string request;
+        for (const auto &term : missing_phonetics)
+            request += term + '\n';
+        if (request != g_candidate_phonetics_request)
+        {
+            g_candidate_phonetics_request = std::move(request);
+            EnglishIme::RequestPhonetics(std::move(missing_phonetics));
         }
     }
 
@@ -420,7 +433,7 @@ std::string BuildCurrentCandidatePage()
 void PrepareCandidateTranslationRequest()
 {
     const bool japanese = g_inputSession && g_inputSession->current_scheme_type() == SchemeType::JapaneseRomaji;
-    const bool enabled = GetConfiguredCandidateTranslationsEnabled() && !IsUiLessMode() && !japanese;
+    const bool enabled = AnyCandidateTranslationsEnabled() && !IsUiLessMode() && !japanese;
     auto &ui = Global::candidate_ui;
     if (IsCandidateSubPageActive())
     {
@@ -472,7 +485,9 @@ void PrepareCandidateTranslationRequest()
         return;
     g_candidate_translation_signature = std::move(signature);
     CloudTranslation::Clear();
-    EnglishIme::RequestTranslations(std::move(queries), GetConfiguredTencentTmt().target_language == "en");
+    EnglishIme::RequestTranslations(
+        std::move(queries), TranslationTargetLanguage(EnglishIme::TranslationDirection::EnglishToChinese) == "zh",
+        TranslationTargetLanguage(EnglishIme::TranslationDirection::ChineseToEnglish) == "en");
 }
 
 // Copy the page the worker just finished into an immutable snapshot for the UI thread. This is the single publish

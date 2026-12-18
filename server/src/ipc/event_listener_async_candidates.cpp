@@ -12,6 +12,7 @@
 #include "ipc/candidate_selection_policy.h"
 #include "ipc/candidate_ui_owner.h"
 #include "ipc/traditional_variant_expansion_policy.h"
+#include "ipc/translation_page_visibility.h"
 #include "global/globals.h"
 #include "engine/japanese/romaji_converter.h"
 #include "engine/user_dictionary/user_dictionary_journal.h"
@@ -324,10 +325,31 @@ void ApplyEnglishCandidates(std::vector<WordItem> candidates, const std::string 
     PushUiLessCandidatesToOwner();
 }
 
+void ApplyCandidatePhonetics(std::vector<EnglishIme::Phonetic> phonetics)
+{
+    // 这一批答复回来了，之后组页时还缺的（翻页、换词）可以再请求。
+    g_candidate_phonetics_request.clear();
+    bool found_any = false;
+    for (auto &phonetic : phonetics)
+    {
+        if (g_candidate_phonetics.size() >= kMaxCandidatePhonetics &&
+            g_candidate_phonetics.find(phonetic.term) == g_candidate_phonetics.end())
+            g_candidate_phonetics.clear();
+        found_any = found_any || !phonetic.ipa.empty();
+        g_candidate_phonetics[std::move(phonetic.term)] = std::move(phonetic.ipa);
+    }
+    // 只请求过当前页缺的词，查到了就重组这一页把音标画上；一个都没有时画面不会变。
+    if (!found_any || g_inputSession == nullptr || Global::candidate_ui.items.empty() || IsUiLessMode() ||
+        IsCandidateSubPageActive())
+        return;
+    // macOS：参考实现走 RefreshCandidatePageUiAsync，这里异步来源统一用 RefreshCandidatePageUi(true)。
+    RefreshCandidatePageUi(true);
+}
+
 void ApplyCandidateTranslations(std::vector<EnglishIme::TranslationResult> results, uint64_t generation, bool merge)
 {
-    if (!EnglishIme::IsTranslationCurrent(generation) || !GetConfiguredCandidateTranslationsEnabled() ||
-        IsUiLessMode() || g_candidate_translation_signature.empty() || IsCandidateSubPageActive() ||
+    if (!EnglishIme::IsTranslationCurrent(generation) || !AnyCandidateTranslationsEnabled() || IsUiLessMode() ||
+        g_candidate_translation_signature.empty() || IsCandidateSubPageActive() ||
         (g_inputSession && g_inputSession->current_scheme_type() == SchemeType::JapaneseRomaji))
         return;
 
@@ -337,6 +359,7 @@ void ApplyCandidateTranslations(std::vector<EnglishIme::TranslationResult> resul
     // Most lookups on a new keystroke hit words the previous page already
     // glossed; repainting for them cost a full candidate frame per keystroke.
     bool glosses_changed = false;
+    std::vector<std::string> changed_keys;
     for (auto &result : results)
     {
         std::string gloss = std::move(result.gloss);
@@ -357,13 +380,17 @@ void ApplyCandidateTranslations(std::vector<EnglishIme::TranslationResult> resul
                 g_candidate_translation_glosses.clear();
             g_candidate_translation_glosses[identity] = {std::move(gloss), from_dictionary};
             glosses_changed = true;
+            changed_keys.push_back(result.key);
         }
         else if (!merge)
         {
             // The authoritative lookup found nothing: drop what an earlier
             // configuration may have cached for this word.
             if (g_candidate_translation_glosses.erase(identity) > 0)
+            {
                 glosses_changed = true;
+                changed_keys.push_back(result.key);
+            }
             const bool cloud_translatable = result.direction == EnglishIme::TranslationDirection::EnglishToChinese
                                                 ? CloudTranslation::IsCloudTranslatableEnglish(result.key)
                                                 : CloudTranslation::IsCloudTranslatableChinese(result.key);
@@ -372,7 +399,15 @@ void ApplyCandidateTranslations(std::vector<EnglishIme::TranslationResult> resul
         }
     }
     const FanyImeIpc::CandidateUiOwner owner = SnapshotCandidateUiOwner();
-    if (glosses_changed && owner && IsPipeActivationCurrent(owner.client_id, owner.activation_epoch))
+    // Keys come from the live items slice rather than the drawn page_words. Every path that replaces or merges items
+    // (set_items, ApplyMixedCandidates, the expansion merge) calls clear_page(), so a stale page shows up here as
+    // empty page_words and always repaints. A page turn changes page_index ahead of its own rebuild, and that rebuild
+    // is the next frame anyway, so the live slice is exactly the page whose glosses still matter.
+    const std::vector<std::string> page_keys = CurrentPageTranslationKeys();
+    const bool visible_gloss_changed =
+        Global::candidate_ui.page_words.empty() || FanyImeIpc::AnyTranslatedKeyOnPage(page_keys, changed_keys);
+    if (glosses_changed && visible_gloss_changed && owner &&
+        IsPipeActivationCurrent(owner.client_id, owner.activation_epoch))
         RefreshCandidatePageUi(true);
     if (!merge)
         CloudTranslation::RequestMisses(std::move(misses), generation);

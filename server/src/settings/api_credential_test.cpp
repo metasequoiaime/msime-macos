@@ -5,6 +5,7 @@
 #include "api_credential_test_request.h"
 
 #include "cloud/ai_translation.h"
+#include "cloud/bilibili_translation.h"
 #include "cloud/aliyun_mt.h"
 #include "cloud/custom_translation.h"
 #include "cloud/niutrans_translation.h"
@@ -421,6 +422,14 @@ ApiCredentialTest::Result TestTranslation(const ApiCredentialTest::Request &requ
         if (!NiuTransTranslation::IsUsableConfig(config))
             return {false, "请先填写有效的 APP ID 和 API Key。"};
         translated = NiuTransTranslation::TextTranslateBatch(config, {"测试"}, "zh", "en");
+    }
+    else if (request.service == "translation.bilibili")
+    {
+        const BilibiliTranslation::Config config{BilibiliTranslation::NormalizeModel(Value(request, "model"))};
+        std::string detail;
+        translated = BilibiliTranslation::TextTranslateBatch(config, {"测试"}, "zh", "en", &detail);
+        if (translated.empty() || translated.front().empty())
+            return {false, "测试失败：" + (detail.empty() ? std::string("服务未返回有效译文") : detail)};
     }
     else
     {

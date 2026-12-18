@@ -156,6 +156,7 @@ set(MSIME_SERVER_CORE_SOURCES
     # cloud
     cloud/ai_translation.cpp
     cloud/aliyun_mt.cpp
+    cloud/bilibili_translation.cpp
     cloud/cloud_ime.cpp
     cloud/cloud_translation.cpp
     cloud/custom_translation.cpp
