@@ -121,6 +121,43 @@ void ImkTextClient::SetMarkedText(const std::wstring &text, std::size_t caret)
           replacementRange:NotFoundRange()];
 }
 
+void ImkTextClient::SetMarkedTextWithClause(const std::wstring &text, std::size_t caret, std::size_t clauseStart,
+                                            std::size_t clauseLength)
+{
+    if (client_ == nil || text.empty() || clauseLength == 0 || clauseStart + clauseLength > text.size())
+    {
+        SetMarkedText(text, caret);
+        return;
+    }
+    NSString *string = ToNSString(text);
+    const NSUInteger caret16 = static_cast<NSUInteger>(msime::text::CodepointOffsetToUtf16(text, caret));
+    const NSUInteger start16 = static_cast<NSUInteger>(msime::text::CodepointOffsetToUtf16(text, clauseStart));
+    const NSUInteger end16 =
+        static_cast<NSUInteger>(msime::text::CodepointOffsetToUtf16(text, clauseStart + clauseLength));
+    const NSRange clause = NSMakeRange(start16, end16 - start16);
+    NSDictionary *pending = nil;
+    NSDictionary *converted = nil;
+    IMKInputController *controller = controller_;
+    if (controller != nil)
+    {
+        pending = [controller markForStyle:kTSMHiliteConvertedText atRange:NSMakeRange(0, string.length)];
+        converted = [controller markForStyle:kTSMHiliteSelectedConvertedText atRange:clause];
+    }
+    if (pending == nil)
+    {
+        pending = @{NSUnderlineStyleAttributeName : @(NSUnderlineStyleSingle)};
+    }
+    if (converted == nil)
+    {
+        converted = @{NSUnderlineStyleAttributeName : @(NSUnderlineStyleThick)};
+    }
+    NSMutableAttributedString *marked = [[NSMutableAttributedString alloc] initWithString:string attributes:pending];
+    [marked setAttributes:converted range:clause];
+    [client_ setMarkedText:marked
+            selectionRange:NSMakeRange(std::min<NSUInteger>(caret16, string.length), 0)
+          replacementRange:NotFoundRange()];
+}
+
 void ImkTextClient::InsertText(const std::wstring &text)
 {
     if (client_ == nil)

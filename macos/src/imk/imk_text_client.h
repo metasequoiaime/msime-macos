@@ -18,6 +18,8 @@ class ImkTextClient final : public TextClient
     }
 
     void SetMarkedText(const std::wstring &text, std::size_t caret) override;
+    void SetMarkedTextWithClause(const std::wstring &text, std::size_t caret, std::size_t clauseStart,
+                                 std::size_t clauseLength) override;
     void InsertText(const std::wstring &text) override;
     void ClearMarkedText() override;
     bool CaretAnchor(int point[2]) override;

@@ -23,6 +23,7 @@
 #include "ipc/ipc.h"
 #include "ime_service.h"
 #include "ipc/event_listener.h"
+#include "utils/ime_utils.h"
 #include "settings/settings_launcher.h"
 #include "platform/mac/string_convert.h"
 
@@ -730,6 +731,106 @@ int RunPipeline(bool checkReload)
             Press(service, VK_ESCAPE, 0x1B);
             Settle(service);
         };
+
+        // 日语：行内 / 候选窗预编辑样式（各自独立）、按假名移动删除、JIS 假名直输、Ctrl+Shift+R 切换。
+        {
+            using namespace FanyImeTemporaryJapanese;
+            const auto policyReaches = [&](japanese::PreeditStyle style, Policy bits) {
+                return PumpUntil([&] {
+                    const Policy policy = service.TemporaryJapanesePolicy();
+                    return InlineStyle(policy) == style && (policy & (JisKana | EditByKana)) == bits;
+                });
+            };
+            CHECK(SetConfiguredInputMode("japanese"));
+            reload();
+            CHECK(PumpUntil([&] { return service.IsJapaneseMode(); }));
+            CHECK(policyReaches(japanese::PreeditStyle::Kana, EditByKana));
+            Type(service, "kana");
+            Settle(service);
+            CHECK(service.KeystrokeBuffer() == L"kana");
+            CHECK(client.marked == L"かな");
+            // 行内预编辑在本地排版，不等 server；候选窗预编辑要等 server 处理完这几键。
+            CHECK(PumpUntil([] { return GetPreeditWithCaretMarker() == L"かな\uE000"; }));
+            // 按假名删除：退格删掉整个「な」（两个按键）。
+            Press(service, VK_BACK, L'\b');
+            Settle(service);
+            CHECK(service.KeystrokeBuffer() == L"ka");
+            CHECK(client.marked == L"か");
+            cancel();
+
+            CHECK(SetConfiguredJapanesePreeditStyle(false, "raw"));
+            CHECK(SetConfiguredJapanesePreeditStyle(true, "segmented"));
+            CHECK(!SetConfiguredJapanesePreeditStyle(true, "romaji"));
+            CHECK(SetConfiguredJapaneseEditByKana(false));
+            reload();
+            CHECK(policyReaches(japanese::PreeditStyle::Raw, 0));
+            Type(service, "kana");
+            Settle(service);
+            CHECK(client.marked == L"kana");
+            CHECK(PumpUntil([] { return GetPreeditWithCaretMarker() == L"ka'na\uE000"; }));
+            Press(service, VK_BACK, L'\b');
+            Settle(service);
+            CHECK(service.KeystrokeBuffer() == L"kan");
+            cancel();
+            CHECK(SetConfiguredJapanesePreeditStyle(false, "kana"));
+            CHECK(SetConfiguredJapanesePreeditStyle(true, "kana"));
+            CHECK(SetConfiguredJapaneseEditByKana(true));
+
+            // JIS 假名直输：按物理键位取假名（T 位置是「か」，I 位置是「に」，@ 位置是浊音符）。
+            CHECK(SetConfiguredJapaneseSchema("jis_kana"));
+            reload();
+            CHECK(policyReaches(japanese::PreeditStyle::Kana, JisKana));
+            CHECK(PressMac(service, 0x11, u't'));
+            CHECK(PressMac(service, 0x22, u'i'));
+            Settle(service);
+            std::printf("JIS kana: %s / %s\n", U8(service.KeystrokeBuffer()).c_str(), U8(client.marked).c_str());
+            CHECK(client.marked == L"かに");
+            CHECK(PumpUntil([] { return GetPreeditWithCaretMarker() == L"かに\uE000"; }));
+            CHECK(PressMac(service, 0x33, 0x7F));
+            Settle(service);
+            CHECK(client.marked == L"か");
+            CHECK(PressMac(service, 0x21, u'['));
+            Settle(service);
+            CHECK(client.marked == L"が");
+            CHECK(PressMac(service, 0x24, u'\r'));
+            Settle(service);
+            CHECK(!service.IsComposing());
+            CHECK(!client.commits.empty() && client.commits.back() == L"が");
+            // 没有扫描码的键（小键盘、合成的按键）不当假名键。
+            WCHAR kana = 0;
+            CHECK(ClassifyJisKana('A', 0x1E, 0, true, JisKana, L"", 0, kana) && kana == L'ち');
+            CHECK(ClassifyJisKana('3', 0x04, 1, true, JisKana, L"", 0, kana) && kana == L'ぁ');
+            CHECK(ClassifyJisKana(VK_OEM_102, 0x73, 0, true, JisKana, L"", 0, kana) && kana == L'ろ');
+            CHECK(!ClassifyJisKana('A', 0, 0, true, JisKana, L"", 0, kana));
+            CHECK(!ClassifyJisKana('A', 0x1E, 2, true, JisKana, L"", 0, kana));
+            CHECK(!ClassifyJisKana(VK_NUMPAD1, 0x4F, 0, true, JisKana, L"", 0, kana));
+            CHECK(!ClassifyJisKana('A', 0x1E, 0, true, Policy(0), L"", 0, kana));
+            CHECK(SetConfiguredJapaneseSchema("romaji"));
+
+            // Ctrl+Shift+R：开着时在中文与日语之间直接切换，不经过英文。
+            CHECK(SetConfiguredInputMode("chinese"));
+            CHECK(SetConfiguredJapaneseShortcutEnabled(true));
+            reload();
+            CHECK(PumpUntil([&] { return !service.IsJapaneseMode(); }));
+            const auto pressCtrlShiftR = [&] {
+                auto key = Key('R', 0x12, true);
+                key.mods.ctrl = true;
+                const bool eaten = service.HandleKey(key);
+                key.kind = KeyInput::Kind::KeyUp;
+                service.HandleKey(key);
+                Settle(service);
+                return eaten;
+            };
+            CHECK(pressCtrlShiftR());
+            CHECK(PumpUntil([&] { return service.IsJapaneseMode() && GetActiveInputMode() == "japanese"; }));
+            CHECK(service.IsImeOpen());
+            CHECK(pressCtrlShiftR());
+            CHECK(PumpUntil([&] { return !service.IsJapaneseMode() && GetActiveInputMode() == "chinese"; }));
+            CHECK(SetConfiguredJapaneseShortcutEnabled(false));
+            CHECK(!pressCtrlShiftR() || !service.IsJapaneseMode());
+            CHECK(GetActiveInputMode() == "chinese");
+            reload();
+        }
         CHECK(SetConfiguredInputScheme("shuangpin"));
         CHECK(SetConfiguredShuangpinSchema("xiaohe"));
         CHECK(SetConfiguredShuangpinHelpcodeSchema("lantian"));

@@ -43,6 +43,21 @@ constexpr MacKeyMapping kMacKeyMap[] = {
     {0x73, kKeyHome},   {0x74, kKeyPrior},  {0x75, kKeyDelete}, {0x76, kKeyF1 + 3}, {0x77, kKeyEnd},
     {0x78, kKeyF1 + 1}, {0x79, kKeyNext},   {0x7A, kKeyF1 + 0}, {0x7B, kKeyLeft},   {0x7C, kKeyRight},
     {0x7D, kKeyDown},   {0x7E, kKeyUp},
+    // JIS 键盘独有的两个键：¥（kVK_JIS_Yen）与 _ ろ（kVK_JIS_Underscore），对应 Windows JIS 布局的
+    // VK_OEM_5 与 VK_OEM_102。
+    {0x5D, kKeyBackslash},                  {0x5E, kKeyIntlBackslash},
+};
+
+// kVK_* → PC Set 1 扫描码，按物理位置一一对应（ANSI 与 JIS 键盘的主键区位置相同；JIS 的 ^ @ [ : ] 键
+// 分别占 = [ ] ' \ 的位置）。
+constexpr MacKeyMapping kMacScanCodeMap[] = {
+    {0x12, 0x02}, {0x13, 0x03}, {0x14, 0x04}, {0x15, 0x05}, {0x17, 0x06}, {0x16, 0x07}, {0x1A, 0x08},
+    {0x1C, 0x09}, {0x19, 0x0A}, {0x1D, 0x0B}, {0x1B, 0x0C}, {0x18, 0x0D}, {0x0C, 0x10}, {0x0D, 0x11},
+    {0x0E, 0x12}, {0x0F, 0x13}, {0x11, 0x14}, {0x10, 0x15}, {0x20, 0x16}, {0x22, 0x17}, {0x1F, 0x18},
+    {0x23, 0x19}, {0x21, 0x1A}, {0x1E, 0x1B}, {0x00, 0x1E}, {0x01, 0x1F}, {0x02, 0x20}, {0x03, 0x21},
+    {0x05, 0x22}, {0x04, 0x23}, {0x26, 0x24}, {0x28, 0x25}, {0x25, 0x26}, {0x29, 0x27}, {0x27, 0x28},
+    {0x2A, 0x2B}, {0x06, 0x2C}, {0x07, 0x2D}, {0x08, 0x2E}, {0x09, 0x2F}, {0x0B, 0x30}, {0x2D, 0x31},
+    {0x2E, 0x32}, {0x2B, 0x33}, {0x2F, 0x34}, {0x2C, 0x35}, {0x5E, 0x73}, {0x5D, 0x7D},
 };
 
 bool Has(std::uint64_t flags, std::uint64_t bit)
@@ -113,6 +128,16 @@ wchar_t CharacterFor(const RawKeyEvent &event, const KeyModifiers &mods, unsigne
 unsigned LogicalKeyForMacKeyCode(unsigned macKeyCode)
 {
     for (const MacKeyMapping &mapping : kMacKeyMap)
+    {
+        if (mapping.macKeyCode == macKeyCode)
+            return mapping.logicalKey;
+    }
+    return 0;
+}
+
+unsigned Set1ScanCodeForMacKeyCode(unsigned macKeyCode)
+{
+    for (const MacKeyMapping &mapping : kMacScanCodeMap)
     {
         if (mapping.macKeyCode == macKeyCode)
             return mapping.logicalKey;
@@ -203,6 +228,7 @@ bool TranslateRawKeyEvent(const RawKeyEvent &event, KeyInput *out)
     input.kind = event.type == RawKeyEvent::Type::KeyDown ? KeyInput::Kind::KeyDown : KeyInput::Kind::KeyUp;
     input.vk = logicalKey;
     input.wch = CharacterFor(event, input.mods, logicalKey);
+    input.scanCode = Set1ScanCodeForMacKeyCode(event.macKeyCode);
     *out = input;
     return true;
 }

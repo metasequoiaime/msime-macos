@@ -199,3 +199,26 @@ bool SetConfiguredFloatingToolbarShadow(bool enabled)
     g_floating_toolbar_shadow = enabled;
     return true;
 }
+
+bool GetConfiguredFloatingToolbarPosition(int &x, int &y)
+{
+    if (!g_floating_toolbar_position_valid)
+        return false;
+    x = g_floating_toolbar_position_x;
+    y = g_floating_toolbar_position_y;
+    return true;
+}
+
+bool SetConfiguredFloatingToolbarPosition(int x, int y)
+{
+    // A drag that ends where it started (or a click on the handle) needs no write.
+    if (g_floating_toolbar_position_valid && g_floating_toolbar_position_x == x && g_floating_toolbar_position_y == y)
+        return true;
+    if (!WriteConfiguredValue("general", "floating_toolbar_position",
+                              "[" + std::to_string(x) + ", " + std::to_string(y) + "]"))
+        return false;
+    g_floating_toolbar_position_valid = true;
+    g_floating_toolbar_position_x = x;
+    g_floating_toolbar_position_y = y;
+    return true;
+}

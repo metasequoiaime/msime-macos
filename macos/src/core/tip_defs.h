@@ -84,7 +84,11 @@ enum KEYSTROKE_FUNCTION
     FUNCTION_APPLY_COMPOSITION_RESTORE,
 
     // Direct helpcode end trigger rewrite.
-    FUNCTION_SERVER_COMPOSITION_REWRITE
+    FUNCTION_SERVER_COMPOSITION_REWRITE,
+    // JIS kana direct input and romaji editing by kana: the Server edits the spelling and answers
+    // with the rebuilt composition (or the text to commit).
+    FUNCTION_JIS_KANA,
+    FUNCTION_ROMAJI_UNIT_EDIT
 };
 
 enum CANDIDATE_MODE

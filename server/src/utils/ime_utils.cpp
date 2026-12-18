@@ -1,13 +1,22 @@
 #include "ime_utils.h"
+#include "engine/contracts/ipc_protocol_limits.h"
 #include <algorithm>
 #include "config/ime_config.h"
 #include "engine/contracts/preedit_caret_map.h"
+#include "engine/contracts/romaji_preedit.h"
 #include "utils/common_utils.h"
 #include "utils/shuangpin_preedit_display.h"
 #include "global/globals.h"
 
 std::wstring GetPreedit()
 {
+    const auto &composition = GlobalIme::composition;
+    if (composition.japanese_romaji)
+        return japanese::FormatJapanesePreedit(composition.raw_input_with_cases, composition.temporary_japanese,
+                                               string_to_wstring(composition.creating_word.prefix_text),
+                                               GetConfiguredJapanesePreeditStyle(true), composition.japanese_kana,
+                                               GetConfiguredJapaneseEditByKana())
+            .text;
     std::wstring preedit_pinyin = string_to_wstring(GlobalIme::composition.segmented_pinyin);
     if (!GlobalIme::composition.creating_word.prefix_text.empty())
     {
@@ -16,9 +25,24 @@ std::wstring GetPreedit()
     return preedit_pinyin;
 }
 
-std::wstring GetPreeditWithCaretMarker()
+std::wstring GetPreeditWithCaretMarker(japanese::PreeditRange *confirmed)
 {
+    if (confirmed)
+        *confirmed = {};
     const auto &composition = GlobalIme::composition;
+    if (composition.japanese_romaji)
+    {
+        const auto selected = string_to_wstring(composition.creating_word.prefix_text);
+        auto formatted = japanese::FormatJapanesePreedit(composition.raw_input_with_cases,
+                                                         composition.temporary_japanese, selected,
+                                                         GetConfiguredJapanesePreeditStyle(true),
+                                                         composition.japanese_kana, GetConfiguredJapaneseEditByKana());
+        if (confirmed)
+            *confirmed = formatted.confirmed;
+        const auto offset = formatted.caret[(std::min)(composition.caret_position, formatted.caret.size() - 1)];
+        formatted.text.insert(offset, 1, L'\uE000');
+        return formatted.text;
+    }
     if (GetConfiguredCandidateWindowPreeditShuangpinQuanpin() && composition.has_shuangpin_forms())
     {
         const std::string &raw = composition.raw_input_with_cases;
@@ -69,6 +93,18 @@ std::wstring GetPreeditWithCaretMarker()
 std::wstring BuildTsfPreedit(const std::wstring &word, const std::string &raw)
 {
     const auto &composition = GlobalIme::composition;
+    if (composition.japanese_romaji)
+    {
+        const auto formatted = japanese::FormatJapanesePreedit(
+            raw, composition.temporary_japanese, word, GetConfiguredJapanesePreeditStyle(false),
+            composition.japanese_kana, GetConfiguredJapaneseEditByKana());
+        auto encoded = FanyImePreeditCaretMap::Encode(formatted.text, formatted.caret);
+        // The Japanese TSF rebuilds the caret map locally. A long input still
+        // needs a preedit reply when its decimal offsets would exceed the frame.
+        if (encoded.size() > FanyImePipeLimits::CandidateTextMaxLength)
+            return formatted.text;
+        return encoded;
+    }
     if (!GetConfiguredTsfPreeditShuangpinQuanpin())
     {
         return word + string_to_wstring(composition.segmented_pinyin);

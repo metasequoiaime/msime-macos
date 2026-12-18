@@ -131,6 +131,9 @@ bool ClientNegotiatedCaretStateIndicator(uint64_t client_id);
 bool ClientNegotiatedTrilingualCycle(uint64_t client_id);
 bool ClientNegotiatedInputStateShortcuts(uint64_t client_id);
 bool ClientNegotiatedTemporaryJapanese(uint64_t client_id);
+bool ClientNegotiatedJapaneseUnitEditing(uint64_t client_id);
+bool ClientNegotiatedJapaneseKanaLayout(uint64_t client_id);
+bool ClientNegotiatedJapaneseModeShortcut(uint64_t client_id);
 struct PipeClientActivation
 {
     uint64_t client_id = 0;

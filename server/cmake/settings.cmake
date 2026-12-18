@@ -31,6 +31,7 @@ set(MSIME_SETTINGS_SOURCES
     settings/native/native_settings_search.cpp
     settings/native/native_settings_pill.cpp
     settings/native/native_settings_theme.cpp
+    settings/native/native_settings_traditional.cpp
     settings/native/native_settings_window.cpp
     settings/native/native_page_about.cpp
     settings/native/native_page_advanced.cpp

@@ -1,6 +1,7 @@
 #include "msimeui/Fonts.h"
 
 #include "msimeui/apple/CoreTextLayout.h"
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -265,5 +266,21 @@ void ApplyFontFallback(CoreTextFactory *factory, CoreTextFormat *format, const s
     AppleRef<CoreTextFontFallback> fallback;
     if (SUCCEEDED(builder->CreateFontFallback(&fallback)))
         format1->SetFontFallback(fallback.Get());
+}
+
+namespace
+{
+std::atomic<DisplayTextTransform> g_displayTextTransform{nullptr};
+} // namespace
+
+void SetDisplayTextTransform(DisplayTextTransform transform)
+{
+    g_displayTextTransform.store(transform, std::memory_order_release);
+}
+
+std::wstring DisplayText(const std::wstring &text)
+{
+    const DisplayTextTransform transform = g_displayTextTransform.load(std::memory_order_acquire);
+    return transform && !text.empty() ? transform(text) : text;
 }
 } // namespace msimeui

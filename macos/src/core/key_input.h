@@ -50,6 +50,9 @@ struct KeyInput
     std::uint64_t timeMs = 0;
     // 本输入法自己合成的事件（成对标点的光标移动），参考实现靠 SendInput 的 dwExtraInfo 标记识别。
     bool selfGenerated = false;
+    // macOS：参考实现从 lParam 取的 Set 1 扫描码（JIS 假名直输按物理键位取假名）。入口按物理键码（kVK_*）
+    // 换成同一位置的扫描码，只覆盖主键区的字符键，其余为 0。
+    unsigned scanCode = 0;
 };
 
 // 当前键盘状态（GetKeyState / GetAsyncKeyState 的替代）。

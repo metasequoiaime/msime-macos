@@ -51,6 +51,10 @@ inline bool SupportsInputStateShortcuts()
 {
     return TipHasCapability(FanyImeProtocol::InputStateShortcuts);
 }
+inline bool SupportsJapaneseModeShortcut()
+{
+    return TipHasCapability(FanyImeProtocol::JapaneseModeShortcut);
+}
 // 横排候选左右键交给 server（参考实现另判 !IsUiLessMode()；macOS 没有 UI-less 宿主）。
 bool UsesHorizontalArrowSelection();
 bool UsesDirectHelpcodeEndTrigger();

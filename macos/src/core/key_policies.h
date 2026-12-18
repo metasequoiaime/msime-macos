@@ -8,6 +8,7 @@
 #include <cstddef>
 #include "tip_defs.h"
 #include "engine/contracts/temporary_japanese_input.h"
+#include "engine/contracts/jis_kana.h"
 
 
 inline bool ShouldPassCapsLockAlphabet(bool capsLockOn, bool inputInProgress, unsigned virtualKey, wchar_t character)
@@ -204,6 +205,29 @@ inline _KEYSTROKE_STATE ClassifyJapaneseKey(UINT key, WCHAR character, UINT modi
     default:
         return {CATEGORY_NONE, FUNCTION_NONE};
     }
+}
+
+// JisKanaKey.h。macOS：参考实现从 lParam 取 Set 1 扫描码（为 0 时用 MapVirtualKeyW 按虚拟键反查）；这里的
+// scan 是入口按物理键码换出的同一位置扫描码（KeyInput::scanCode），没有扫描码的键（小键盘、合成的按键）
+// 不当假名键。
+inline bool ClassifyJisKana(UINT vk, unsigned scan, UINT mods, bool japaneseMode,
+                            FanyImeTemporaryJapanese::Policy policy, const wchar_t *raw, size_t length, WCHAR &ch)
+{
+    using namespace FanyImeTemporaryJapanese;
+    if (!(policy & JisKana) || (policy & EnglishCandidates) || (mods & 6u) ||
+        !IsMode(japaneseMode, policy, raw, length))
+        return false;
+    if (japaneseMode && !length && (policy & Allowed) && vk == 'R' && (mods & 1u))
+        return false;
+    if (japanese::JisEditKey(vk) || vk == VK_RETURN)
+        return !(mods & 7u) && length > (japaneseMode ? 0u : 1u);
+    if (vk == VK_PACKET || (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) || scan == 0)
+        return false;
+    const auto kana = japanese::JisKanaKey(scan, (mods & 1u) != 0);
+    if (!kana)
+        return false;
+    ch = kana;
+    return true;
 }
 
 // VimMode.h：英文模式之外，Esc 在没有组合时把输入法切到英文（只对 input.vim_mode_apps 列出的宿主）。

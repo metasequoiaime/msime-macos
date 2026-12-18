@@ -31,6 +31,13 @@ constexpr std::uint32_t CaretStateIndicator = 1u << 5;
 constexpr std::uint32_t TrilingualCycle = 1u << 6;
 constexpr std::uint32_t InputStateShortcuts = 1u << 7;
 constexpr std::uint32_t TemporaryJapaneseLongVowel = 1u << 8;
+constexpr std::uint32_t JapaneseModeShortcut = 1u << 15;
+constexpr std::uint32_t JapaneseKanaLayout = 1u << 18;
+constexpr std::uint32_t JapaneseUnitEditing = 1u << 19;
+constexpr bool IsJapaneseModeShortcut(std::uint32_t key, std::uint32_t modifiers)
+{
+    return key == 'R' && (modifiers & 7u) == 3u;
+}
 constexpr std::uint32_t Capabilities = RequestIds | FocusEpochs | FramedVoice;
 constexpr std::uint32_t RequiredCapabilities = RequestIds | FocusEpochs;
 

@@ -181,6 +181,10 @@ constexpr std::uint32_t PagingHelpcodeRewrite = 0x00400000u;
 // configuration, so a setting changed while the key is queued cannot split the two sides.
 constexpr std::uint32_t CandidateSlotSelect = 0x00040000u;
 
+// The client will consume an exact text reply even with an empty romaji body.
+constexpr std::uint32_t JapaneseUnitEditKey = 0x00080000u;
+constexpr std::uint32_t JapaneseKanaKey = 0x00100000u;
+
 constexpr std::uint32_t EncodeImeSwitchCapsLockSnapshot(bool enabled)
 {
     return ImeSwitchCapsSnapshotPresent | (enabled ? ImeSwitchCapsSnapshotEnabled : 0u);

@@ -292,11 +292,14 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
         const POINT layoutCaret = GetCandidateLayoutCaret();
         ArmCaretFallback(hwnd);
         const bool showPreedit = GetConfiguredCandidateWindowPreeditStyle() != "empty";
-        const std::wstring preedit = GetPreeditWithCaretMarker();
+        japanese::PreeditRange confirmed;
+        const std::wstring preedit = GetPreeditWithCaretMarker(&confirmed);
         // Suppress a repaint that would reproduce the frame already on screen.
         // g_candidate_force_layout marks the cases (DPI / display change) where
         // the same content must still be re-laid out, so never dedup through it.
-        const std::wstring signaturePreedit = showPreedit ? preedit : std::wstring{};
+        std::wstring signaturePreedit = showPreedit ? preedit : std::wstring{};
+        if (showPreedit && confirmed.length)
+            signaturePreedit += L'\t' + std::to_wstring(confirmed.start) + L',' + std::to_wstring(confirmed.length);
         const CandidateFramePageState pageState{candidatePage->selected_index_in_page, candidatePage->page_index,
                                                 candidatePage->has_previous_page, candidatePage->has_next_page};
         const std::wstring frameSignature = CandidateFrameSignature(signaturePreedit, candidatePage->page_views,
@@ -645,6 +648,9 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
             const int previous_font_size = GetConfiguredCandidateFontSize();
             const int previous_preedit_font_size = GetConfiguredCandidateWindowPreeditFontSize();
             const std::string previous_cand_text_color = GetConfiguredCandidateTextColor();
+            const std::string previous_first_color = GetConfiguredFirstCandidateTextColor();
+            const bool previous_first_background = GetConfiguredFirstCandidateBackground();
+            const auto previous_japanese_candidate_style = GetConfiguredJapanesePreeditStyle(true);
             const auto previous_temporary_japanese_policy = FanyNamedPipe::TemporaryJapanesePolicy();
             const VoiceInputConfig previous_voice_input = GetConfiguredVoiceInput();
             if (ReloadImeConfigIfChanged())
@@ -691,13 +697,16 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
                 if (::is_global_wnd_cand_shown &&
                     (previous_layout != GetConfiguredCandidateWindowLayout() ||
                      previous_fit_content != GetConfiguredCandidateWindowFitContent() ||
+                     previous_japanese_candidate_style != GetConfiguredJapanesePreeditStyle(true) ||
                      previous_single_line != GetConfiguredCandidateWindowSingleLine() ||
                      previous_candidate_skin != GetConfiguredCandidateSkin() ||
                      previous_theme_mode != GetConfiguredThemeMode() ||
                      previous_theme_cand != GetConfiguredThemeCand() || previous_font != GetConfiguredCandidateFont() ||
                      previous_font_size != GetConfiguredCandidateFontSize() ||
                      previous_preedit_font_size != GetConfiguredCandidateWindowPreeditFontSize() ||
-                     previous_cand_text_color != GetConfiguredCandidateTextColor()))
+                     previous_cand_text_color != GetConfiguredCandidateTextColor() ||
+                     previous_first_color != GetConfiguredFirstCandidateTextColor() ||
+                     previous_first_background != GetConfiguredFirstCandidateBackground()))
                 {
                     if (CandidatePresenter::Instance().IsBound())
                     {

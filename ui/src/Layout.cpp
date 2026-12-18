@@ -2728,6 +2728,16 @@ void TextBlock::SetLetterSpacing(float dips)
     InvalidateMeasure();
 }
 
+void TextBlock::SetUnderlineRange(size_t start, size_t length)
+{
+    if (underlineStart_ == start && underlineLength_ == length)
+        return;
+    underlineStart_ = start;
+    underlineLength_ = length;
+    InvalidateTextLayoutCache();
+    InvalidateMeasure();
+}
+
 void TextBlock::SetCaretIndex(size_t index)
 {
     showCaret_ = true;
@@ -2827,7 +2837,8 @@ SizeF TextBlock::MeasureText(const SizeF &availableSize)
 
         const UINT32 caretPos = static_cast<UINT32>((std::min)(caretIndex_, text_.size()));
         const bool insertSlot = showCaret_ && caretPos < text_.size();
-        std::wstring layoutText = text_;
+        // A TextBlock showing a caret is being edited: lay out exactly what the user typed.
+        std::wstring layoutText = showCaret_ ? text_ : DisplayText(text_);
         if (insertSlot)
         {
             layoutText.insert(layoutText.begin() + static_cast<std::ptrdiff_t>(caretPos), kCaretSlotChar);
@@ -2851,6 +2862,14 @@ SizeF TextBlock::MeasureText(const SizeF &availableSize)
             }
         }
 
+        if (underlineLength_ && underlineStart_ < text_.size())
+        {
+            const size_t end = underlineStart_ + (std::min)(underlineLength_, text_.size() - underlineStart_);
+            const UINT32 startInLayout =
+                static_cast<UINT32>(underlineStart_ + (insertSlot && caretPos <= underlineStart_));
+            const UINT32 endInLayout = static_cast<UINT32>(end + (insertSlot && caretPos < end));
+            cachedTextLayout_->SetUnderline(TRUE, {startInLayout, endInLayout - startInLayout});
+        }
         if (insertSlot)
         {
             InsertCaretSlot(cachedTextLayout_.Get(), caretPos, fontSize_);

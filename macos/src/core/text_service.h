@@ -39,6 +39,7 @@
 #include "tip_session.h"
 #include "engine/contracts/chinese_ascii_spacing.h"
 #include "engine/contracts/windows_ipc.h"
+#include "engine/contracts/romaji_preedit.h"
 
 struct CreatingWordPayload
 {
@@ -321,7 +322,7 @@ class TextService final : public CompositionEngine::Host
     bool _HasDeferredKeyBarrier() const;
     bool _DeferredKeyQueueHasCapacity() const;
     void _EnsureDeferredKeyProjection();
-    void _ApplyDeferredKeyProjection(const _KEYSTROKE_STATE &keyState, WCHAR wch);
+    void _ApplyDeferredKeyProjection(const _KEYSTROKE_STATE &keyState, WCHAR wch, UINT code = 0);
     void _ApplyDeferredPreservedKeyProjection(CompositionEngine::PreservedKey key);
     bool _ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translatedWch, const UINT *modifiersDown,
                                   WCHAR *classifiedWch, UINT *classifiedCode, _KEYSTROKE_STATE *keyState);
@@ -491,6 +492,8 @@ class TextService final : public CompositionEngine::Host
     bool _composing = false;
     std::wstring _compositionText;
     size_t _markedCaret = 0;
+    // 日语预编辑里已选定的那段（显示成另一种下划线），没有时长度为 0。
+    japanese::PreeditRange _markedConfirmed;
     bool _markedTextDirty = false;
     std::uint64_t _compositionEpoch = 1;
     bool _voiceCompositionActive = false;
@@ -519,6 +522,8 @@ class TextService final : public CompositionEngine::Host
     std::uint64_t _deferredKeyFocusGeneration = 1;
     bool _deferredKeyDrainPosted = false;
     bool _pagingHelpcodeHint = false;
+    // macOS：正在分类的这一键的 Set 1 扫描码（KeyInput::scanCode），JIS 假名直输按它取假名；参考实现读 lParam。
+    unsigned _keyScanCode = 0;
     bool _deferredKeyProjectionValid = false;
     bool _deferredProjectedImeOpen = false;
     bool _deferredProjectedJapaneseMode = false;

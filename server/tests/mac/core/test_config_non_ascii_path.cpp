@@ -194,6 +194,28 @@ TEST_CASE(config_round_trips_under_non_ascii_profile_path)
     fs::remove_all(unique_root, ec);
 }
 
+TEST_CASE(first_candidate_appearance_round_trips_independently)
+{
+    const auto profile = MakeProfileRoot() / L"选中候选外观";
+    const auto data = profile / L"metasequoiaime";
+    SeedTemplate(data);
+    ScopedConfigLocation config(profile);
+    InitImeConfig();
+    REQUIRE_EQ(GetConfiguredFirstCandidateTextColor(), std::string("auto"));
+    REQUIRE(GetConfiguredFirstCandidateBackground());
+    REQUIRE(SetConfiguredCandidateTextColor("#007AFF"));
+    REQUIRE(SetConfiguredFirstCandidateTextColor("#FF3300"));
+    REQUIRE(!SetConfiguredFirstCandidateTextColor("#FF33"));
+    REQUIRE(SetConfiguredFirstCandidateBackground(false));
+    InitImeConfig();
+    REQUIRE_EQ(GetConfiguredCandidateTextColor(), std::string("#007AFF"));
+    REQUIRE_EQ(GetConfiguredFirstCandidateTextColor(), std::string("#FF3300"));
+    REQUIRE(!GetConfiguredFirstCandidateBackground());
+    REQUIRE(SetConfiguredFirstCandidateTextColor("auto"));
+    REQUIRE(SetConfiguredFirstCandidateBackground(true));
+    REQUIRE(SetConfiguredCandidateTextColor("auto"));
+}
+
 TEST_CASE(candidate_translation_show_pos_defaults_and_round_trips)
 {
     namespace fs = std::filesystem;
@@ -534,6 +556,31 @@ TEST_CASE(trilingual_runtime_language_preserves_preferences_without_writing_conf
         REQUIRE_EQ(GlobalSettings::getTsfPreeditStyle(), std::string("raw"));
         REQUIRE(SetActiveInputMode("chinese"));
         REQUIRE_EQ(GlobalSettings::getTsfPreeditStyle(), std::string("pinyin"));
+
+        // With the cycle off, Ctrl+Shift+R is the only way back: turning it off,
+        // here or in the settings process, drops its runtime language.
+        REQUIRE(SetConfiguredTrilingualCycleEnabled(false));
+        REQUIRE(SetConfiguredJapaneseShortcutEnabled(true));
+        REQUIRE(SetActiveInputMode("japanese", true));
+        REQUIRE(SetConfiguredCandidateFontSize(17));
+        InvalidateImeConfigWriteTime();
+        REQUIRE(ReloadImeConfigIfChanged());
+        REQUIRE_EQ(GetActiveInputMode(), std::string("japanese"));
+        REQUIRE(SetConfiguredJapaneseShortcutEnabled(false));
+        REQUIRE_EQ(GetActiveInputMode(), std::string("chinese"));
+
+        REQUIRE(SetConfiguredJapaneseShortcutEnabled(true));
+        REQUIRE(SetActiveInputMode("japanese", true));
+        external_config = ReadText(config_path);
+        const auto shortcut_position = external_config.find("toggle_japanese_ctrl_shift_r = true");
+        REQUIRE(shortcut_position != std::string::npos);
+        external_config.replace(shortcut_position, std::string("toggle_japanese_ctrl_shift_r = true").size(),
+                                "toggle_japanese_ctrl_shift_r = false");
+        WriteText(config_path, external_config);
+        InvalidateImeConfigWriteTime();
+        REQUIRE(ReloadImeConfigIfChanged());
+        REQUIRE(!GetConfiguredJapaneseShortcutEnabled());
+        REQUIRE_EQ(GetActiveInputMode(), std::string("chinese"));
     }
 
     fs::remove_all(unique_root, ec);
@@ -1945,6 +1992,47 @@ TEST_CASE(settings_launch_animation_defaults_on_and_round_trips)
     fs::remove_all(unique_root, ec);
 }
 
+// 设置窗口启动动画：出厂模板必须带这个键（否则升级合并时用户的选择会被丢弃），
+// 设置窗口繁体显示：出厂模板里有这个键且默认关闭，打开后能落盘并在重读后保持。
+TEST_CASE(settings_traditional_defaults_off_and_round_trips)
+{
+    {
+        std::ifstream input(MSIME_DEFAULT_CONFIG_PATH, std::ios::binary);
+        REQUIRE(static_cast<bool>(input));
+        const std::string installed((std::istreambuf_iterator<char>(input)), {});
+        const auto parsed = toml::parse(installed);
+        REQUIRE(parsed["appearance"]["settings_traditional"].is_boolean());
+        REQUIRE(!parsed["appearance"]["settings_traditional"].value_or(true));
+    }
+
+    namespace fs = std::filesystem;
+    const fs::path unique_root = MakeProfileRoot();
+    const fs::path local_app_data = unique_root / L"本地";
+    const fs::path data_dir = local_app_data / L"metasequoiaime";
+
+    std::error_code ec;
+    fs::remove_all(unique_root, ec);
+    SeedTemplate(data_dir);
+
+    {
+        ScopedConfigLocation local_app_data_env(local_app_data);
+
+        InitImeConfig();
+        REQUIRE(!GetConfiguredSettingsTraditional());
+
+        REQUIRE(SetConfiguredSettingsTraditional(true));
+        REQUIRE(GetConfiguredSettingsTraditional());
+        InitImeConfig();
+        REQUIRE(GetConfiguredSettingsTraditional());
+
+        REQUIRE(SetConfiguredSettingsTraditional(false));
+        InitImeConfig();
+        REQUIRE(!GetConfiguredSettingsTraditional());
+    }
+
+    fs::remove_all(unique_root, ec);
+}
+
 // 悬浮工具栏自动隐藏：两个模板都必须带键（否则升级合并会丢掉用户的选择），
 // 默认关闭、延时 5 秒；延时越界的读值回退到 5，越界的写入被拒且不落盘。
 TEST_CASE(floating_toolbar_auto_hide_defaults_and_round_trips)
@@ -2003,6 +2091,68 @@ TEST_CASE(floating_toolbar_auto_hide_defaults_and_round_trips)
             InitImeConfig();
             REQUIRE(GetConfiguredFloatingToolbarAutoHide());
             REQUIRE_EQ(GetConfiguredFloatingToolbarAutoHideDelay(), seconds);
+        }
+    }
+
+    fs::remove_all(unique_root, ec);
+}
+
+// 悬浮工具栏位置（#1418）：两个模板都带空数组（没有记录 = 右下角默认位置），拖动后写入的
+// [x, y] 重启能读回来，负坐标（主屏左侧或上方的副屏）也照样保存；格式不对的值一律当作没有记录。
+TEST_CASE(floating_toolbar_position_defaults_empty_and_round_trips)
+{
+    {
+        std::ifstream input(MSIME_DEFAULT_CONFIG_PATH, std::ios::binary);
+        REQUIRE(static_cast<bool>(input));
+        const std::string installed((std::istreambuf_iterator<char>(input)), {});
+        const auto working_path =
+            std::filesystem::path(MSIME_DEFAULT_CONFIG_PATH).parent_path().parent_path().parent_path() /
+            "server/assets/config/config.toml";
+        std::ifstream development(working_path, std::ios::binary);
+        REQUIRE(static_cast<bool>(development));
+        const std::string working((std::istreambuf_iterator<char>(development)), {});
+        for (const std::string *text : {&installed, &working})
+        {
+            const auto parsed = toml::parse(*text);
+            const toml::array *position = parsed["general"]["floating_toolbar_position"].as_array();
+            REQUIRE(position != nullptr);
+            REQUIRE(position->empty());
+        }
+    }
+
+    namespace fs = std::filesystem;
+    const fs::path unique_root = MakeProfileRoot();
+    const fs::path local_app_data = unique_root / L"本地";
+    const fs::path data_dir = local_app_data / L"metasequoiaime";
+
+    std::error_code ec;
+    fs::remove_all(unique_root, ec);
+    SeedTemplate(data_dir);
+
+    {
+        ScopedConfigLocation local_app_data_env(local_app_data);
+
+        int x = 0;
+        int y = 0;
+        InitImeConfig();
+        REQUIRE(!GetConfiguredFloatingToolbarPosition(x, y));
+
+        for (const auto &[saved_x, saved_y] : {std::pair{1650, 980}, std::pair{-1720, -300}})
+        {
+            REQUIRE(SetConfiguredFloatingToolbarPosition(saved_x, saved_y));
+            InitImeConfig();
+            REQUIRE(GetConfiguredFloatingToolbarPosition(x, y));
+            REQUIRE_EQ(x, saved_x);
+            REQUIRE_EQ(y, saved_y);
+        }
+
+        for (const char *malformed :
+             {"[]", "[1]", "[1, 2, 3]", "[1, \"2\"]", "[1.5, 2]", "\"1,2\"", "[99999999999, 2]"})
+        {
+            WriteText(data_dir / L"config.toml",
+                      std::string("[general]\nfloating_toolbar_position = ") + malformed + "\n");
+            InitImeConfig();
+            REQUIRE(!GetConfiguredFloatingToolbarPosition(x, y));
         }
     }
 

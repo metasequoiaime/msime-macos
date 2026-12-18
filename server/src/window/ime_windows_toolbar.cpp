@@ -10,6 +10,7 @@
 #include "defines/defines.h"
 #include "defines/globals.h"
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <cwchar>
 #include <filesystem>
@@ -108,6 +109,26 @@ void KeepFloatingToolbarInsideVisibleScreens(HWND hwnd)
                   rect.top, work.left, work.top, work.right, work.bottom);
 }
 
+// Record where the drag ended so the next start puts the toolbar back there.
+// The bar's own top-left is stored, not the host's, so toggling the shadow
+// margin between runs does not shift it.
+void RememberFloatingToolbarPosition(HWND hwnd)
+{
+    RECT rect{};
+    if (!hwnd || !GetWindowRect(hwnd, &rect))
+    {
+        return;
+    }
+    const RECT insets =
+        FloatingToolbarShadowInsetsPx(rect.right - rect.left, rect.bottom - rect.top, GetWindowScale(hwnd));
+    const int x = rect.left + insets.left;
+    const int y = rect.top + insets.top;
+    if (!SetConfiguredFloatingToolbarPosition(x, y))
+    {
+        FTB_DIAG_LOGF(L"ftb position save failed ({},{})", x, y);
+    }
+}
+
 // Recompute FTB outer HWND from design DIPs * current DPI. Placement used to be
 // SWP_NOSIZE-only, so a live display-scale change left the host stuck at the
 // create-time physical size while the content grew.
@@ -191,12 +212,49 @@ void ScheduleFloatingToolbarDpiRemeasure(HWND hwnd)
     KillTimer(hwnd, TIMER_ID_FTB_DPI_REMEASURE);
     SetTimer(hwnd, TIMER_ID_FTB_DPI_REMEASURE, 1, nullptr);
 }
+} // namespace
+
+// macOS：参考实现由启动定时器调 LayoutFloatingToolbar(hwnd, true)，取上次拖动记录的位置，没有就放右下角。
+// 这里宿主创建时已在右下角、presenter 也已量好尺寸，只需把记录的位置套上去；之后的布局都保留当前左上角。
+// 旧版用 NSWindow 的 frame autosave 记位置：配置里还没有记录时把它读出来写进配置，并删掉旧记录。
+void PlaceFloatingToolbarOnScreen(HWND hwnd)
+{
+    if (!hwnd)
+    {
+        return;
+    }
+    int savedX = 0;
+    int savedY = 0;
+    if (GetConfiguredFloatingToolbarPosition(savedX, savedY))
+    {
+        RECT rect{};
+        GetWindowRect(hwnd, &rect);
+        // The saved point is the bar's top-left; the host starts one shadow
+        // margin further up-left. The monitor it was on may be gone or smaller
+        // now, so it is pulled back onto a visible screen after SetWindowPos.
+        const RECT shadowInsets =
+            FloatingToolbarShadowInsetsPx(rect.right - rect.left, rect.bottom - rect.top, GetWindowScale(hwnd));
+        SetWindowPos(hwnd, nullptr, savedX - shadowInsets.left, savedY - shadowInsets.top, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        KeepFloatingToolbarInsideVisibleScreens(hwnd);
+    }
+    else if (WindowPlatform::TakeLegacyFloatingToolbarFrame(hwnd))
+    {
+        KeepFloatingToolbarInsideVisibleScreens(hwnd);
+        RememberFloatingToolbarPosition(hwnd);
+    }
+}
+
+namespace
+{
 
 // Auto-hide state. All of it lives on the UI thread, like the applies.
 // g_ftb_auto_hidden survives focus changes, IME activation and config syncs on
 // purpose: only a toolbar-visible input state change or a settings change
 // brings the toolbar back, otherwise every focus switch would re-show it.
 bool g_ftb_auto_hidden = false;
+// macOS：手动拖动（WM_ENTERSIZEMOVE）进行中，松手时记下位置。
+bool g_ftb_user_drag = false;
 bool g_ftb_auto_hide_armed = false;
 bool g_ftb_auto_hide_fading = false;
 ULONGLONG g_ftb_auto_hide_deadline = 0;
@@ -726,6 +784,7 @@ LRESULT CALLBACK WndProcFtbWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 
     case WM_ENTERSIZEMOVE:
         KillTimer(hwnd, TIMER_ID_FTB_EXIT_SIZE_MOVE);
+        g_ftb_user_drag = true;
         return 0;
 
     case WM_MOVE:
@@ -742,6 +801,11 @@ LRESULT CALLBACK WndProcFtbWindow(HWND hwnd, UINT message, WPARAM wParam, LPARAM
             RemeasureFloatingToolbarAfterDpiChange(hwnd);
         }
         KeepFloatingToolbarInsideVisibleScreens(hwnd);
+        // macOS：WM_MOVE 的兜底定时器在程序移动窗口后也会发这条消息，只有真正拖过（WM_ENTERSIZEMOVE）才记位置。
+        if (std::exchange(g_ftb_user_drag, false))
+        {
+            RememberFloatingToolbarPosition(hwnd);
+        }
         return 0;
 
     // macOS：参考实现在 WM_WINDOWPOSCHANGED 里跟着拖动实时裁掉伸出屏幕的阴影（ClipFloatingToolbarToVisibleScreens）；
