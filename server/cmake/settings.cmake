@@ -42,6 +42,7 @@ set(MSIME_SETTINGS_SOURCES
     settings/native/native_page_floating_toolbar.cpp
     settings/native/native_page_handwriting.cpp
     settings/native/native_page_screenkb.cpp
+    settings/native/native_page_sync.cpp
     # 皮肤预览与候选窗共用同一套场景与皮肤解析，画出来的才一模一样（与参考实现同一份清单）。
     window/candidate_skin_layers.cpp
     window/candidate_skin_overlay.cpp

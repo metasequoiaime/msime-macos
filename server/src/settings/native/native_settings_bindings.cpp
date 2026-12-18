@@ -238,6 +238,7 @@ const std::vector<PageInfo> &Pages()
         {"tools-settings", L"实用功能", L"sidebar/utilities.svg", &BuildToolsPage},
         {"floating-toolbar", L"悬浮工具栏", L"sidebar/floating_toolbar.svg", &BuildFloatingToolbarPage},
         {"stats", L"统计", L"sidebar/stats.svg", &BuildStatsPage},
+        {"sync-settings", L"数据同步", L"sidebar/sync.svg", &BuildSyncPage},
         {"advanced-settings", L"高级", L"sidebar/advanced.svg", &BuildAdvancedPage},
         {"help-settings", L"帮助", L"sidebar/help.svg", &BuildHelpPage},
         {"about-settings", L"关于", L"sidebar/about.svg", &BuildAboutPage},
