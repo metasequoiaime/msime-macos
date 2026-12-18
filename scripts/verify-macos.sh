@@ -86,7 +86,7 @@ pages = list((root / 'settings').glob('*.png'))
 expected_pages = {
     'input', 'appearance', 'helpcode', 'ai-settings', 'translation-settings', 'shortcut',
     'dict', 'skin', 'voice', 'screenkb-settings', 'handwriting-settings', 'tools-settings',
-    'floating-toolbar', 'stats', 'advanced-settings', 'help-settings', 'about-settings', 'feedback-settings',
+    'floating-toolbar', 'stats', 'sync-settings', 'advanced-settings', 'help-settings', 'about-settings', 'feedback-settings',
 }
 missing = expected_pages - {page.stem for page in pages}
 if missing:

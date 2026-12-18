@@ -64,6 +64,7 @@ if(BUILD_TESTING)
         test_config_template_merge test_config_non_ascii_path test_system_font_family
         test_dictionary_validation test_foreign_dictionary test_collocation_model test_neural_model test_lattice_model
         test_update_channel test_user_data_backup test_settings_performance
+        test_remote_store test_sync_merge test_sync_service
         test_stats_aggregate test_stats_frame_decode test_stats_overview test_stats_store
         test_english_dictionary test_english_candidate_text_policy test_english_spelling test_non_ascii_path_contract test_dictionary_replay_non_ascii_path)
     set(_msime_core_test_files ${MSIME_CORE_TESTS_DIR}/portable/main.cpp)

@@ -226,6 +226,28 @@ struct FrequencyAdjustmentConfig
     int linear_step = 1;
 };
 
+// [sync] 段：把用户数据备份到用户自己的 WebDAV 或 S3 兼容存储。
+// 默认关闭。密码与密钥在 config.toml 里按 IsCredentialKey 走 DPAPI 加密。
+// macOS：加密走 credential_protection 的钥匙串密钥（"keychain:" 前缀），见 credential_protection.h。
+struct SyncConfig
+{
+    bool enabled = false;
+    std::string backend = "off"; // off | webdav | s3
+    int auto_upload_minutes = 0; // 0 = 只手动触发
+    int keep_snapshots = 5;
+    bool include_models = false;
+    std::string webdav_url;
+    std::string webdav_username;
+    std::string webdav_password;
+    std::string s3_endpoint;
+    std::string s3_region = "us-east-1";
+    std::string s3_bucket;
+    bool s3_path_style = true;
+    std::string s3_prefix = "msime";
+    std::string s3_access_key;
+    std::string s3_secret_key;
+};
+
 void InitImeConfig();
 void InvalidateImeConfigWriteTime();
 void NotifyImeServerConfigChanged();
@@ -823,6 +845,11 @@ bool SetConfiguredNetworkString(const std::string &key, const std::string &value
 // Accepts "host:port" or "http://host:port[/]"; returns the normalized "host:port", or an empty string when the
 // value is not a usable HTTP proxy (other schemes such as socks5:// are rejected: WinHTTP cannot speak them).
 std::string NormalizeNetworkProxyServer(const std::string &value);
+// [sync] 段。快照按值返回：后台上传线程与设置页会同时读它。
+SyncConfig GetConfiguredSync();
+bool SetConfiguredSyncBool(const std::string &key, bool value);
+bool SetConfiguredSyncInt(const std::string &key, int value);
+bool SetConfiguredSyncString(const std::string &key, const std::string &value);
 const FrequencyAdjustmentConfig &GetConfiguredFrequencyAdjustment();
 bool SetConfiguredFrequencyAdjustmentString(const std::string &key, const std::string &value);
 bool SetConfiguredFrequencyAdjustmentInt(const std::string &key, int value);

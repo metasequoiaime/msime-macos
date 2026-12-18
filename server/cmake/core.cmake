@@ -173,6 +173,7 @@ set(MSIME_SERVER_CORE_SOURCES
     config/ime_config_keys.cpp
     config/ime_config_services.cpp
     config/ime_config_shuangpin.cpp
+    config/ime_config_sync.cpp
     config/ime_config_template.cpp
     config/ime_config_theme.cpp
     config/ime_config_toml.cpp
@@ -203,6 +204,11 @@ set(MSIME_SERVER_CORE_SOURCES
     settings/settings_launcher.cpp
     settings/update_channel.cpp
     settings/update_check.cpp
+    settings/remote_store_common.cpp
+    settings/remote_store_s3.cpp
+    settings/remote_store_webdav.cpp
+    settings/sync_merge.cpp
+    settings/sync_service.cpp
     settings/user_data_backup.cpp
     settings/zip_archive.cpp
     # skin
@@ -256,7 +262,9 @@ target_link_libraries(msime_server_core
         SQLite::SQLite3
         CURL::libcurl
         ZLIB::ZLIB
-        Threads::Threads)
+        Threads::Threads
+        # settings/sync_service.cpp 取「电脑名称」（SCDynamicStoreCopyComputerName）。
+        "-framework SystemConfiguration")
 add_dependencies(msime_server_core msime_server_runtime_assets)
 # 与参考实现 server/CMakeLists.txt 一样按 C++17 编：path::u8string() 返回 std::string 等行为原样保留。
 set(MSIME_SERVER_CORE_CXX_STANDARD 17)
