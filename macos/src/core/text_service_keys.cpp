@@ -131,6 +131,12 @@ bool IsPinyinCommitShortcut(UINT code, UINT modifiers)
                                           code, modifiers, IsWinKeyDown());
 }
 
+bool IsJapaneseModeToggle(UINT code, UINT modifiers)
+{
+    return FanyImeProtocol::IsJapaneseModeShortcut(code, modifiers) && SupportsJapaneseModeShortcut() &&
+           !IsWinKeyDown() && FanyUtils::ReadConfiguredSwitchLanguageHotkeys().japanese_ctrl_shift_r;
+}
+
 bool IsCharacterSetInputModeToggle(UINT code, UINT modifiers)
 {
     return FanyImeProtocol::IsCharacterSetShortcut(code, modifiers) && !IsWinKeyDown() &&
@@ -169,7 +175,7 @@ struct DeferredShadowState
     bool projectionValid = true;
 };
 
-void ApplyDeferredKeyState(DeferredShadowState &shadow, const _KEYSTROKE_STATE &keyState, WCHAR wch = 0)
+void ApplyDeferredKeyState(DeferredShadowState &shadow, const _KEYSTROKE_STATE &keyState, WCHAR wch = 0, UINT code = 0)
 {
     const auto clearComposition = [&shadow]() {
         shadow.inputLength = 0;
@@ -180,6 +186,39 @@ void ApplyDeferredKeyState(DeferredShadowState &shadow, const _KEYSTROKE_STATE &
 
     switch (keyState.Function)
     {
+    case FUNCTION_ROMAJI_UNIT_EDIT:
+    case FUNCTION_JIS_KANA: {
+        static_assert(japanese::JapaneseRawCapacity == MAX_PINYIN_LENGTH);
+        if (japanese::JisMark(wch) || code == VK_RETURN)
+        {
+            clearComposition();
+            break;
+        }
+        const size_t marker = shadow.japaneseMode ? 0 : 1;
+        if (shadow.rawInput.size() < marker)
+        {
+            shadow.projectionValid = false;
+            break;
+        }
+        std::string body(shadow.rawInput.begin() + marker, shadow.rawInput.end());
+        size_t caret = shadow.caret > marker ? shadow.caret - marker : 0;
+        if (keyState.Function == FUNCTION_ROMAJI_UNIT_EDIT)
+            japanese::EditRomajiUnits(body, caret, code, wch, japanese::JapaneseRawCapacity - marker);
+        else if (japanese::EditJisKana(body, caret, code, wch))
+        {
+            clearComposition();
+            break;
+        }
+        if (body.size() + marker <= MAX_PINYIN_LENGTH)
+        {
+            shadow.rawInput.resize(marker);
+            shadow.rawInput.append(body.begin(), body.end());
+            shadow.inputLength = shadow.rawInput.size();
+            shadow.caret = marker + caret;
+            shadow.candidateActive = !body.empty();
+        }
+        break;
+    }
     case FUNCTION_INPUT:
         shadow.caret =
             FanyImeTemporaryJapanese::ClampCaret(shadow.japaneseMode, shadow.temporaryJapanesePolicy,
@@ -238,7 +277,9 @@ void ApplyDeferredKeyState(DeferredShadowState &shadow, const _KEYSTROKE_STATE &
         break;
     case FUNCTION_CYCLE_INPUT_MODE: {
         shadow.temporaryJapanesePolicy = FanyImeTemporaryJapanese::LeaveEnglish(shadow.temporaryJapanesePolicy);
-        const auto destination = FanyImeTrilingualInput::Next(shadow.imeOpen, shadow.japaneseMode);
+        const auto destination = code == 'R' ? (shadow.japaneseMode ? FanyImeTrilingualInput::Mode::Chinese
+                                                                    : FanyImeTrilingualInput::Mode::Japanese)
+                                             : FanyImeTrilingualInput::Next(shadow.imeOpen, shadow.japaneseMode);
         const bool wasImeOpen = shadow.imeOpen;
         shadow.imeOpen = destination != FanyImeTrilingualInput::Mode::English;
         if (shadow.imeOpen)
@@ -353,7 +394,10 @@ bool TextService::_OnKeyDown(const KeyInput &input)
     }
     BOOL eaten = FALSE;
     const std::uint64_t focusGeneration = _deferredKeyFocusGeneration;
+    // 只在分类这一键时有效（排队的键带着分类结果重放，不再查扫描码）。
+    _keyScanCode = input.scanCode;
     (void)_DispatchKeyDown(input.vk, input.repeat, input.wch, nullptr, nullptr, true, focusGeneration, 0, &eaten);
+    _keyScanCode = 0;
     if (input.vk == VK_ESCAPE && !_IsKeyboardDisabled())
     {
         _ApplyVimModeEscape(input.vk, input.repeat, eaten != FALSE);
@@ -375,7 +419,10 @@ bool TextService::_OnKeyUp(const KeyInput &input)
     _KEYSTROKE_STATE keystrokeState{};
     WCHAR wch = L'\0';
     UINT code = 0;
-    return _IsKeyEaten(input.vk, input.wch, &code, &wch, &keystrokeState) != FALSE;
+    _keyScanCode = input.scanCode;
+    const BOOL eaten = _IsKeyEaten(input.vk, input.wch, &code, &wch, &keystrokeState);
+    _keyScanCode = 0;
+    return eaten != FALSE;
 }
 
 // NSEventTypeFlagsChanged：修饰键本身的按下 / 抬起。参考实现里这些是 VK_SHIFT / VK_CONTROL 的 KeyDown /
@@ -495,7 +542,7 @@ BOOL TextService::_IsKeyEaten(UINT codeIn, WCHAR translatedWch, UINT *pCodeOut, 
     }
 
     BOOL isTouchKeyboardSpecialKeys = FALSE;
-    const WCHAR wch = translatedWch;
+    WCHAR wch = translatedWch;
     *pCodeOut = VKeyFromVKPacketAndWchar(codeIn, wch);
     if ((wch == THIRDPARTY_NEXTPAGE) || (wch == THIRDPARTY_PREVPAGE))
     {
@@ -521,12 +568,13 @@ BOOL TextService::_IsKeyEaten(UINT codeIn, WCHAR translatedWch, UINT *pCodeOut, 
     if (isOpen)
     {
         const UINT shortcutModifiers = CaptureIpcModifiers();
-        if (!_serverUnavailableFallbackActive && IsCharacterSetInputModeToggle(*pCodeOut, shortcutModifiers))
+        if (!_serverUnavailableFallbackActive && (IsJapaneseModeToggle(*pCodeOut, shortcutModifiers) ||
+                                                  IsCharacterSetInputModeToggle(*pCodeOut, shortcutModifiers)))
         {
             if (pKeyState)
             {
                 pKeyState->Category = CATEGORY_COMPOSING;
-                pKeyState->Function = FUNCTION_TOGGLE_CHARACTER_SET;
+                pKeyState->Function = *pCodeOut == 'R' ? FUNCTION_CYCLE_INPUT_MODE : FUNCTION_TOGGLE_CHARACTER_SET;
             }
             return TRUE;
         }
@@ -581,6 +629,33 @@ BOOL TextService::_IsKeyEaten(UINT codeIn, WCHAR translatedWch, UINT *pCodeOut, 
         if (ShouldPassCapsLockAlphabet(isCapsLockOn, isInputInProgress, *pCodeOut, wch))
         {
             return isTouchKeyboardSpecialKeys;
+        }
+
+        const auto &buffer = pCompositionProcessorEngine->GetKeystrokeBuffer();
+        if (!freshCompositionState &&
+            FanyImeTemporaryJapanese::RouteRomajiUnitEdit(
+                Global::JapaneseInputModeEnabled.load(), GetTemporaryJapanesePolicy(), buffer.data(), buffer.size(),
+                pCompositionProcessorEngine->GetCaretPosition(), *pCodeOut, wch, shortcutModifiers))
+        {
+            if (pKeyState)
+            {
+                pKeyState->Category = CATEGORY_CANDIDATE;
+                pKeyState->Function = FUNCTION_ROMAJI_UNIT_EDIT;
+            }
+            return TRUE;
+        }
+        if (ClassifyJisKana(*pCodeOut, _keyScanCode, shortcutModifiers, Global::JapaneseInputModeEnabled.load(),
+                            GetTemporaryJapanesePolicy(), buffer.data(), freshCompositionState ? 0 : buffer.size(),
+                            wch))
+        {
+            if (pwch)
+                *pwch = wch;
+            if (pKeyState)
+            {
+                pKeyState->Category = CATEGORY_CANDIDATE;
+                pKeyState->Function = FUNCTION_JIS_KANA;
+            }
+            return TRUE;
         }
 
         WCHAR classifyWch = wch;
@@ -894,7 +969,8 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
         {
             return KeyDownDispatchResult::Complete;
         }
-        if (KeystrokeState.Function == FUNCTION_CYCLE_INPUT_MODE && !SupportsTrilingualCycle())
+        if (KeystrokeState.Function == FUNCTION_CYCLE_INPUT_MODE &&
+            !(code == 'R' ? SupportsJapaneseModeShortcut() : SupportsTrilingualCycle()))
         {
             _ResetSessionAfterFailure(DeferredKeyFailureKind::Resync);
             return KeyDownDispatchResult::Complete;
@@ -908,6 +984,10 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
             return KeyDownDispatchResult::Complete;
         }
         UINT modifiersForServer = capturedModifiers;
+        if (KeystrokeState.Function == FUNCTION_ROMAJI_UNIT_EDIT)
+            modifiersForServer |= FanyImePipeFlags::JapaneseUnitEditKey;
+        if (KeystrokeState.Function == FUNCTION_JIS_KANA)
+            modifiersForServer |= FanyImePipeFlags::JapaneseKanaKey;
         if (KeystrokeState.Function == FUNCTION_SERVER_COMPOSITION_REWRITE)
         {
             if (pagingLetter || pagingBackspace)
@@ -984,7 +1064,8 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
         request.compositionEpoch = _CaptureCompositionEpoch();
         request.deferredReplayToken = deferredReplayToken;
 
-        if (KeystrokeState.Function == FUNCTION_SERVER_CANDIDATE_KEY ||
+        if (KeystrokeState.Function == FUNCTION_ROMAJI_UNIT_EDIT || KeystrokeState.Function == FUNCTION_JIS_KANA ||
+            KeystrokeState.Function == FUNCTION_SERVER_CANDIDATE_KEY ||
             KeystrokeState.Function == FUNCTION_SERVER_COMPOSITION_REWRITE)
         {
             request.kind = PendingKeyRequest::Kind::ServerCandidateKey;
@@ -1320,7 +1401,7 @@ void TextService::_EnsureDeferredKeyProjection()
     _deferredProjectedCandidateActive = _candidateMode == CANDIDATE_ORIGINAL;
 }
 
-void TextService::_ApplyDeferredKeyProjection(const _KEYSTROKE_STATE &keyState, WCHAR wch)
+void TextService::_ApplyDeferredKeyProjection(const _KEYSTROKE_STATE &keyState, WCHAR wch, UINT code)
 {
     _EnsureDeferredKeyProjection();
     DeferredShadowState shadow;
@@ -1333,7 +1414,7 @@ void TextService::_ApplyDeferredKeyProjection(const _KEYSTROKE_STATE &keyState, 
     shadow.rawInput = _deferredProjectedRawInput;
     shadow.caret = _deferredProjectedCaret;
     shadow.candidateActive = _deferredProjectedCandidateActive;
-    ApplyDeferredKeyState(shadow, keyState, wch);
+    ApplyDeferredKeyState(shadow, keyState, wch, code);
     if (keyState.Function == FUNCTION_CANCEL && !_wordForCreatingWord.empty())
     {
         shadow.projectionValid = false;
@@ -1399,10 +1480,11 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
     const UINT capturedModifiers = modifiersDown ? *modifiersDown : CaptureIpcModifiers();
     const bool projectedImeOpen = _deferredKeyProjectionValid ? _deferredProjectedImeOpen : _engine.GetIMEMode() != FALSE;
     if (projectedImeOpen && !_serverUnavailableFallbackActive && !_IsKeyboardDisabled() &&
-        IsCharacterSetInputModeToggle(*classifiedCode, capturedModifiers))
+        (IsJapaneseModeToggle(*classifiedCode, capturedModifiers) ||
+         IsCharacterSetInputModeToggle(*classifiedCode, capturedModifiers)))
     {
         keyState->Category = CATEGORY_COMPOSING;
-        keyState->Function = FUNCTION_TOGGLE_CHARACTER_SET;
+        keyState->Function = *classifiedCode == 'R' ? FUNCTION_CYCLE_INPUT_MODE : FUNCTION_TOGGLE_CHARACTER_SET;
         return true;
     }
     if (projectedImeOpen && !_serverUnavailableFallbackActive && !_IsKeyboardDisabled() &&
@@ -1475,13 +1557,23 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
 
     shadow.temporaryJapanesePolicy = static_cast<FanyImeTemporaryJapanese::Policy>(
         (shadow.temporaryJapanesePolicy & FanyImeTemporaryJapanese::EnglishCandidates) |
-        (GetTemporaryJapanesePolicy() & FanyImeTemporaryJapanese::Allowed));
+        (GetTemporaryJapanesePolicy() &
+         (FanyImeTemporaryJapanese::Allowed | FanyImeTemporaryJapanese::JisKana | FanyImeTemporaryJapanese::EditByKana)));
 
     const auto setKeyState = [keyState](KEYSTROKE_CATEGORY category, KEYSTROKE_FUNCTION function) {
         keyState->Category = category;
         keyState->Function = function;
         return true;
     };
+
+    if (shadow.imeOpen && FanyImeTemporaryJapanese::RouteRomajiUnitEdit(
+                              shadow.japaneseMode, shadow.temporaryJapanesePolicy, shadow.rawInput.data(),
+                              shadow.rawInput.size(), shadow.caret, *classifiedCode, *classifiedWch, capturedModifiers))
+        return setKeyState(CATEGORY_CANDIDATE, FUNCTION_ROMAJI_UNIT_EDIT);
+    if (shadow.imeOpen &&
+        ClassifyJisKana(*classifiedCode, _keyScanCode, capturedModifiers, shadow.japaneseMode,
+                        shadow.temporaryJapanesePolicy, shadow.rawInput.data(), shadow.rawInput.size(), *classifiedWch))
+        return setKeyState(CATEGORY_CANDIDATE, FUNCTION_JIS_KANA);
 
     if (vk == VK_BACK && _backspaceHoldArmed && repeat && shadow.inputLength == 0 && !shadow.candidateActive)
     {
@@ -1673,7 +1765,7 @@ bool TextService::_QueueDeferredKeyDown(UINT vk, bool repeat, WCHAR translatedWc
     _deferredKeyDowns.push_back(key);
     if (key.kind == DeferredKeyDown::Kind::KeyDown)
     {
-        _ApplyDeferredKeyProjection(keyState, translatedWch);
+        _ApplyDeferredKeyProjection(keyState, translatedWch, VKeyFromVKPacketAndWchar(vk, translatedWch));
     }
     else
     {

@@ -252,7 +252,8 @@ void CandidatePresenter::ApplySkin()
     fingerprint << skinId << '|' << GetConfiguredThemeCand() << '|' << (candLight ? 'L' : 'D') << '|'
                 << GetConfiguredCandidateFont() << '|' << GetConfiguredCandidateFontSize() << '|'
                 << GetConfiguredCandidateWindowPreeditFontSize() << '|' << GetConfiguredCandidateWindowLayout() << '|'
-                << GetConfiguredCandidateTextColor() << '|' << GetConfiguredCandidateWindowPreeditStyle();
+                << GetConfiguredCandidateTextColor() << '|' << GetConfiguredFirstCandidateTextColor() << '|'
+                << GetConfiguredFirstCandidateBackground() << '|' << GetConfiguredCandidateWindowPreeditStyle();
     fingerprint << '|' << GetConfiguredCandidateEnglishFont() << '|' << GetConfiguredCandidateWindowFitContent();
     // 卷轴展开网格的列数上限跟每页候选数走。
     fingerprint << '|' << GetConfiguredCandidatePageSize();
@@ -288,6 +289,8 @@ void CandidatePresenter::ApplySkin()
     for (const auto &font : GetConfiguredCandidateFallbackFontFamilies())
         settings.fallbackFontFamilies.push_back(string_to_wstring(font));
     settings.textColor = GetConfiguredCandidateTextColor();
+    settings.firstTextColor = GetConfiguredFirstCandidateTextColor();
+    settings.firstBackground = GetConfiguredFirstCandidateBackground();
     settings.preeditHidden = GetConfiguredCandidateWindowPreeditStyle() == "empty";
     settings.fitContent = GetConfiguredCandidateWindowFitContent();
     settings.pageSize = GetConfiguredCandidatePageSize();
@@ -951,10 +954,11 @@ void CandidatePresenter::ShowFromGlobalState(POINT caret)
         animationClockRunning_ = true;
     }
     std::wstring preedit;
+    japanese::PreeditRange confirmed;
     size_t caretIndex = 0;
     if (GetConfiguredCandidateWindowPreeditStyle() != "empty")
     {
-        preedit = GetPreeditWithCaretMarker();
+        preedit = GetPreeditWithCaretMarker(&confirmed);
         const size_t marker = preedit.find(L'\uE000');
         if (marker != std::wstring::npos)
         {
@@ -967,6 +971,7 @@ void CandidatePresenter::ShowFromGlobalState(POINT caret)
         }
     }
     impl_->preedit->SetText(preedit);
+    impl_->preedit->SetUnderlineRange(confirmed.start, confirmed.length);
     if (preedit.empty() && GetConfiguredCandidateWindowPreeditStyle() == "empty")
     {
         impl_->preedit->ClearCaret();

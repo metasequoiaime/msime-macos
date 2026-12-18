@@ -49,5 +49,7 @@ void RevealAutoHiddenFloatingToolbar(const wchar_t *reason);
 // these fields tell the two apart.
 std::wstring DescribeTrayMenuHostState();
 void ApplyConfiguredFloatingToolbarSize();
+// Startup placement: the position recorded after the last drag (general.floating_toolbar_position), if any.
+void PlaceFloatingToolbarOnScreen(HWND hwnd);
 void ApplyConfiguredInputScheme();
 void ApplyConfiguredShuangpinSchema();

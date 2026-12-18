@@ -46,7 +46,8 @@ namespace FanyImeInproc
 inline constexpr std::uint32_t kInprocClientCapabilities =
     FanyImeProtocol::Capabilities | FanyImeProtocol::CharacterSetShortcut | FanyImeProtocol::CompositionRestore |
     FanyImeProtocol::CaretStateIndicator | FanyImeProtocol::TrilingualCycle | FanyImeProtocol::InputStateShortcuts |
-    FanyImeProtocol::TemporaryJapaneseLongVowel;
+    FanyImeProtocol::TemporaryJapaneseLongVowel | FanyImeProtocol::JapaneseUnitEditing |
+    FanyImeProtocol::JapaneseKanaLayout | FanyImeProtocol::JapaneseModeShortcut;
 
 // 一个客户端（一个 IMK 控制器）的接收端。所有回调都在主线程执行（测试可用 SetMainExecutor 换成
 // 自己的队列），同一客户端的帧按 server 写出的顺序到达。回调里可以再调用本头的任何函数。

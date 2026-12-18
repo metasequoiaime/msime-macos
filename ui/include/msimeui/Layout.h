@@ -547,6 +547,7 @@ class TextBlock : public Visual
     void SetTextLayoutPadding(Thickness padding);
     void SetLetterSpacing(float dips);
     void SetCaretIndex(size_t index);
+    void SetUnderlineRange(size_t start, size_t length);
     void SetCaretColor(QUARTZ_COLOR_F color);
     void ClearCaret();
     // Fills the block's bounds behind the text. Alpha 0 draws nothing.
@@ -578,6 +579,8 @@ class TextBlock : public Visual
     float letterSpacing_ = 0.0f;
     bool showCaret_ = false;
     size_t caretIndex_ = 0;
+    size_t underlineStart_ = 0;
+    size_t underlineLength_ = 0;
     QUARTZ_COLOR_F background_ = Quartz::ColorF(0, 0.0f);
     float backgroundRadius_ = 0.0f;
     QUARTZ_COLOR_F bottomRuleColor_ = Quartz::ColorF(0, 0.0f);

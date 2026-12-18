@@ -50,13 +50,17 @@ std::string g_input_mode = "chinese";
 std::atomic<bool> g_configured_input_mode_japanese{false};
 std::atomic<ActiveInputMode> g_active_input_mode{ActiveInputMode::Configured};
 std::atomic<bool> g_trilingual_cycle_enabled{false};
-std::string g_japanese_schema = "romaji";
+std::atomic_bool g_japanese_kana_layout{false};
+std::atomic<bool> g_japanese_edit_by_kana{true};
+std::atomic<japanese::PreeditStyle> g_japanese_inline_style{japanese::PreeditStyle::Kana};
+std::atomic<japanese::PreeditStyle> g_japanese_candidate_style{japanese::PreeditStyle::Kana};
 std::string g_character_set = "simplified";
 std::string g_default_ime_mode = "chinese";
 std::string g_ime_mode_scope = "app";
 bool g_switch_language_shift_enabled = true;
 bool g_switch_language_ctrl_enabled = false;
 bool g_switch_language_ctrl_alt_space_enabled = true;
+std::atomic<bool> g_japanese_shortcut_enabled{false};
 bool g_character_set_shortcut_enabled = true;
 bool g_commit_pinyin_shift_enter_enabled = true;
 InputStateShortcutValues g_input_state_shortcuts = [] {
@@ -81,6 +85,8 @@ std::atomic_bool g_statistics_enabled{false};
 // 统计保留策略（forever|30d|90d|180d|365d），默认永久保留。
 std::string g_statistics_retention = "forever";
 std::string g_candidate_text_color = "auto";
+std::string g_first_candidate_text_color = "auto";
+bool g_first_candidate_background = true;
 std::string g_shuangpin_schema = "xiaohe";
 std::string g_wubi_schema = "wubi86";
 // 五笔拼音混输是独立开关：同一串字母同时给五笔码表和全拼，五笔候选在前。与 z 键角色无关。
@@ -151,6 +157,9 @@ int g_floating_toolbar_font_size = kFloatingToolbarFontSizeDefault;
 bool g_floating_toolbar_auto_hide = false;
 int g_floating_toolbar_auto_hide_delay = kFloatingToolbarAutoHideDelayDefault;
 bool g_floating_toolbar_shadow = true;
+bool g_floating_toolbar_position_valid = false;
+int g_floating_toolbar_position_x = 0;
+int g_floating_toolbar_position_y = 0;
 bool g_english_candidates_enabled = false;
 bool g_candidate_translations_enabled = false;
 std::atomic_bool g_candidate_translation_show_pos{true};
@@ -239,6 +248,7 @@ std::string g_candidate_fixed_badge_style = "paperclip";
 std::string g_candidate_ai_badge_style = "robot";
 std::string g_settings_window_linger = "off";
 bool g_settings_launch_animation = true;
+bool g_settings_traditional = false;
 // 发现新版本时由后台自动下载安装包并校验。出厂关闭：自动下载会占带宽和磁盘，
 // 属于要用户主动打开的行为。
 bool g_auto_download_update = false;
@@ -508,6 +518,10 @@ bool LoadImeConfig()
         {
             const std::string color = tbl["appearance"]["cand_text_color"].value_or(std::string("auto"));
             g_candidate_text_color = color.empty() ? "auto" : color;
+            const std::string first_color =
+                tbl["appearance"]["first_candidate_text_color"].value_or(std::string("auto"));
+            g_first_candidate_text_color = first_color.empty() ? "auto" : first_color;
+            g_first_candidate_background = tbl["appearance"]["first_candidate_background"].value_or(true);
         }
         g_session_backend = tbl["input"]["session_backend"].value_or(std::string("legacy"));
         g_input_scheme = ParseScheme(tbl["input"]["schema"].value_or(std::string("shuangpin")));
@@ -515,9 +529,12 @@ bool LoadImeConfig()
             const std::string mode = tbl["input"]["mode"].value_or(std::string("chinese"));
             const std::string configured_mode = mode == "japanese" ? "japanese" : "chinese";
             const bool trilingual_cycle = tbl["keybindings"]["trilingual_cycle"].value_or(false);
+            const bool japanese_shortcut = tbl["keybindings"]["toggle_japanese_ctrl_shift_r"].value_or(false);
             // An unrelated settings reload must not undo a runtime language cycle.
-            // Explicit language/cycle preference changes start from the saved mode.
-            if (!trilingual_cycle || trilingual_cycle != g_trilingual_cycle_enabled.load(std::memory_order_relaxed) ||
+            // Explicit language/cycle preference changes start from the saved mode,
+            // and with no runtime switch left there is no way back from another one.
+            if ((!trilingual_cycle && !japanese_shortcut) ||
+                trilingual_cycle != g_trilingual_cycle_enabled.load(std::memory_order_relaxed) ||
                 configured_mode != g_input_mode)
                 g_active_input_mode.store(ActiveInputMode::Configured, std::memory_order_relaxed);
             g_input_mode = configured_mode;
@@ -526,7 +543,12 @@ bool LoadImeConfig()
         }
         {
             const std::string schema = tbl["input"]["japanese_schema"].value_or(std::string("romaji"));
-            g_japanese_schema = schema == "romaji" ? schema : "romaji";
+            g_japanese_kana_layout.store(schema == "jis_kana");
+            g_japanese_edit_by_kana.store(tbl["input"]["japanese_edit_by_kana"].value_or(true));
+            g_japanese_inline_style.store(
+                japanese::ParsePreeditStyle(tbl["input"]["japanese_inline_style"].value_or(std::string("kana"))));
+            g_japanese_candidate_style.store(
+                japanese::ParsePreeditStyle(tbl["input"]["japanese_candidate_style"].value_or(std::string("kana"))));
         }
         const std::string character_set = tbl["input"]["character_set"].value_or(std::string("simplified"));
         g_character_set = character_set == "traditional" ? "traditional" : "simplified";
@@ -662,6 +684,21 @@ bool LoadImeConfig()
                                                      ? auto_hide_delay
                                                      : kFloatingToolbarAutoHideDelayDefault;
             g_floating_toolbar_shadow = tbl["general"]["floating_toolbar_shadow"].value_or(true);
+            // [x, y] in screen pixels; anything else (the shipped [] included) means
+            // "no recorded position" and the toolbar starts in the default corner.
+            g_floating_toolbar_position_valid = false;
+            if (const toml::array *position = tbl["general"]["floating_toolbar_position"].as_array();
+                position && position->size() == 2)
+            {
+                const std::optional<int> x = (*position)[0].value<int>();
+                const std::optional<int> y = (*position)[1].value<int>();
+                if (x && y && (*position)[0].is_integer() && (*position)[1].is_integer())
+                {
+                    g_floating_toolbar_position_valid = true;
+                    g_floating_toolbar_position_x = *x;
+                    g_floating_toolbar_position_y = *y;
+                }
+            }
         }
         g_english_candidates_enabled = tbl["general"]["cn_en_mixed_input"].value_or(false);
         g_candidate_translations_enabled = tbl["general"]["candidate_translations"].value_or(false);
@@ -813,6 +850,7 @@ bool LoadImeConfig()
             g_switch_language_ctrl_enabled = tbl["keybindings"]["switch_language_ctrl"].value_or(false);
             g_switch_language_ctrl_alt_space_enabled =
                 tbl["keybindings"]["switch_language_ctrl_alt_space"].value_or(legacy_ctrl_alt_space);
+            g_japanese_shortcut_enabled = tbl["keybindings"]["toggle_japanese_ctrl_shift_r"].value_or(false);
             g_character_set_shortcut_enabled = tbl["keybindings"]["toggle_character_set_ctrl_shift_f"].value_or(true);
             g_commit_pinyin_shift_enter_enabled = tbl["keybindings"]["commit_pinyin_shift_enter"].value_or(true);
             for (std::size_t i = 0; i < g_input_state_shortcuts.size(); ++i)
@@ -887,6 +925,7 @@ bool LoadImeConfig()
             g_settings_window_linger = IsValidSettingsWindowLinger(linger) ? linger : "off";
         }
         g_settings_launch_animation = tbl["appearance"]["settings_launch_animation"].value_or(true);
+        g_settings_traditional = tbl["appearance"]["settings_traditional"].value_or(false);
         g_auto_download_update = tbl["appearance"]["auto_download_update"].value_or(false);
         {
             const std::string theme_mode = tbl["appearance"]["theme_mode"].value_or(std::string("system"));

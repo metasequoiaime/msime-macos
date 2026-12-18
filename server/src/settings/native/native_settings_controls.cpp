@@ -405,10 +405,11 @@ CoreTextLayout *TextLayout::Get(float maxWidth)
         return layout_.Get();
     layout_.Reset();
     width_ = width;
+    const std::wstring shown = msimeui::DisplayText(text_);
     CoreTextFormat *format = GetFormat(FamilyOf(style_), style_.size, style_.weight);
     CoreTextFactory *factory = DWriteFactory();
     if (!format || !factory ||
-        FAILED(factory->CreateTextLayout(text_.c_str(), static_cast<UINT32>(text_.size()), format, width, kUnbounded,
+        FAILED(factory->CreateTextLayout(shown.c_str(), static_cast<UINT32>(shown.size()), format, width, kUnbounded,
                                          layout_.GetAddressOf())))
         return nullptr;
     layout_->SetWordWrapping(style_.wrap ? CORETEXT_WORD_WRAPPING_WRAP : CORETEXT_WORD_WRAPPING_NO_WRAP);

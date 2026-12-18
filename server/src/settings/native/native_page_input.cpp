@@ -200,7 +200,7 @@ class RichText : public msimeui::Visual
     // A margin-left becomes leading spaces' worth of advance via a narrow no-break space run.
     std::wstring Text(size_t i) const
     {
-        return spans_[i].text;
+        return msimeui::DisplayText(spans_[i].text);
     }
 
     int SpanAt(const POINT &point)
@@ -1284,7 +1284,8 @@ struct InputPage
     std::vector<std::shared_ptr<Hideable>> quanpinSections;
     std::vector<std::shared_ptr<Hideable>> shuangpinSections;
     std::vector<std::shared_ptr<Hideable>> wubiSections;
-    std::shared_ptr<Hideable> japaneseSection, japaneseFrequencySection;
+    std::shared_ptr<Hideable> japaneseSection, japaneseDisplaySection, japaneseFrequencySection;
+    bool japaneseRomaji = true;
     std::string mode = "chinese";
     std::string schema = "quanpin";
     std::shared_ptr<RadioGroup> modeGroup = std::make_shared<RadioGroup>();
@@ -1324,6 +1325,7 @@ struct InputPage
         if (zhuyinSchemeOption)
             zhuyinSchemeOption->SetVisible(IsZhuyinDictionaryAvailable() || schema == "zhuyin");
         japaneseSection->SetVisible(japanese);
+        japaneseDisplaySection->SetVisible(japanese && japaneseRomaji);
         japaneseFrequencySection->SetVisible(japanese);
     }
 };
@@ -1782,14 +1784,25 @@ VisualPtr BuildInputPage(PageContext &context)
     // ---- 日语方案 ----
     {
         auto romaji = s->japaneseGroup->Add(L"罗马音", "romaji");
-        s->japaneseGroup->SetValue("romaji");
-        s->japaneseGroup->SetOnChanged([model](const std::string &value) {
-            if (value == "romaji")
-                model->Update("input.japanese_schema", value);
+        auto kana = s->japaneseGroup->Add(L"JIS 假名直输（五十音）", "jis_kana");
+        s->japaneseGroup->SetOnChanged([s, model](const std::string &value) {
+            s->japaneseRomaji = value == "romaji";
+            s->SyncSections();
+            model->Update("input.japanese_schema", value);
         });
-        auto options = Col({romaji}, 8.0f);
-        options->SetMargin({0.0f, 12.0f, 0.0f, 0.0f});
-        s->japaneseSection = AddHideableSection(page, Col({MakeTitle(L"日语方案"), options}), false);
+        auto options = std::make_shared<TwoColumns>(romaji, kana);
+        s->japaneseSection =
+            AddHideableSection(page, Col({MakeTitle(L"日语方案"), WithMarginTop(options, 12.0f)}), false);
+        const auto formats =
+            Options({{"kana", L"假名"}, {"segmented", L"罗马字（带分隔符）"}, {"raw", L"罗马字（无分隔符）"}});
+        auto displayRows = Col(
+            {FrequencyRow(MakeSubTitle(L"输入框"), BindDropdown(context, "input.japanese_inline_style", formats)),
+             std::make_shared<Divider>(Divider::Kind::Option),
+             FrequencyRow(MakeSubTitle(L"候选窗"), BindDropdown(context, "input.japanese_candidate_style", formats)),
+             std::make_shared<Divider>(Divider::Kind::Option),
+             FrequencyRow(MakeSubTitle(L"按假名移动和删除"), BindToggle(context, "input.japanese_edit_by_kana"))});
+        s->japaneseDisplaySection =
+            AddHideableSection(page, Col({MakeTitle(L"罗马音预编辑"), WithMarginTop(displayRows, 8.0f)}), false);
         s->japaneseFrequencySection = AddHideableSection(
             page, frequencySection(L"日语候选词调频", L"", "frequency_adjustment.japanese_mode"), false);
     }
@@ -1944,7 +1957,8 @@ VisualPtr BuildInputPage(PageContext &context)
             s->schemeGroup->SetValue(schema);
             s->schema = schema;
         }
-        s->japaneseGroup->SetValue("romaji");
+        s->japaneseRomaji = model->GetString("input.japanese_schema") != "jis_kana";
+        s->japaneseGroup->SetValue(s->japaneseRomaji ? "romaji" : "jis_kana");
         s->SyncSections();
 
         // Custom shuangpin schemas follow the built-in ones; broken ones are listed greyed out.

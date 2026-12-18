@@ -297,6 +297,8 @@ SwitchLanguageHotkeys ReadConfiguredSwitchLanguageHotkeys()
         }
         if (const auto it = keys.find("toggle_character_set_ctrl_shift_f"); it != keys.end())
             result.character_set_ctrl_shift_f = ParseTomlBool(it->second, true);
+        if (const auto it = keys.find("toggle_japanese_ctrl_shift_r"); it != keys.end())
+            result.japanese_ctrl_shift_r = ParseTomlBool(it->second, false);
         if (const auto it = keys.find("commit_pinyin_shift_enter"); it != keys.end())
             result.commit_pinyin_shift_enter = ParseTomlBool(it->second, true);
         if (const auto it = keys.find("switch_language"); it != keys.end() && !sawShift && !sawCtrlAltSpace)

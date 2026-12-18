@@ -14,3 +14,5 @@
 bool TranslateRawKeyEvent(const RawKeyEvent &event, KeyInput *out);
 // 物理键 → 逻辑键值（不看字符）。未知键返回 0。
 unsigned LogicalKeyForMacKeyCode(unsigned macKeyCode);
+// 物理键 → 同一位置的 PC Set 1 扫描码（JIS 假名直输用）。只有主键区的字符键有，其余返回 0。
+unsigned Set1ScanCodeForMacKeyCode(unsigned macKeyCode);

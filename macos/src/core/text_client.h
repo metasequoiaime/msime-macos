@@ -24,6 +24,15 @@ class TextClient
     // 把组合显示成 text，光标放在 caret（std::wstring 下标，即码点偏移，0..text.size()；IMK 层换算成
     // UTF-16 的 NSRange）。text 为空等同 ClearMarkedText。
     virtual void SetMarkedText(const std::wstring &text, std::size_t caret) = 0;
+    // 日语预编辑：[clauseStart, clauseStart + clauseLength) 是已选定的那段（参考实现的「已转换」显示属性），
+    // 其余是待定的假名（「日语待定」属性）。默认不区分，照常显示。
+    virtual void SetMarkedTextWithClause(const std::wstring &text, std::size_t caret, std::size_t clauseStart,
+                                         std::size_t clauseLength)
+    {
+        (void)clauseStart;
+        (void)clauseLength;
+        SetMarkedText(text, caret);
+    }
     // 上屏：把 text 写进文档。有 marked text 时替换它（IMK insertText 的语义）。
     virtual void InsertText(const std::wstring &text) = 0;
     // 清掉 marked text，不上屏。

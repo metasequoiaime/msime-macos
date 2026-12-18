@@ -1031,6 +1031,13 @@ VisualPtr BuildShortcutPage(PageContext &context)
         page.AddRaw(std::make_shared<FlatSection>(column), 18.0f);
     }
 
+    {
+        auto column = std::make_shared<Column>(0.0f);
+        column->Add(Heading(L"中日文切换", L""));
+        column->Add(Options({BindCheck(context, L"Ctrl + Shift + R", "keybindings.toggle_japanese_ctrl_shift_r")}));
+        page.AddRaw(std::make_shared<FlatSection>(column), 18.0f);
+    }
+
     // 中英文切换
     {
         auto column = std::make_shared<Column>(0.0f);

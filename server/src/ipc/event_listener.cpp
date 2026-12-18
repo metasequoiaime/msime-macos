@@ -799,6 +799,10 @@ FanyImeTemporaryJapanese::Policy TemporaryJapanesePolicy()
     std::lock_guard lock(g_status_snapshot_mutex);
     return static_cast<FanyImeTemporaryJapanese::Policy>(
         (allowed ? FanyImeTemporaryJapanese::Allowed : 0) |
+        FanyImeTemporaryJapanese::InlineStyleBits(GetConfiguredJapanesePreeditStyle(false)) |
+        (GetConfiguredJapaneseSchema() == "jis_kana"
+             ? FanyImeTemporaryJapanese::JisKana
+             : (GetConfiguredJapaneseEditByKana() ? FanyImeTemporaryJapanese::EditByKana : 0)) |
         (g_latest_english_input_mode ? FanyImeTemporaryJapanese::EnglishCandidates : 0));
 }
 

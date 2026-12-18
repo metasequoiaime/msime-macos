@@ -15,6 +15,7 @@
 #include "settings/dictionary_manager.h"
 #include "settings/native/native_settings_window.h"
 #include "settings/native/native_settings_pages.h"
+#include "settings/native/native_settings_traditional.h"
 #include "platform/mac/main_thread.h"
 #include "platform/mac/aux_channel.h"
 #include "settings/user_data_backup.h"
@@ -110,6 +111,10 @@ int g_restart_refresh_remaining = 0;
 std::atomic<bool> g_user_data_backup_busy{false};
 // appearance.settings_window_linger 的 UI 线程副本，由 ConfigCompletion 更新。
 std::string g_settings_window_linger = "off";
+// appearance.settings_traditional 的 UI 线程副本（由 ConfigCompletion 更新），和本进程启动时装上的那一份。
+// 两者不同说明用户这次改了开关：关窗时直接退出，下次打开按新设置建界面。
+bool g_settings_traditional = false;
+bool g_settings_traditional_applied = false;
 std::wstring g_last_config_message;
 bool g_worker_com_initialized = false; // worker-only
 void CloseSettings(HWND hwnd);
@@ -361,7 +366,10 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
          {{"input",
            {{"mode", GetConfiguredInputMode()},
             {"schema", GetConfiguredInputSchemeName()},
+            {"japanese_edit_by_kana", GetConfiguredJapaneseEditByKana()},
             {"japanese_schema", GetConfiguredJapaneseSchema()},
+            {"japanese_inline_style", std::string(japanese::PreeditStyleName(GetConfiguredJapanesePreeditStyle(false)))},
+            {"japanese_candidate_style", std::string(japanese::PreeditStyleName(GetConfiguredJapanesePreeditStyle(true)))},
             {"character_set", GetConfiguredCharacterSet()},
             {"default_ime_mode", GetConfiguredDefaultImeMode()},
             {"ime_mode_scope", GetConfiguredImeModeScope()},
@@ -489,6 +497,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"switch_language_ctrl", GetConfiguredSwitchLanguageCtrlEnabled()},
             {"switch_language_ctrl_alt_space", GetConfiguredSwitchLanguageCtrlAltSpaceEnabled()},
             {"toggle_character_set_ctrl_shift_f", GetConfiguredCharacterSetShortcutEnabled()},
+            {"toggle_japanese_ctrl_shift_r", GetConfiguredJapaneseShortcutEnabled()},
             {"commit_pinyin_shift_enter", GetConfiguredPinyinCommitShortcutEnabled()},
             {"input_state_shortcuts", BuildInputStateShortcutMetadata()},
             {"trilingual_cycle", GetConfiguredTrilingualCycleEnabled()}}},
@@ -523,6 +532,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
           {"appearance",
            {{"settings_window_linger", GetConfiguredSettingsWindowLinger()},
             {"settings_launch_animation", GetConfiguredSettingsLaunchAnimation()},
+            {"settings_traditional", GetConfiguredSettingsTraditional()},
             {"auto_download_update", GetConfiguredAutoDownloadUpdate()},
             {"candidate_window_layout", GetConfiguredCandidateWindowLayout()},
             {"candidate_window_follow_cursor", GetConfiguredCandidateWindowFollowCursor()},
@@ -561,6 +571,8 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"font_size", GetConfiguredCandidateFontSize()},
             {"candidate_window_preedit_font_size", GetConfiguredCandidateWindowPreeditFontSize()},
             {"cand_text_color", GetConfiguredCandidateTextColor()},
+            {"first_candidate_text_color", GetConfiguredFirstCandidateTextColor()},
+            {"first_candidate_background", GetConfiguredFirstCandidateBackground()},
             {"system_fonts", GetSystemFontFamilies()},
             {"external_candidate_skins", std::move(external_skins)},
             {"candidate_skin_scan_issues", std::move(skin_issues)},
@@ -685,9 +697,11 @@ SerialTaskQueue::Completion ConfigCompletion(bool refresh_skin_catalog = false, 
     auto message = BuildConfigMessage(refresh_skin_catalog);
     TraceStartup("worker: BuildConfigMessage end");
     const bool light = ResolveConfiguredTheme(GetConfiguredThemeSettings()) == "light";
-    return [message = std::move(message), light, linger = GetConfiguredSettingsWindowLinger(), force_snapshot] {
+    return [message = std::move(message), light, linger = GetConfiguredSettingsWindowLinger(),
+            traditional = GetConfiguredSettingsTraditional(), force_snapshot] {
         g_settings_light = light;
         g_settings_window_linger = linger;
+        g_settings_traditional = traditional;
         ApplySettingsChromeTheme();
         if (g_native)
             g_native->SetLightTheme(light);
@@ -720,6 +734,11 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredInputMode(json::value_to<std::string>(data.at("value")));
     if (path == "input.schema")
         return SetConfiguredInputScheme(json::value_to<std::string>(data.at("value")));
+    if (path == "input.japanese_inline_style" || path == "input.japanese_candidate_style")
+        return SetConfiguredJapanesePreeditStyle(path == "input.japanese_candidate_style",
+                                                 json::value_to<std::string>(data.at("value")));
+    if (path == "input.japanese_edit_by_kana")
+        return SetConfiguredJapaneseEditByKana(json::value_to<bool>(data.at("value")));
     if (path == "input.japanese_schema")
         return SetConfiguredJapaneseSchema(json::value_to<std::string>(data.at("value")));
     if (path == "input.character_set")
@@ -786,6 +805,8 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredSettingsWindowLinger(json::value_to<std::string>(data.at("value")));
     if (path == "appearance.settings_launch_animation")
         return SetConfiguredSettingsLaunchAnimation(json::value_to<bool>(data.at("value")));
+    if (path == "appearance.settings_traditional")
+        return SetConfiguredSettingsTraditional(json::value_to<bool>(data.at("value")));
     if (path == "appearance.auto_download_update")
         return SetConfiguredAutoDownloadUpdate(json::value_to<bool>(data.at("value")));
     if (path == "appearance.candidate_window_layout")
@@ -839,6 +860,10 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredCandidateWindowPreeditFontSize(static_cast<int>(data.at("value").as_int64()));
     if (path == "appearance.cand_text_color")
         return SetConfiguredCandidateTextColor(json::value_to<std::string>(data.at("value")));
+    if (path == "appearance.first_candidate_text_color")
+        return SetConfiguredFirstCandidateTextColor(json::value_to<std::string>(data.at("value")));
+    if (path == "appearance.first_candidate_background")
+        return SetConfiguredFirstCandidateBackground(json::value_to<bool>(data.at("value")));
     if (path == "appearance.theme_mode")
         return SetConfiguredThemeMode(json::value_to<std::string>(data.at("value")));
     if (path == "appearance.theme_settings")
@@ -996,6 +1021,8 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredSwitchLanguageCtrlAltSpaceEnabled(json::value_to<bool>(data.at("value")));
     if (path == "keybindings.toggle_character_set_ctrl_shift_f")
         return SetConfiguredCharacterSetShortcutEnabled(json::value_to<bool>(data.at("value")));
+    if (path == "keybindings.toggle_japanese_ctrl_shift_r")
+        return SetConfiguredJapaneseShortcutEnabled(json::value_to<bool>(data.at("value")));
     if (path == "keybindings.commit_pinyin_shift_enter")
         return SetConfiguredPinyinCommitShortcutEnabled(json::value_to<bool>(data.at("value")));
     if (path == "keybindings.trilingual_cycle")
@@ -1876,7 +1903,7 @@ void HideSettings(HWND hwnd)
     if (g_closing)
         return;
     const std::optional<UINT> linger_ms = SettingsLingerTimeoutMs(g_settings_window_linger);
-    if (linger_ms == 0u)
+    if (linger_ms == 0u || g_settings_traditional != g_settings_traditional_applied)
     {
         CloseSettings(hwnd);
         return;
@@ -2206,6 +2233,10 @@ int main(int argc, char **argv)
             g_settings_light = initial_light.get();
             // 拿到主题时 worker 上的 InitImeConfig 已经跑完，这里读配置全局量是安全的。
             launch_animation = GetConfiguredSettingsLaunchAnimation();
+            // 繁体显示要在建页面之前装上：控件缓存排好的文字，之后再切换不会重排。
+            g_settings_traditional = GetConfiguredSettingsTraditional();
+            g_settings_traditional_applied = g_settings_traditional;
+            native_settings::ApplySettingsTraditionalDisplay(g_settings_traditional_applied);
         }
         catch (...)
         {

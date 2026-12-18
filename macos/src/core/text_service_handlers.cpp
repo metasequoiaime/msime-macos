@@ -20,6 +20,7 @@
 #include "tip_globals.h"
 #include "tip_log.h"
 #include "engine/contracts/preedit_caret_map.h"
+#include "engine/contracts/romaji_preedit.h"
 #include "engine/contracts/trilingual_input.h"
 
 namespace
@@ -578,6 +579,26 @@ HRESULT TextService::_HandleCompositionInputWorker(std::uint64_t requestId, bool
             }
         }
 
+        // 日语（含 R 临时日语）的行内预编辑在本地按 input.japanese_inline_style 排版（随策略下发的样式位），
+        // 与候选窗预编辑各自独立。
+        const std::wstring &raw = _engine.GetKeystrokeBuffer();
+        const bool fullJapanese = Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed);
+        japanese::PreeditRange confirmed;
+        const bool japanesePreedit =
+            preeditStyle != GlobalSettings::TsfPreeditStyle::Empty &&
+            FanyImeTemporaryJapanese::IsMode(fullJapanese, GetTemporaryJapanesePolicy(), raw.data(), raw.size());
+        if (japanesePreedit)
+        {
+            const auto policy = GetTemporaryJapanesePolicy();
+            auto formatted = japanese::FormatJapanesePreedit(
+                std::string(raw.begin(), raw.end()), !fullJapanese, _wordForCreatingWord,
+                FanyImeTemporaryJapanese::InlineStyle(policy), (policy & FanyImeTemporaryJapanese::JisKana) != 0,
+                (policy & FanyImeTemporaryJapanese::EditByKana) != 0);
+            confirmed = formatted.confirmed;
+            readingStr = std::move(formatted.text);
+            preeditCaretMap = std::move(formatted.caret);
+        }
+
         const size_t preeditPrefixLength =
             preeditStyle == GlobalSettings::TsfPreeditStyle::Empty ? 0 : _wordForCreatingWord.size();
         _engine.SetRenderedPreedit(readingStr, preeditPrefixLength, std::move(preeditCaretMap));
@@ -589,6 +610,10 @@ HRESULT TextService::_HandleCompositionInputWorker(std::uint64_t requestId, bool
             return hr;
         }
         _markedCaret = (std::min)(displayCaret, _compositionText.size());
+        // macOS：参考实现给整段套「日语待定」显示属性、已选的那段套「已转换」属性；这里交给宿主的 marked text
+        // 分成两种下划线（见 TextClient::SetMarkedText）。
+        if (japanesePreedit)
+            _markedConfirmed = confirmed;
     }
 
     // GetCandidateList：候选由 server 生成，本地只有一项「按键缓冲」作为镜像，所以总会建候选会话。
@@ -1206,6 +1231,7 @@ void TextService::_StartComposition()
     _composing = true;
     _compositionText.clear();
     _markedCaret = 0;
+    _markedConfirmed = {};
     _markedTextDirty = false;
     _BumpCompositionEpoch();
 }
@@ -1219,6 +1245,7 @@ HRESULT TextService::_AddComposingAndChar(const std::wstring &text, bool voicePr
     }
     _compositionText = text;
     _markedCaret = _compositionText.size();
+    _markedConfirmed = {};
     _markedTextDirty = true;
     return S_OK;
 }
@@ -1253,6 +1280,7 @@ HRESULT TextService::_InsertTextToComposition(const std::wstring &text)
     }
     _compositionText = text;
     _markedCaret = _compositionText.size();
+    _markedConfirmed = {};
     _markedTextDirty = true;
     return S_OK;
 }
@@ -1287,6 +1315,7 @@ void TextService::_RemoveDummyCompositionForComposing()
     {
         _compositionText.clear();
         _markedCaret = 0;
+        _markedConfirmed = {};
         _markedTextDirty = true;
     }
 }
@@ -1302,6 +1331,7 @@ void TextService::_TerminateComposition()
     _composing = false;
     _compositionText.clear();
     _markedCaret = 0;
+    _markedConfirmed = {};
     _markedTextDirty = false;
     _voiceCompositionActive = false;
     _BumpCompositionEpoch();
@@ -1331,7 +1361,13 @@ void TextService::_FlushMarkedText()
         _client->ClearMarkedText();
         return;
     }
-    _client->SetMarkedText(_compositionText, (std::min)(_markedCaret, _compositionText.size()));
+    const size_t caret = (std::min)(_markedCaret, _compositionText.size());
+    if (_markedConfirmed.length && _markedConfirmed.start + _markedConfirmed.length <= _compositionText.size())
+    {
+        _client->SetMarkedTextWithClause(_compositionText, caret, _markedConfirmed.start, _markedConfirmed.length);
+        return;
+    }
+    _client->SetMarkedText(_compositionText, caret);
 }
 
 // ---------------------------------------------------------------------------------------------------

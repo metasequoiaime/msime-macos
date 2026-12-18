@@ -6,6 +6,7 @@
 #include "engine/core/scheme_type.h"
 #include "engine/shuangpin/shuangpin_profile.h"
 #include "engine/contracts/input_state_shortcuts.h"
+#include "engine/contracts/japanese_preedit_style.h"
 #include <toml++/toml.h>
 #include <windows.h>
 #include <filesystem>
@@ -278,6 +279,10 @@ const std::string &GetConfiguredStatisticsRetention();
 bool SetConfiguredStatisticsRetention(const std::string &retention);
 const std::string &GetConfiguredCandidateTextColor();
 bool SetConfiguredCandidateTextColor(const std::string &color);
+const std::string &GetConfiguredFirstCandidateTextColor();
+bool SetConfiguredFirstCandidateTextColor(const std::string &color);
+bool GetConfiguredFirstCandidateBackground();
+bool SetConfiguredFirstCandidateBackground(bool enabled);
 // Installed font family names for settings dropdowns (cached after first call).
 const std::vector<std::string> &GetSystemFontFamilies();
 // Resolve a GDI/legacy face name (for example "Family W03") to the
@@ -296,11 +301,17 @@ bool SetConfiguredTrilingualCycleEnabled(bool enabled);
 // Runtime language during cycling; the saved preference remains GetConfiguredInputMode().
 const std::string &GetActiveInputMode();
 // Changes memory only. The key handler applies the session and publishes in request order.
-bool SetActiveInputMode(const std::string &mode);
+bool SetActiveInputMode(const std::string &mode, bool direct_shortcut = false);
 const std::string &GetConfiguredJapaneseSchema();
 bool SetConfiguredJapaneseSchema(const std::string &schema);
+bool GetConfiguredJapaneseEditByKana();
+bool SetConfiguredJapaneseEditByKana(bool enabled);
+japanese::PreeditStyle GetConfiguredJapanesePreeditStyle(bool candidate_window);
+bool SetConfiguredJapanesePreeditStyle(bool candidate_window, const std::string &value);
 const std::string &GetConfiguredCharacterSet();
 bool SetConfiguredCharacterSet(const std::string &character_set);
+bool GetConfiguredJapaneseShortcutEnabled();
+bool SetConfiguredJapaneseShortcutEnabled(bool enabled);
 bool GetConfiguredCharacterSetShortcutEnabled();
 bool SetConfiguredCharacterSetShortcutEnabled(bool enabled);
 // Shift+Enter commits the converted spelling under the Shuangpin scheme. Turning it off
@@ -553,6 +564,12 @@ bool SetConfiguredFloatingToolbarAutoHideDelay(int seconds);
 // sit flush with a screen edge; the shadow margin may hang off the screen.
 bool GetConfiguredFloatingToolbarShadow();
 bool SetConfiguredFloatingToolbarShadow(bool enabled);
+// Where the user last dropped the toolbar: top-left of the visible bar (shadow
+// margin excluded) in physical screen pixels. Returns false when nothing is
+// recorded ([] or a malformed value), which keeps the bottom-right default.
+// macOS：坐标是进程内统一的 point（主屏左上原点、Y 向下）。
+bool GetConfiguredFloatingToolbarPosition(int &x, int &y);
+bool SetConfiguredFloatingToolbarPosition(int x, int y);
 bool GetConfiguredEnglishCandidatesEnabled();
 bool SetConfiguredEnglishCandidatesEnabled(bool enabled);
 bool GetConfiguredCandidateTranslationsEnabled();
@@ -760,6 +777,9 @@ bool SetConfiguredSettingsWindowLinger(const std::string &linger);
 // 设置窗口的齿轮启动画面，出厂开启。
 bool GetConfiguredSettingsLaunchAnimation();
 bool SetConfiguredSettingsLaunchAnimation(bool enabled);
+// 设置窗口是否用繁体显示（只影响设置进程，下次打开设置窗口时生效）。
+bool GetConfiguredSettingsTraditional();
+bool SetConfiguredSettingsTraditional(bool enabled);
 // 发现新版本时由后台自动下载安装包并校验 SHA256，出厂关闭。
 bool GetConfiguredAutoDownloadUpdate();
 bool SetConfiguredAutoDownloadUpdate(bool enabled);

@@ -675,6 +675,12 @@ class CandidateList : public Visual
         QUARTZ_COLOR_F rowFillHover = Quartz::ColorF(0x343434);
         QUARTZ_COLOR_F rowFillPressed = Quartz::ColorF(0x353535);
         QUARTZ_COLOR_F rowFillSelected = Quartz::ColorF(0x3E3E3E, 0.725f);
+        // "first" is the selected row (CSS `.first`), wherever the selection is.
+        // firstTextColor (alpha > 0) recolors its label, text and annotation
+        // regardless of the fill; firstBackground = false drops the selected
+        // fill and bar while hover/pressed feedback stays.
+        QUARTZ_COLOR_F firstTextColor = Quartz::ColorF(0, 0.0f);
+        bool firstBackground = true;
         // Text/label colors for the selected (and pressed) row. Alpha 0 keeps
         // the normal textColor/labelColor; skins that fill the selected row
         // with an opaque accent set these to the contrasting color (e.g. white

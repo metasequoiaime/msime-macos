@@ -385,7 +385,7 @@ bool CreateImeWindows()
     UpdateWindow(hwnd_ftb);
 
     msimeui::mac::EnableManualCaptionDrag(hwnd_ftb);
-    WindowPlatform::RestoreFloatingToolbarFrame(hwnd_ftb);
+    PlaceFloatingToolbarOnScreen(hwnd_ftb);
     StartImeWindowServices(hwnd_cand);
     return true;
 }

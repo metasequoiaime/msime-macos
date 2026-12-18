@@ -153,6 +153,17 @@ bool IsValidCandidateTextColor(const std::string &color)
     }
     return true;
 }
+
+bool SetTextColor(const char *key, const std::string &color, std::string &configured)
+{
+    const std::string normalized = color.empty() ? "auto" : color;
+    if (!IsValidCandidateTextColor(normalized))
+        return false;
+    if (!WriteConfiguredValue("appearance", key, EscapeTomlBasicString(normalized)))
+        return false;
+    configured = normalized;
+    return true;
+}
 } // namespace
 
 const std::string &GetConfiguredCandidateTextColor()
@@ -162,12 +173,29 @@ const std::string &GetConfiguredCandidateTextColor()
 
 bool SetConfiguredCandidateTextColor(const std::string &color)
 {
-    const std::string normalized = color.empty() ? "auto" : color;
-    if (!IsValidCandidateTextColor(normalized))
+    return SetTextColor("cand_text_color", color, g_candidate_text_color);
+}
+
+const std::string &GetConfiguredFirstCandidateTextColor()
+{
+    return g_first_candidate_text_color;
+}
+
+bool SetConfiguredFirstCandidateTextColor(const std::string &color)
+{
+    return SetTextColor("first_candidate_text_color", color, g_first_candidate_text_color);
+}
+
+bool GetConfiguredFirstCandidateBackground()
+{
+    return g_first_candidate_background;
+}
+
+bool SetConfiguredFirstCandidateBackground(bool enabled)
+{
+    if (!WriteConfiguredValue("appearance", "first_candidate_background", enabled ? "true" : "false"))
         return false;
-    if (!WriteConfiguredValue("appearance", "cand_text_color", EscapeTomlBasicString(normalized)))
-        return false;
-    g_candidate_text_color = normalized;
+    g_first_candidate_background = enabled;
     return true;
 }
 
@@ -452,6 +480,21 @@ bool SetConfiguredSettingsLaunchAnimation(bool enabled)
         return false;
     }
     g_settings_launch_animation = enabled;
+    return true;
+}
+
+bool GetConfiguredSettingsTraditional()
+{
+    return g_settings_traditional;
+}
+
+bool SetConfiguredSettingsTraditional(bool enabled)
+{
+    if (!WriteConfiguredValue("appearance", "settings_traditional", enabled ? "true" : "false"))
+    {
+        return false;
+    }
+    g_settings_traditional = enabled;
     return true;
 }
 

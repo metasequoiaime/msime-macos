@@ -741,6 +741,8 @@ VisualPtr BuildAppearancePage(PageContext &context)
             options.preeditFontSize = static_cast<float>(
                 model->GetInt("appearance.candidate_window_preedit_font_size", static_cast<int64_t>(font.size)));
             options.textColor = model->GetString("appearance.cand_text_color", "auto");
+            options.firstTextColor = model->GetString("appearance.first_candidate_text_color", "auto");
+            options.firstBackground = model->GetBool("appearance.first_candidate_background", true);
             options.fitContent = model->GetBool("appearance.candidate_window_fit_content", false);
             options.horizontal = horizontal;
             options.pageSize = static_cast<size_t>(model->GetInt("appearance.page_size", 6));
@@ -806,30 +808,61 @@ VisualPtr BuildAppearancePage(PageContext &context)
                        BindDropdown(context, "appearance.candidate_window_preedit_font_size", NumberOptions(12, 32),
                                     Dropdown::Options{true}, ValueKind::Integer)));
 
-        // 候选文字颜色
-        auto swatch = std::make_shared<ColorSwatch>();
-        auto reset = std::make_shared<Button>(L"跟随主题", ButtonKind::Soft);
-        auto colorControl = std::make_shared<Row>(10.0f);
-        colorControl->Add(swatch);
-        colorControl->Add(reset);
-        addRow(MakeRow(L"候选文字颜色", L"", colorControl));
-        swatch->SetOnClick([model, host, swatchWeak = std::weak_ptr<ColorSwatch>(swatch)]() {
-            const std::string current = model->GetString("appearance.cand_text_color", "auto");
-            QUARTZ_COLOR_F color{};
-            if (current == "auto" || !ParseCssColor(current, color))
-                color = ResolveLight(*model, "appearance.theme_cand") ? Hex(0x1A1A1A) : Hex(0xE9E8E8);
-            // macOS：ChooseColorW → NSColorPanel（settings/mac/settings_dialogs_mac.h），关闭面板即确定。
-            const std::uint32_t initial = (static_cast<std::uint32_t>(std::lround(color.r * 255.0f)) << 16) |
-                                          (static_cast<std::uint32_t>(std::lround(color.g * 255.0f)) << 8) |
-                                          static_cast<std::uint32_t>(std::lround(color.b * 255.0f));
-            const std::optional<std::uint32_t> picked = settings_mac::ChooseColor(host->Hwnd(), initial);
-            if (!picked)
-                return;
-            const QUARTZ_COLOR_F chosen = {((*picked >> 16) & 0xFF) / 255.0f, ((*picked >> 8) & 0xFF) / 255.0f,
-                                           (*picked & 0xFF) / 255.0f, 1.0f};
-            model->Update("appearance.cand_text_color", ToCssHex(chosen));
-        });
-        reset->SetOnClick([model]() { model->Update("appearance.cand_text_color", "auto"); });
+        // fallbackKey 非空时，这一行的 auto 跟随另一行的颜色（选中候选色 auto 时用普通候选色），
+        // 那一行也是 auto 才落到主题默认色。色块显示的始终是实际生效的颜色。
+        const auto effectiveColor = [](const SettingsModel &settings, const char *key, const char *fallbackKey,
+                                       QUARTZ_COLOR_F &color) {
+            const std::string own = settings.GetString(key, "auto");
+            if (own != "auto" && ParseCssColor(own, color))
+                return false;
+            if (fallbackKey)
+            {
+                const std::string inherited = settings.GetString(fallbackKey, "auto");
+                if (inherited != "auto" && ParseCssColor(inherited, color))
+                    return true;
+            }
+            color = ResolveLight(settings, "appearance.theme_cand") ? Hex(0x1A1A1A) : Hex(0xE9E8E8);
+            return true;
+        };
+        auto addColorRow = [&](const wchar_t *title, const char *key, const char *fallbackKey,
+                               const wchar_t *resetText) {
+            auto swatch = std::make_shared<ColorSwatch>();
+            auto reset = std::make_shared<Button>(resetText, ButtonKind::Soft);
+            auto colorControl = std::make_shared<Row>(10.0f);
+            colorControl->Add(swatch);
+            colorControl->Add(reset);
+            addRow(MakeRow(title, L"", colorControl));
+            swatch->SetOnClick([model, host, key, fallbackKey, effectiveColor]() {
+                QUARTZ_COLOR_F color{};
+                effectiveColor(*model, key, fallbackKey, color);
+                // macOS：ChooseColorW → NSColorPanel（settings/mac/settings_dialogs_mac.h），关闭面板即确定。
+                const std::uint32_t initial = (static_cast<std::uint32_t>(std::lround(color.r * 255.0f)) << 16) |
+                                              (static_cast<std::uint32_t>(std::lround(color.g * 255.0f)) << 8) |
+                                              static_cast<std::uint32_t>(std::lround(color.b * 255.0f));
+                const std::optional<std::uint32_t> picked = settings_mac::ChooseColor(host->Hwnd(), initial);
+                if (!picked)
+                    return;
+                const QUARTZ_COLOR_F chosen = {((*picked >> 16) & 0xFF) / 255.0f, ((*picked >> 8) & 0xFF) / 255.0f,
+                                               (*picked & 0xFF) / 255.0f, 1.0f};
+                model->Update(key, ToCssHex(chosen));
+            });
+            reset->SetOnClick([model, key]() { model->Update(key, "auto"); });
+            context.OnConfig([model, key, fallbackKey, effectiveColor, weakSwatch = std::weak_ptr<ColorSwatch>(swatch),
+                              weakReset = std::weak_ptr<Button>(reset)]() {
+                QUARTZ_COLOR_F parsed{};
+                const bool automatic = effectiveColor(*model, key, fallbackKey, parsed);
+                if (auto swatch = weakSwatch.lock())
+                    swatch->SetColor(parsed);
+                if (auto reset = weakReset.lock())
+                    reset->SetActive(automatic);
+            });
+        };
+        addColorRow(L"候选文字颜色", "appearance.cand_text_color", nullptr, L"跟随主题");
+        // 配置键沿用 first_candidate_*：first 指选中行（候选窗 CSS 的 .first），跟着选中项走，不是固定第一项。
+        addColorRow(L"选中候选文字颜色", "appearance.first_candidate_text_color", "appearance.cand_text_color",
+                    L"跟随候选文字");
+        addRow(MakeRow(L"显示选中候选底色", L"关闭后选中项不画高亮底色和侧边标记，只靠文字颜色区分",
+                       BindToggle(context, "appearance.first_candidate_background")));
 
         auto pageSizeTitle = MakeTitle(L"每页候选项数量");
         auto pageSizeTitleBlock = std::make_shared<Column>(0.0f);
@@ -851,9 +884,7 @@ VisualPtr BuildAppearancePage(PageContext &context)
         page.AddSection(rows);
 
         std::weak_ptr<Dropdown> weakFont = fontDropdown;
-        std::weak_ptr<ColorSwatch> weakSwatch = swatch;
-        std::weak_ptr<Button> weakReset = reset;
-        context.OnConfig([model, weakFont, weakSwatch, weakReset, fallback]() {
+        context.OnConfig([model, weakFont, fallback]() {
             std::vector<std::wstring> fontList = StringArray(model->Find("appearance.system_fonts"));
             if (fontList.empty())
                 fontList = DefaultFontList();
@@ -880,16 +911,6 @@ VisualPtr BuildAppearancePage(PageContext &context)
                 fallbacks = {Widen(model->GetString("appearance.font", "Noto Sans SC")),
                              Widen(model->GetString("appearance.default_font", "Microsoft YaHei"))};
             fallback->Sync(fallbacks, fontList);
-
-            const std::string color = model->GetString("appearance.cand_text_color", "auto");
-            QUARTZ_COLOR_F parsed{};
-            const bool automatic = color == "auto" || !ParseCssColor(color, parsed);
-            if (automatic)
-                parsed = ResolveLight(*model, "appearance.theme_cand") ? Hex(0x1A1A1A) : Hex(0xE9E8E8);
-            if (auto swatch = weakSwatch.lock())
-                swatch->SetColor(parsed);
-            if (auto reset = weakReset.lock())
-                reset->SetActive(automatic);
         });
     }
 
@@ -1028,6 +1049,11 @@ VisualPtr BuildAppearancePage(PageContext &context)
         MakeRow(L"双拼显示转换后的全拼", L"双拼方案下，候选窗预编辑显示带分词符号的全拼",
                 BindToggle(context, "appearance.candidate_window_preedit_shuangpin_quanpin")),
     }));
+
+    page.AddSection(MakeRow(L"设置窗口繁体显示",
+                            L"用 OpenCC 把设置窗口里的文字转成繁体（台湾字形）显示，只影响设置窗口。"
+                            L"重新打开设置窗口后生效。",
+                            BindToggle(context, "appearance.settings_traditional")));
 
     return page.Build();
 }

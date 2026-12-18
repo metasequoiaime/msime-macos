@@ -3,6 +3,7 @@
 
 #include "ipc/candidate_display_text.h"
 #include "msimeui/DeviceResources.h"
+#include "msimeui/Fonts.h"
 #include "msimeui/Window.h"
 
 #include "settings/mac/settings_dialogs_mac.h"
@@ -70,7 +71,8 @@ void DrawCell(msimeui::DeviceResources &dr, const std::wstring &text, const Text
         format->SetTrimming(&trimming, ellipsis.Get());
     }
     AppleRef<CoreTextLayout> layout;
-    if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.Get(), rect.width,
+    const std::wstring shown = msimeui::DisplayText(text);
+    if (FAILED(factory->CreateTextLayout(shown.c_str(), static_cast<UINT32>(shown.size()), format.Get(), rect.width,
                                          rect.height, layout.GetAddressOf())))
         return;
     if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color))
