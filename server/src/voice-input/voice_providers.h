@@ -2,6 +2,7 @@
 
 #include "config/ime_config.h"
 
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +30,7 @@ inline constexpr std::string_view kDoubaoEndpointAsync = "wss://openspeech.byted
 
 bool IsDeviceAsrProvider(std::string_view provider);
 bool IsDoubaoAsrProvider(std::string_view provider);
+nlohmann::json BuildDoubaoRequestOptions(const VoiceInputConfig &config);
 std::string NormalizeProviderId(std::string_view provider);
 // DeepSeek thinking levels: disabled | low | high | max (the latter three are sent as reasoning_effort).
 bool IsValidThinkingLevel(std::string_view level);

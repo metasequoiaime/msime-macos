@@ -16,6 +16,7 @@
 #include "tip_config.h"
 #include "tip_globals.h"
 #include "tip_log.h"
+#include "engine/contracts/candidate_select_keys.h"
 #include "engine/contracts/ipc_negotiation.h"
 #include "engine/contracts/key_chord.h"
 #include "engine/contracts/mid_sentence_helpcode.h"
@@ -402,13 +403,20 @@ void TextService::_OnModifier(const KeyInput &input)
     }
     if (IsShiftVk(input.vk))
     {
+        // 二三候选键是左右 Shift 且有输入时，这次单按松开选词，不再切换中英文；它同样解除判定。
         CompositionEngine::PreservedKey hotkey = CompositionEngine::PreservedKey::None;
         BOOL queued = FALSE;
-        if (_MatchModifierReleaseHotkey(input.vk, &hotkey))
+        if (!_TryQueueCandidateSlotRelease(input.vk, input.rightSide) && _MatchModifierReleaseHotkey(input.vk, &hotkey))
         {
             (void)_QueueInputHotkey(hotkey, &queued);
         }
         ClearReleasedShiftModifierState();
+        return;
+    }
+    // 二三候选键是左右 Ctrl：放在屏障判断之前，快速打字后紧跟的 Ctrl 排在那些键后面，按它们生效后的输入判断。
+    // 与切换中英文一样不吃掉这次松开。
+    if (_TryQueueCandidateSlotRelease(input.vk, input.rightSide))
+    {
         return;
     }
     if (_HasDeferredKeyBarrier() && !IsControlVk(input.vk))
@@ -926,6 +934,13 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
                 KeystrokeState.Function =
                     KeystrokeState.Function == FUNCTION_MOVE_LEFT_CANDIDATE ? FUNCTION_MOVE_LEFT : FUNCTION_MOVE_RIGHT;
         }
+        if (KeystrokeState.Function == FUNCTION_SELECT_BY_NUMBER &&
+            FanyImeCandidateSelectKeys::SlotForKey(code, wch) >= 0)
+        {
+            // 二三候选键（; ' 或松开的左右 Shift / Ctrl）：Server 见到这个标记就把它改写成数字 2 / 3，之后与数字选词
+            // 同一条路径。分类时已经按当时的设置判过，这里不再查：设置刚改时两边仍按同一颗键走。
+            modifiersForServer |= FanyImePipeFlags::CandidateSlotSelect;
+        }
         if (KeystrokeState.Function == FUNCTION_CYCLE_INPUT_MODE)
         {
             modifiersForServer |= FanyImeTrilingualInput::EncodeCycleRequest(
@@ -1245,6 +1260,54 @@ bool TextService::_MatchModifierReleaseHotkey(UINT code, CompositionEngine::Pres
     return false;
 }
 
+bool TextService::_TryQueueCandidateSlotRelease(UINT code, bool right)
+{
+    const bool shift = IsShiftVk(code);
+    if (!shift && !IsControlVk(code))
+    {
+        return false;
+    }
+    // 单按判定与切换中英文同一份：按下时只有这一个修饰键、之后没按过别的键、500 ms 内松开。超时就不选词，
+    // 判定留给 _MatchModifierReleaseHotkey 照常解除。
+    if (!(shift ? _shiftHotkeyArmed : _ctrlHotkeyArmed) || std::chrono::steady_clock::now() >= _modifierHotkeyExpire)
+    {
+        return false;
+    }
+
+    const UINT slotVk = FanyImeCandidateSelectKeys::ModifierReleaseKey(
+        Global::CandidateSelectKeys.load(std::memory_order_relaxed), shift, right);
+    // 离线时没有候选权威，排进去的选词只会变成原样上屏，不如照旧切换中英文。
+    if (slotVk == 0 || !_bound.mainConnected || _serverUnavailableFallbackActive || _IsKeyboardDisabled() ||
+        !_DeferredKeyQueueHasCapacity())
+    {
+        return false;
+    }
+
+    // 「有输入」按排在前面的键都生效之后算（与延迟分类器一致）；没有在途的键时看真实状态。条件与数字选词相同：
+    // 有输入串或列着候选。
+    const bool imeOpen = _deferredKeyProjectionValid ? _deferredProjectedImeOpen : _engine.GetIMEMode() != FALSE;
+    const bool inputActive = _deferredKeyProjectionValid
+                                 ? (_deferredProjectedInputLength > 0 || _deferredProjectedCandidateActive)
+                                 : (_engine.GetVirtualKeyLength() > 0 || _candidateMode != CANDIDATE_NONE);
+    if (!imeOpen || !inputActive)
+    {
+        return false;
+    }
+
+    // 预先定好的选词键，派发时不再分类（同三语循环的 VK_SHIFT）：_DispatchKeyDown 见到二三候选键码就打上
+    // FanyImePipeFlags::CandidateSlotSelect。
+    _KEYSTROKE_STATE slotState{};
+    slotState.Category = CATEGORY_CANDIDATE;
+    slotState.Function = FUNCTION_SELECT_BY_NUMBER;
+    if (!_QueueDeferredKeyDown(slotVk, false, L'\0', 0, slotState))
+    {
+        return false;
+    }
+    _shiftHotkeyArmed = false;
+    _ctrlHotkeyArmed = false;
+    return true;
+}
+
 bool TextService::_CanQueueHotkeyBehindBarrier(CompositionEngine::PreservedKey hotkey)
 {
     return hotkey == CompositionEngine::PreservedKey::Punctuation ||
@@ -1495,6 +1558,17 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
         return setKeyState(CATEGORY_COMPOSING, FUNCTION_SERVER_COMPOSITION_REWRITE);
     }
 
+    // 二三候选的 ; '，与同步路径的 IsCandidateSlotCharacterKey 同一条规则，按影子状态算：日语模式下照旧，英文候选模式里
+    // 单引号仍是输入。生效时单引号不再是手动隔音符；分号让给下面的 ing 韵母和辅助码引导键。
+    const bool candidateSlotCharacterKey =
+        shadow.imeOpen &&
+        FanyImeCandidateSelectKeys::IsEnabledCharacterKey(Global::CandidateSelectKeys.load(std::memory_order_relaxed),
+                                                          *classifiedCode, *classifiedWch) &&
+        !FanyImeTemporaryJapanese::IsMode(shadow.japaneseMode, shadow.temporaryJapanesePolicy, shadow.rawInput.data(),
+                                          shadow.rawInput.size()) &&
+        !(*classifiedCode == VK_OEM_7 &&
+          (shadow.temporaryJapanesePolicy & FanyImeTemporaryJapanese::EnglishCandidates) != 0);
+
     _KEYSTROKE_STATE inputState{};
     WCHAR inputWch = *classifiedWch;
     bool isInputKey = false;
@@ -1509,7 +1583,8 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
                              .Function == FUNCTION_INPUT;
         }
         if (!isInputKey && shadow.inputLength > 0 &&
-            ((*classifiedWch == L'\'') || (_engine.IsWildcard() && CompositionEngine::IsWildcardChar(*classifiedWch))))
+            ((*classifiedWch == L'\'' && !candidateSlotCharacterKey) ||
+             (_engine.IsWildcard() && CompositionEngine::IsWildcardChar(*classifiedWch))))
         {
             isInputKey = true;
         }
@@ -1620,6 +1695,11 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
             break;
         }
 
+        // 二三候选的 ; '：与同步路径一样排在标点顶高亮候选之前。
+        if (candidateSlotCharacterKey)
+        {
+            return setKeyState(CATEGORY_CANDIDATE, FUNCTION_SELECT_BY_NUMBER);
+        }
         if (*classifiedCode >= L'1' && *classifiedCode <= L'9')
         {
             return setKeyState(CATEGORY_CANDIDATE, FUNCTION_SELECT_BY_NUMBER);

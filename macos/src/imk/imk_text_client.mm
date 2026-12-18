@@ -238,6 +238,36 @@ std::wstring ImkTextClient::TextAfterCaret(std::size_t count)
     return wide;
 }
 
+bool ImkTextClient::ReadTextBesideCaret(bool before, std::size_t count, std::wstring &text)
+{
+    text.clear();
+    if (client_ == nil || count == 0)
+    {
+        return false;
+    }
+    const NSRange marked = [client_ markedRange];
+    const NSRange selected = [client_ selectedRange];
+    const bool hasMarked = IsValidRange(marked) && marked.length > 0;
+    if (!hasMarked && !IsValidRange(selected))
+    {
+        return false;
+    }
+    // macOS：IMKTextInput 没有 TSF 的「移不动」可看，按文档长度判断到头。长度为 0 的宿主可能只是不暴露文档
+    // （与参考实现 CUAS 临时上下文同理），不当成到头。
+    const NSInteger length = [client_ length];
+    if (length > 0)
+    {
+        const NSUInteger anchor = before ? (hasMarked ? marked.location : selected.location)
+                                         : (hasMarked ? NSMaxRange(marked) : NSMaxRange(selected));
+        if ((before && anchor == 0) || (!before && anchor >= static_cast<NSUInteger>(length)))
+        {
+            return true;
+        }
+    }
+    text = before ? TextBeforeCaret(count) : TextAfterCaret(count);
+    return !text.empty();
+}
+
 bool ImkTextClient::ReplaceTextBeforeCaret(std::size_t count, const std::wstring &replacement)
 {
     if (client_ == nil || count == 0)

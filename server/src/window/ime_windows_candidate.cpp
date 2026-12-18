@@ -615,6 +615,7 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
             const bool previous_smart_punctuation_repeat_to_chinese =
                 GetConfiguredSmartPunctuationRepeatToChineseEnabled();
             const bool previous_paired_punctuation = GetConfiguredPairedPunctuationEnabled();
+            const bool previous_discard_spelling_on_blur = GetConfiguredDiscardSpellingOnBlurEnabled();
             const std::wstring previous_enumeration_comma = FormatEnumerationCommaWorkerPayload();
             const std::wstring previous_horizontal_arrow_selection = FormatHorizontalArrowSelectionWorkerPayload();
             const std::string previous_punctuation_lock = GetConfiguredPunctuationLock();
@@ -628,6 +629,8 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
             const std::wstring previous_direct_helpcode_end_trigger = FormatDirectHelpcodeEndTriggerWorkerPayload();
             const auto previous_paging_helpcode = FormatPagingHelpcodeWorkerPayload();
             const std::wstring previous_v_mode = FormatVModeWorkerPayload();
+            const std::wstring previous_chinese_ascii_spacing = FormatChineseAsciiSpacingWorkerPayload();
+            const std::wstring previous_candidate_select_keys = FormatCandidateSelectKeysWorkerPayload();
             const std::wstring previous_mid_sentence_helpcode_uppercase =
                 FormatMidSentenceHelpcodeUppercaseWorkerPayload();
             const std::wstring previous_end_helpcode_triggers = FormatEndHelpcodeTriggersWorkerPayload();
@@ -772,6 +775,12 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
                         Global::DataFromServerMsgTypeToTsfWorkerThread::PairedPunctuationChanged,
                         GetConfiguredPairedPunctuationEnabled() ? L"1" : L"0");
                 }
+                if (previous_discard_spelling_on_blur != GetConfiguredDiscardSpellingOnBlurEnabled())
+                {
+                    BroadcastToTsfWorkerThreadViaNamedpipe(
+                        Global::DataFromServerMsgTypeToTsfWorkerThread::DiscardSpellingOnBlurChanged,
+                        GetConfiguredDiscardSpellingOnBlurEnabled() ? L"1" : L"0");
+                }
                 if (previous_enumeration_comma != FormatEnumerationCommaWorkerPayload())
                 {
                     BroadcastToTsfWorkerThreadViaNamedpipe(
@@ -850,6 +859,18 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
                 {
                     BroadcastToTsfWorkerThreadViaNamedpipe(Global::DataFromServerMsgTypeToTsfWorkerThread::VModeChanged,
                                                            FormatVModeWorkerPayload());
+                }
+                if (previous_chinese_ascii_spacing != FormatChineseAsciiSpacingWorkerPayload())
+                {
+                    BroadcastToTsfWorkerThreadViaNamedpipe(
+                        Global::DataFromServerMsgTypeToTsfWorkerThread::ChineseAsciiSpacingChanged,
+                        FormatChineseAsciiSpacingWorkerPayload());
+                }
+                if (previous_candidate_select_keys != FormatCandidateSelectKeysWorkerPayload())
+                {
+                    BroadcastToTsfWorkerThreadViaNamedpipe(
+                        Global::DataFromServerMsgTypeToTsfWorkerThread::CandidateSelectKeysChanged,
+                        FormatCandidateSelectKeysWorkerPayload());
                 }
                 if (previous_mid_sentence_helpcode_uppercase != FormatMidSentenceHelpcodeUppercaseWorkerPayload())
                 {

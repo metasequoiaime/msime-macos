@@ -2,6 +2,7 @@
 // server that speaks the Doubao binary protocol (4-byte header, big-endian sequence/size, gzip
 // JSON). No credentials, no network.
 #include "voice-input/doubao_asr_client.h"
+#include "voice-input/voice_providers.h"
 #include "config/ime_config.h"
 #include "loopback_ws_server.h"
 
@@ -162,7 +163,8 @@ int main()
     std::mutex partial_mutex;
     std::vector<std::string> partials;
     DoubaoAsrClient client("ws://127.0.0.1:" + std::to_string(port) + "/api/v3/sauc/bigmodel_async", false, "",
-                           "fixture-api-key", "volc.fixture", true, true, false, "", [&](const std::string &text) {
+                           "fixture-api-key", "volc.fixture", VoiceInput::BuildDoubaoRequestOptions(VoiceInputConfig{}),
+                           [&](const std::string &text) {
                                std::lock_guard<std::mutex> lock(partial_mutex);
                                partials.push_back(text);
                            });
@@ -193,7 +195,8 @@ int main()
     }
 
     // Unreachable endpoint: Finish reports the connection error without hanging.
-    DoubaoAsrClient refused("ws://127.0.0.1:1/never", false, "", "k", "r", true, true, false, "");
+    DoubaoAsrClient refused("ws://127.0.0.1:1/never", false, "", "k", "r",
+                            VoiceInput::BuildDoubaoRequestOptions(VoiceInputConfig{}));
     Check(refused.Start(), "refused client starts its worker");
     refused.Finish();
     Check(!refused.LastError().empty(), "connection failure is reported");

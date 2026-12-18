@@ -1,6 +1,7 @@
 // 输入链路端到端：假的 IMK 客户端 → 前端 TextService → 进程内传输 → server 线程 + worker 线程 → 真实引擎
 // 与词库（ctest 先把本机词库克隆到构建目录，见 server/cmake/tests.cmake 的 input-pipeline 一节）。
-// 断言：nihao+空格→你好、数字选词、翻页后选词、退格、Esc 取消、Shift 切英文、标点。
+// 断言：nihao+空格→你好、数字选词、翻页后选词、退格、Esc 取消、Shift 切英文、标点、二三候选键、中英文间加空格、
+// 离开时清除未选词的拼音。
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <algorithm>
@@ -548,6 +549,151 @@ int RunPipeline(bool checkReload)
         CHECK(!client.commits.empty() && client.commits.back() == L"ni");
         TapShift(service);
         CHECK(service.IsImeOpen());
+
+        // 7. 二三候选键：; 与 '、左右 Shift、左右 Ctrl。Server 按方案算出生效的键经 CandidateSelectKeysChanged 发给
+        //    前端；全拼的单引号默认仍是隔音符，另开 quanpin_quote_selects_third 才选第三候选。
+        {
+            const auto pushSelectKeys = [&] {
+                BroadcastToTsfWorkerThreadViaNamedpipe(
+                    Global::DataFromServerMsgTypeToTsfWorkerThread::CandidateSelectKeysChanged,
+                    FormatCandidateSelectKeysWorkerPayload());
+                Pump(0.05);
+            };
+            const auto pageWord = [](size_t index) {
+                const auto page = Global::LoadCandidatePageSnapshot();
+                return index < page->page_words.size() ? page->page_words[index] : std::wstring();
+            };
+            const auto tapModifier = [&](UINT vk, bool right) {
+                KeyInput down;
+                down.kind = KeyInput::Kind::ModifierDown;
+                down.vk = vk;
+                down.rightSide = right;
+                down.mods.shift = vk == VK_SHIFT;
+                down.mods.ctrl = vk == VK_CONTROL;
+                down.mods.rightShift = right && vk == VK_SHIFT;
+                down.mods.rightCtrl = right && vk == VK_CONTROL;
+                service.HandleKey(down);
+                KeyInput up;
+                up.kind = KeyInput::Kind::ModifierUp;
+                up.vk = vk;
+                up.rightSide = right;
+                service.HandleKey(up);
+                Settle(service);
+            };
+            CHECK(SetConfiguredSecondThirdSemicolonQuote(true));
+            CHECK(SetConfiguredSecondThirdShift(true));
+            CHECK(SetConfiguredSecondThirdCtrl(true));
+            pushSelectKeys();
+            Type(service, "shi");
+            Settle(service);
+            std::wstring expected = pageWord(1);
+            CHECK(PressMac(service, 0x29, u';'));
+            Settle(service);
+            CHECK(!service.IsComposing());
+            CHECK(!expected.empty() && !client.commits.empty() && client.commits.back() == expected);
+            // 全拼没开单引号选词：单引号仍是隔音符。
+            Type(service, "xi");
+            Settle(service);
+            CHECK(PressMac(service, 0x27, u'\''));
+            Type(service, "an");
+            Settle(service);
+            CHECK(service.KeystrokeBuffer() == L"xi'an");
+            Press(service, VK_ESCAPE, 0x1B);
+            Settle(service);
+            CHECK(SetConfiguredQuanpinQuoteSelectsThird(true));
+            pushSelectKeys();
+            Type(service, "shi");
+            Settle(service);
+            expected = pageWord(2);
+            CHECK(PressMac(service, 0x27, u'\''));
+            Settle(service);
+            CHECK(!expected.empty() && !client.commits.empty() && client.commits.back() == expected);
+            // 左 Shift 选第二、右 Shift 选第三，有输入时不再切换中英文。
+            for (const bool right : {false, true})
+            {
+                Type(service, "shi");
+                Settle(service);
+                expected = pageWord(right ? 2 : 1);
+                tapModifier(VK_SHIFT, right);
+                CHECK(service.IsImeOpen());
+                CHECK(!service.IsComposing());
+                CHECK(!expected.empty() && !client.commits.empty() && client.commits.back() == expected);
+            }
+            for (const bool right : {false, true})
+            {
+                Type(service, "shi");
+                Settle(service);
+                expected = pageWord(right ? 2 : 1);
+                tapModifier(VK_CONTROL, right);
+                CHECK(service.IsImeOpen());
+                CHECK(!expected.empty() && !client.commits.empty() && client.commits.back() == expected);
+            }
+            // 没有输入时 Shift 照旧切换中英文。
+            tapModifier(VK_SHIFT, false);
+            CHECK(!service.IsImeOpen());
+            tapModifier(VK_SHIFT, false);
+            CHECK(service.IsImeOpen());
+            CHECK(SetConfiguredSecondThirdSemicolonQuote(false));
+            CHECK(SetConfiguredSecondThirdShift(false));
+            CHECK(SetConfiguredSecondThirdCtrl(false));
+            CHECK(SetConfiguredQuanpinQuoteSelectsThird(false));
+            pushSelectKeys();
+            std::printf("second/third candidate keys: ; ' Shift Ctrl\n");
+        }
+
+        // 8. 中英文间加空格：上屏文字与光标前的文字之间，汉字挨着英文字母或数字时补一个空格。
+        {
+            CHECK(SetConfiguredChineseAsciiSpacing(true));
+            BroadcastToTsfWorkerThreadViaNamedpipe(
+                Global::DataFromServerMsgTypeToTsfWorkerThread::ChineseAsciiSpacingChanged,
+                FormatChineseAsciiSpacingWorkerPayload());
+            Pump(0.05);
+            client.document += L"Python";
+            Type(service, "nihao");
+            Settle(service);
+            Press(service, VK_SPACE, L' ');
+            Settle(service);
+            CHECK(!client.commits.empty() && client.commits.back() == L" 你好");
+            Type(service, "nihao");
+            Settle(service);
+            Press(service, VK_SPACE, L' ');
+            Settle(service);
+            CHECK(!client.commits.empty() && client.commits.back() == L"你好");
+            std::printf("chinese/ascii spacing: %s\n", U8(client.document.substr(client.document.size() - 11)).c_str());
+        }
+
+        // 9. 离开时清除未选词的拼音：宿主结束组合（commitComposition）时，开着就删掉拼音，关着拼音原样留下
+        //    （不补空格）。
+        {
+            for (const bool discard : {true, false})
+            {
+                CHECK(SetConfiguredDiscardSpellingOnBlurEnabled(discard));
+                BroadcastToTsfWorkerThreadViaNamedpipe(
+                    Global::DataFromServerMsgTypeToTsfWorkerThread::DiscardSpellingOnBlurChanged,
+                    discard ? L"1" : L"0");
+                Pump(0.05);
+                const size_t before = client.commits.size();
+                Type(service, "nihao");
+                Settle(service);
+                CHECK(client.marked == L"nihao");
+                service.CommitComposition();
+                Settle(service);
+                CHECK(!service.IsComposing());
+                CHECK(client.marked.empty());
+                CHECK(client.commits.size() == before + (discard ? 0u : 1u));
+                CHECK(discard || client.commits.back() == L"nihao");
+                Type(service, "ni");
+                Settle(service);
+                CHECK(service.KeystrokeBuffer() == L"ni");
+                Press(service, VK_ESCAPE, 0x1B);
+                Settle(service);
+            }
+            CHECK(SetConfiguredChineseAsciiSpacing(false));
+            BroadcastToTsfWorkerThreadViaNamedpipe(
+                Global::DataFromServerMsgTypeToTsfWorkerThread::ChineseAsciiSpacingChanged,
+                FormatChineseAsciiSpacingWorkerPayload());
+            Pump(0.05);
+        }
 
         if (IsZhuyinDictionaryAvailable())
         {

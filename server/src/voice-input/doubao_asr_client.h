@@ -6,6 +6,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <thread>
 #include <vector>
@@ -19,9 +20,11 @@ class DoubaoAsrClient
 
     // legacy_auth selects the old console's App ID + Access Token headers. Otherwise the new
     // console's single API Key is sent as X-Api-Key and app_key is ignored.
+    // request_options 是 full client request 的 request 段（VoiceInput::BuildDoubaoRequestOptions）。
+    // macOS：参考实现直接收 VoiceInputConfig；这里保留端点与鉴权参数，只把请求选项换成参考实现同一份构造。
     DoubaoAsrClient(std::string endpoint, bool legacy_auth, std::string app_key, std::string access_key,
-                    std::string resource_id, bool enable_itn, bool enable_punc, bool enable_ddc,
-                    std::string boosting_table_id, TranscriptCallback transcript_callback = {});
+                    std::string resource_id, nlohmann::json request_options,
+                    TranscriptCallback transcript_callback = {});
     ~DoubaoAsrClient();
 
     DoubaoAsrClient(const DoubaoAsrClient &) = delete;
@@ -44,10 +47,7 @@ class DoubaoAsrClient
     std::string app_key_;
     std::string access_key_;
     std::string resource_id_;
-    bool enable_itn_ = true;
-    bool enable_punc_ = true;
-    bool enable_ddc_ = false;
-    std::string boosting_table_id_;
+    nlohmann::json request_options_;
     TranscriptCallback transcript_callback_;
     std::mutex mutex_;
     std::condition_variable cv_;

@@ -10,6 +10,7 @@
 #include "ipc/candidate_text_policy.h"
 #include "ipc/candidate_translation_policy.h"
 #include "ipc/input_key_policy.h"
+#include "engine/contracts/candidate_select_keys.h"
 #include "engine/contracts/date_time_input.h"
 #include "engine/contracts/direct_helpcode.h"
 #include "engine/contracts/paging_helpcode.h"
@@ -1163,6 +1164,19 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     // TSF classifies VK_NUMPAD0..9 as candidate digit keys. Keep the IPC
     // contract symmetric before any selection/composition predicates run.
     Global::Keycode = FanyImeIpc::NormalizeNumpadDigitKey(Global::Keycode);
+    // 二三候选键（; ' 或左右 Shift / Ctrl）：TSF 已按当前配置和编码判断过这一下是选词，并打上标记。
+    // 在任何选词、编码判断之前把它改写成数字 2 / 3，且 Wch 清零：V 模式、日期、T 模式这些把数字当编码的
+    // 分支看的是字符，没有字符就只会当选词。修饰位一并清掉，免得被当成 Ctrl+数字（译文上屏）。
+    if ((Global::ModifiersDown & FanyImePipeFlags::CandidateSlotSelect) != 0)
+    {
+        Global::ModifiersDown &= ~FanyImePipeFlags::CandidateSlotSelect;
+        if (const uint32_t digit = FanyImeCandidateSelectKeys::DigitForKey(Global::Keycode, Global::Wch); digit != 0)
+        {
+            Global::Keycode = digit;
+            Global::Wch = 0;
+            Global::ModifiersDown &= ~7u;
+        }
+    }
     g_key_temporary_japanese_policy = ClientNegotiatedTemporaryJapanese(client_id)
                                           ? FanyNamedPipe::TemporaryJapanesePolicy()
                                           : FanyImeTemporaryJapanese::Policy{0};

@@ -70,6 +70,14 @@ inline std::atomic_bool DirectHelpcodeSlashEnabled{true};
 inline std::atomic<unsigned> PagingHelpcodeKeys{0};
 inline std::atomic<unsigned> DirectHelpcodeEndTriggerKeys{0};
 inline std::atomic<FanyImeVModeInput::Trigger> VModeTrigger{FanyImeVModeInput::Trigger::Off};
+// 离开时清除未选词的拼音（DiscardSpellingOnBlurChanged）。默认关：拼音留在原处，和收不到这个消息的旧 Server 一样。
+inline std::atomic_bool DiscardSpellingOnBlurEnabled{false};
+// 中英文间加空格（ChineseAsciiSpacingChanged）。默认关：收到 Server 的值之前上屏文字原样写入。
+inline std::atomic_bool ChineseAsciiSpacingEnabled{false};
+// 二三候选键（CandidateSelectKeysChanged）此刻生效的键，FanyImeCandidateSelectKeys::kSemicolon 等的组合。Server
+// 已按方案算好（日语、注音为 0，全拼没开单引号选词时不含 kQuote）。默认 0：; ' 与左右 Shift / Ctrl 照旧。
+// 规则见 engine/contracts/candidate_select_keys.h。
+inline std::atomic<unsigned> CandidateSelectKeys{0};
 inline std::atomic_bool JapaneseInputModeEnabled{false};
 inline std::atomic_bool TrilingualCycleEnabled{false};
 inline std::atomic_bool CapsLockEnabled{false};
