@@ -24,9 +24,11 @@ info = plistlib.loads((contents / 'Info.plist').read_bytes())
 assert info['CFBundleName'] == info['CFBundleExecutable'] == 'msime-macos'
 modes = info['ComponentInputModeDict']['tsInputModeListKey']
 assert len(modes) == 2
-for suffix in ('Chinese', 'English'):
+assert info['TISIconIsTemplate'] is True
+for suffix, label in (('Chinese', '水杉'), ('English', 'MSIME')):
     mode = modes[info['CFBundleIdentifier'] + '.' + suffix]
     assert mode['TISIntendedLanguage'] == 'zh-Hans', mode
+    assert mode['TISIconLabels'] == {'Primary': label}, mode
     icon = suffix + '.tiff'
     assert mode['tsInputModeMenuIconFileKey'] == mode['tsInputModePaletteIconFileKey'] == icon
     assert (contents / 'Resources' / icon).is_file()

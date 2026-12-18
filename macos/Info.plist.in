@@ -23,6 +23,9 @@
   <key>InputMethodServerControllerClass</key><string>MSInputController</string>
   <key>InputMethodServerDelegateClass</key><string>MSInputController</string>
   <key>tsInputMethodIconFileKey</key><string>Chinese.tiff</string>
+  <!-- macOS 14 起菜单栏和切换输入法时光标旁的提示框画的是各模式的 TISIconLabels 文字，没有就是空框；
+       TIFF 图标只在更早的系统上用。图标按模板处理，深浅色菜单栏都能看清。 -->
+  <key>TISIconIsTemplate</key><true/>
   <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hans</string></array>
   <key>ComponentInputModeDict</key>
   <dict>
@@ -31,6 +34,7 @@
       <key>com.metasequoiaime.inputmethod.MetasequoiaIME.Chinese</key>
       <dict>
         <key>TISInputSourceID</key><string>com.metasequoiaime.inputmethod.MetasequoiaIME.Chinese</string>
+        <key>TISIconLabels</key><dict><key>Primary</key><string>水杉</string></dict>
         <key>TISIntendedLanguage</key><string>zh-Hans</string>
         <key>tsInputModeCharacterRepertoireKey</key><array><string>Hans</string></array>
         <key>tsInputModeDefaultStateKey</key><true/>
@@ -43,6 +47,7 @@
       <key>com.metasequoiaime.inputmethod.MetasequoiaIME.English</key>
       <dict>
         <key>TISInputSourceID</key><string>com.metasequoiaime.inputmethod.MetasequoiaIME.English</string>
+        <key>TISIconLabels</key><dict><key>Primary</key><string>MSIME</string></dict>
         <!-- Both modes belong to the Simplified Chinese input method in System Settings. -->
         <key>TISIntendedLanguage</key><string>zh-Hans</string>
         <key>tsInputModeCharacterRepertoireKey</key><array><string>Latn</string></array>
