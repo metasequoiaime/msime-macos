@@ -26,6 +26,7 @@
 #include "statistics/stats_store.h"
 #include "voice-input/voice_providers.h"
 #include "ai/chat_request_params.h"
+#include "cloud/bilibili_translation.h"
 
 using namespace ime_config_detail;
 
@@ -73,6 +74,8 @@ std::string g_candidate_default_font = "Microsoft YaHei";
 std::vector<std::string> g_candidate_fallback_fonts = {"Noto Sans SC", "Microsoft YaHei"};
 int g_candidate_font_size = 16;
 int g_candidate_window_preedit_font_size = 16;
+std::string g_candidate_translation_font;
+int g_candidate_translation_font_size = 0;
 std::atomic_bool g_diagnostic_log_enabled{false};
 std::atomic_bool g_tsf_diagnostic_log_enabled{false};
 // 本机输入统计，默认关闭。关闭是整个统计链路的门控：线程收到帧也只丢弃，
@@ -153,8 +156,13 @@ int g_floating_toolbar_auto_hide_delay = kFloatingToolbarAutoHideDelayDefault;
 bool g_floating_toolbar_shadow = true;
 bool g_english_candidates_enabled = false;
 bool g_candidate_translations_enabled = false;
+std::atomic_bool g_english_candidate_translations_enabled{false};
 std::atomic_bool g_candidate_translation_show_pos{true};
 std::atomic_bool g_candidate_translation_single_sense{false};
+std::atomic_bool g_english_candidate_translation_show_pos{true};
+std::atomic_bool g_english_candidate_translation_single_sense{false};
+std::atomic_bool g_candidate_translation_phonetics{false};
+std::atomic_bool g_english_candidate_phonetics{false};
 int g_english_mixed_input_min_chars = kEnglishMixedInputMinCharsDefault;
 int g_english_mixed_input_first_page_count = kEnglishMixedInputFirstPageCountDefault;
 bool g_cloud_candidates_enabled = true;
@@ -271,7 +279,11 @@ TencentTmtConfig g_tencent_tmt;
 AliyunMtConfig g_aliyun_mt;
 CustomTranslationConfig g_custom_translation;
 NiuTransConfig g_niutrans;
+BilibiliTranslateConfig g_bilibili_translate;
 std::string g_translation_provider = "tencent";
+std::string g_translation_english_target_language = "zh";
+std::string g_translation_english_provider = "tencent";
+bool g_translation_english_provider_explicit = false;
 std::mutex g_network_proxy_mutex;
 NetworkProxyConfig g_network_proxy;
 FrequencyAdjustmentConfig g_frequency_adjustment;
@@ -506,6 +518,13 @@ bool LoadImeConfig()
                                                                                          : g_candidate_font_size;
         }
         {
+            const std::string font = tbl["appearance"]["translation_font"].value_or(std::string());
+            g_candidate_translation_font = font.size() <= 64 ? font : std::string();
+            const int font_size = tbl["appearance"]["translation_font_size"].value_or(0);
+            g_candidate_translation_font_size =
+                font_size >= kCandidateTranslationFontSizeMin && font_size <= kCandidateFontSizeMax ? font_size : 0;
+        }
+        {
             const std::string color = tbl["appearance"]["cand_text_color"].value_or(std::string("auto"));
             g_candidate_text_color = color.empty() ? "auto" : color;
         }
@@ -665,10 +684,29 @@ bool LoadImeConfig()
         }
         g_english_candidates_enabled = tbl["general"]["cn_en_mixed_input"].value_or(false);
         g_candidate_translations_enabled = tbl["general"]["candidate_translations"].value_or(false);
+        // 拆开之前一个开关管中英两边：没有新键的配置跟着旧开关走。
+        g_english_candidate_translations_enabled.store(
+            tbl["general"]["english_candidate_translations"].value_or(g_candidate_translations_enabled),
+            std::memory_order_relaxed);
         g_candidate_translation_show_pos.store(tbl["general"]["candidate_translation_show_pos"].value_or(true),
                                                std::memory_order_relaxed);
         g_candidate_translation_single_sense.store(tbl["general"]["candidate_translation_single_sense"].value_or(false),
                                                    std::memory_order_relaxed);
+        // 英文候选的译文显示另有一套；没有新键的配置跟着中文候选那边的走。
+        g_english_candidate_translation_show_pos.store(
+            tbl["general"]["english_candidate_translation_show_pos"].value_or(
+                g_candidate_translation_show_pos.load(std::memory_order_relaxed)),
+            std::memory_order_relaxed);
+        g_english_candidate_translation_single_sense.store(
+            tbl["general"]["english_candidate_translation_single_sense"].value_or(
+                g_candidate_translation_single_sense.load(std::memory_order_relaxed)),
+            std::memory_order_relaxed);
+        g_candidate_translation_phonetics.store(tbl["general"]["candidate_translation_phonetics"].value_or(false),
+                                                std::memory_order_relaxed);
+        // 原来的 input.english_candidate_detail（高亮候选下方的音标与释义）拆成了这个开关和英文候选翻译。
+        g_english_candidate_phonetics.store(tbl["general"]["english_candidate_phonetics"].value_or(
+                                                tbl["input"]["english_candidate_detail"].value_or(false)),
+                                            std::memory_order_relaxed);
         {
             const int min_chars =
                 tbl["general"]["cn_en_mixed_input_min_chars"].value_or(kEnglishMixedInputMinCharsDefault);
@@ -1138,8 +1176,14 @@ bool LoadImeConfig()
         g_niutrans.enabled = tbl["niutrans"]["enabled"].value_or(false);
         g_niutrans.app_id = tbl["niutrans"]["app_id"].value_or(std::string());
         g_niutrans.apikey = tbl["niutrans"]["apikey"].value_or(std::string());
+        g_bilibili_translate.model = BilibiliTranslation::NormalizeModel(
+            tbl["bilibili_translate"]["model"].value_or(std::string(BilibiliTranslation::kDefaultModel)));
         // [translation].provider 是唯一来源；旧配置缺这个键时从各提供方的 enabled 布尔推导，
         // 再把布尔按 provider 归一，保证旧版读回时选择不丢。
+        g_translation_english_target_language =
+            tbl["translation"]["english_target_language"].value_or(std::string("zh"));
+        if (!IsValidEnglishTranslationTargetLanguage(g_translation_english_target_language))
+            g_translation_english_target_language = "zh";
         g_translation_provider = tbl["translation"]["provider"].value_or(std::string());
         if (IsValidTranslationProvider(g_translation_provider))
         {
@@ -1162,6 +1206,11 @@ bool LoadImeConfig()
         g_niutrans.enabled = g_translation_provider == "niutrans";
         g_aliyun_mt.enabled = g_translation_provider == "aliyun";
         g_custom_translation.enabled = g_translation_provider == "custom";
+        // 英文候选单独选的服务；没有（拆分之前的配置）就跟中文候选用同一家。
+        g_translation_english_provider = tbl["translation"]["english_provider"].value_or(std::string());
+        g_translation_english_provider_explicit = IsValidTranslationProvider(g_translation_english_provider);
+        if (!g_translation_english_provider_explicit)
+            g_translation_english_provider = g_translation_provider;
         PublishTranslationConfig();
         {
             NetworkProxyConfig proxy;

@@ -62,6 +62,8 @@ void EnqueueAiCandidate(const std::string &candidate, const std::string &identit
 void EnqueueRescoredCandidates();
 void CancelCloudCandidateRequest();
 void EnqueueEnglishCandidates(std::vector<WordItem> candidates, const std::string &input, uint64_t generation);
+// 候选旁的音标（english.db）查完了。任意线程调用。
+void EnqueueCandidatePhonetics(std::vector<EnglishIme::Phonetic> phonetics);
 void EnqueueCandidateTranslations(std::vector<EnglishIme::TranslationResult> results, uint64_t generation,
                                   bool merge = false);
 void EnqueueMixedCandidates(MixedCandidates::Result result, const std::string &input, uint64_t generation);

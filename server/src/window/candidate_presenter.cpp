@@ -254,6 +254,11 @@ void CandidatePresenter::ApplySkin()
                 << GetConfiguredCandidateWindowPreeditFontSize() << '|' << GetConfiguredCandidateWindowLayout() << '|'
                 << GetConfiguredCandidateTextColor() << '|' << GetConfiguredCandidateWindowPreeditStyle();
     fingerprint << '|' << GetConfiguredCandidateEnglishFont() << '|' << GetConfiguredCandidateWindowFitContent();
+    // 译文字体只在候选词翻译开着时生效，开关本身也要进指纹。
+    const bool translationFontActive =
+        GetConfiguredCandidateTranslationsEnabled() || GetConfiguredEnglishCandidateTranslationsEnabled();
+    fingerprint << '|' << translationFontActive << '|' << GetConfiguredCandidateTranslationFont().size() << ':'
+                << GetConfiguredCandidateTranslationFont() << '|' << GetConfiguredCandidateTranslationFontSize();
     // 卷轴展开网格的列数上限跟每页候选数走。
     fingerprint << '|' << GetConfiguredCandidatePageSize();
     // 同一个外部皮肤的 skin.toml 或图片改了，只有强制重载能看出来；带上重载代数让 D2D 也重读 manifest。
@@ -287,6 +292,13 @@ void CandidatePresenter::ApplySkin()
     };
     for (const auto &font : GetConfiguredCandidateFallbackFontFamilies())
         settings.fallbackFontFamilies.push_back(string_to_wstring(font));
+    if (translationFontActive)
+    {
+        if (!GetConfiguredCandidateTranslationFont().empty())
+            settings.translationFontFamily =
+                string_to_wstring(ResolveSystemFontFamilyForCss(GetConfiguredCandidateTranslationFont()));
+        settings.translationFontSize = static_cast<float>(GetConfiguredCandidateTranslationFontSize());
+    }
     settings.textColor = GetConfiguredCandidateTextColor();
     settings.preeditHidden = GetConfiguredCandidateWindowPreeditStyle() == "empty";
     settings.fitContent = GetConfiguredCandidateWindowFitContent();
@@ -339,7 +351,6 @@ std::uint64_t CandidatePresenter::FillItemsFromUi()
 {
     const Global::CandidatePageSnapshotPtr page = Global::LoadCandidatePageSnapshot();
     renderedPageStart_ = page->page_start;
-    const bool translationsEnabled = GetConfiguredCandidateTranslationsEnabled();
     std::vector<msimeui::CandidateList::Item> items;
     items.reserve(page->page_views.size());
     std::vector<CandidateSkinScene::PageWord> words;
@@ -352,7 +363,18 @@ std::uint64_t CandidatePresenter::FillItemsFromUi()
         item.label = std::to_wstring(i + 1);
         item.text = words.back().text + words.back().badge;
         item.annotation = string_to_wstring(view.annotation);
-        if (translationsEnabled)
+        // 译文开关关着时工作线程不给候选填译文（见 PrepareCandidateTranslationRequest），这里有就画；
+        // 音标（英文候选的不受译文开关管）画在译文前面，用词性那种次要色。
+        if (!view.phonetic.empty())
+        {
+            const std::wstring phonetic = L"/" + string_to_wstring(view.phonetic) + L"/";
+            item.translationRuns.push_back(
+                {0, static_cast<UINT32>(phonetic.size()), msimeui::CandidateList::TextRunRole::Secondary});
+            item.translation = phonetic;
+            if (!view.translation.empty())
+                item.translation += L"  ";
+        }
+        if (!view.translation.empty())
         {
             // 逐段转成 UTF-16 再拼起来，区间按拼出来的串计。
             for (const auto &segment : FanyImeIpc::SegmentTranslationGloss(view.translation))

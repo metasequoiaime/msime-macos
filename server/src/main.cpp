@@ -160,6 +160,10 @@ bool StartImeService(const ImeServiceOptions &options)
         [](std::vector<EnglishIme::TranslationResult> results, uint64_t generation) {
             FanyNamedPipe::EnqueueCandidateTranslations(std::move(results), generation);
         });
+    // 候选旁的音标（english.db 的 en_ipa）。
+    EnglishIme::SetPhoneticsCallback([](std::vector<EnglishIme::Phonetic> phonetics) {
+        FanyNamedPipe::EnqueueCandidatePhonetics(std::move(phonetics));
+    });
     if (options.background_services)
     {
         CloudTranslation::Start(DataFile("english.db"),

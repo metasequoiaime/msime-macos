@@ -73,6 +73,11 @@ struct CandidateTranslationGloss
 };
 extern std::unordered_map<std::string, CandidateTranslationGloss> g_candidate_translation_glosses;
 extern std::string g_candidate_translation_signature;
+// 候选旁的音标（english.db 的 en_ipa），按小写词或短语缓存；查过但没有的存空串，不再请求。工作线程独用。
+constexpr size_t kMaxCandidatePhonetics = 2048;
+extern std::unordered_map<std::string, std::string> g_candidate_phonetics;
+// 最近一次发出的音标请求：答复回来之前组页不重复请求同一批。
+extern std::string g_candidate_phonetics_request;
 extern bool g_translation_candidates_active;
 // 日期页：选中混输里的「📅日期」入口后，候选框换成整组日期时间格式。和译文页一样不动输入串，
 // 两者互斥，共用下面这份保存的候选与页码，退出时原样放回。
@@ -85,7 +90,12 @@ extern bool g_translation_saved_selection_started;
 extern bool g_dedicated_english_answer_pending;
 extern int g_authoritative_cn_mode;
 
+// 英文候选译成 translation.english_target_language，中文候选译成 tencent_tmt.target_language。
+std::string TranslationTargetLanguage(EnglishIme::TranslationDirection direction);
 std::string TranslationIdentity(const EnglishIme::TranslationQuery &query);
+// 英文候选（英文候选模式与中文里混输的英文）和中文候选的译文各有开关。
+bool CandidateTranslationsEnabledFor(EnglishIme::TranslationDirection direction);
+bool AnyCandidateTranslationsEnabled();
 // 译文页或日期页正占着候选框：items 不是这次输入的候选，异步结果不能往里合并，也不能按会话扩展。
 bool IsCandidateSubPageActive();
 // 把界面线程记下的鼠标操作落到 candidate_ui.selection_started。工作线程每取一个任务先调一次，
@@ -187,6 +197,10 @@ void SyncShuangpinPreeditForms();
 // event_listener_candidates.cpp
 void EnsureCandidatePageReady();
 std::wstring BuildUiLessCandidatePageW();
+// 当前页可见候选用于查译文的规范键（与 BuildTranslationQuery 一致：简体底词 / 归一化英文），
+// 供 ApplyCandidateTranslations 判断本批译文改动是否落在当前页上；不能拿已做繁简或大小写转换的
+// page_words 直接比对。
+std::vector<std::string> CurrentPageTranslationKeys();
 void RefreshCandidatePageUi(bool show_window);
 
 // event_listener_pipes.cpp
@@ -288,6 +302,8 @@ void ApplyAiCandidate(const std::string &candidate, const std::string &identity,
                       const std::optional<metasequoia::OnlineQuery> &query);
 void ApplyEnglishCandidates(std::vector<WordItem> candidates, const std::string &input, uint64_t generation);
 void ApplyCandidateTranslations(std::vector<EnglishIme::TranslationResult> results, uint64_t generation, bool merge);
+// 词库查回来的音标：写进缓存，候选窗开着就重组当前页。
+void ApplyCandidatePhonetics(std::vector<EnglishIme::Phonetic> phonetics);
 void ApplyMixedCandidates(MixedCandidates::Result result, const std::string &input, uint64_t generation);
 void EnqueueStoreUserPhraseTask(const std::string &pinyin, const std::string &word, bool pinyin_is_canonical = false);
 bool ResolveCandidateItem(int one_based_index, WordItem &item);

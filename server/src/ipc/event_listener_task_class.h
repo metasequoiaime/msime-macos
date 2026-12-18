@@ -46,6 +46,8 @@ enum class TaskType
     ToolbarLanguageToggle,
     ApplyRescoredOrder,
     RefreshWithEnrichment,
+    // 候选旁的音标（english.db）查完了。
+    ApplyCandidatePhonetics,
 };
 
 // The worker keeps FIFO order within each class.

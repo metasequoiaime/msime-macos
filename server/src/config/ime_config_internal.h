@@ -23,6 +23,8 @@ namespace ime_config_detail
 {
 constexpr int kCandidateFontSizeMin = 12;
 constexpr int kCandidateFontSizeMax = 32;
+// 候选译文字号；0 表示自动（候选字号的 78%）。译文本来就比正文小，下限放宽到 8。
+constexpr int kCandidateTranslationFontSizeMin = 8;
 constexpr double kFloatingToolbarScaleMin = 0.75;
 constexpr double kFloatingToolbarScaleMax = 1.5;
 constexpr int kFloatingToolbarFontSizeMin = 16;
@@ -124,6 +126,8 @@ extern std::string g_candidate_default_font;
 extern std::vector<std::string> g_candidate_fallback_fonts;
 extern int g_candidate_font_size;
 extern int g_candidate_window_preedit_font_size;
+extern std::string g_candidate_translation_font;
+extern int g_candidate_translation_font_size;
 extern std::atomic_bool g_diagnostic_log_enabled;
 extern std::atomic_bool g_tsf_diagnostic_log_enabled;
 extern std::atomic_bool g_statistics_enabled;
@@ -182,8 +186,13 @@ extern int g_floating_toolbar_auto_hide_delay;
 extern bool g_floating_toolbar_shadow;
 extern bool g_english_candidates_enabled;
 extern bool g_candidate_translations_enabled;
+extern std::atomic_bool g_english_candidate_translations_enabled;
 extern std::atomic_bool g_candidate_translation_show_pos;
 extern std::atomic_bool g_candidate_translation_single_sense;
+extern std::atomic_bool g_english_candidate_translation_show_pos;
+extern std::atomic_bool g_english_candidate_translation_single_sense;
+extern std::atomic_bool g_candidate_translation_phonetics;
+extern std::atomic_bool g_english_candidate_phonetics;
 extern int g_english_mixed_input_min_chars;
 extern int g_english_mixed_input_first_page_count;
 extern bool g_cloud_candidates_enabled;
@@ -280,7 +289,11 @@ extern TencentTmtConfig g_tencent_tmt;
 extern AliyunMtConfig g_aliyun_mt;
 extern CustomTranslationConfig g_custom_translation;
 extern NiuTransConfig g_niutrans;
+extern BilibiliTranslateConfig g_bilibili_translate;
 extern std::string g_translation_provider;
+extern std::string g_translation_english_target_language;
+extern std::string g_translation_english_provider;
+extern bool g_translation_english_provider_explicit;
 extern std::mutex g_network_proxy_mutex;
 extern NetworkProxyConfig g_network_proxy; // guarded by g_network_proxy_mutex
 extern FrequencyAdjustmentConfig g_frequency_adjustment;
