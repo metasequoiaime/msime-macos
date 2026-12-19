@@ -846,7 +846,7 @@ CandidateSkinScene::Result CandidateSkinScene::Apply(const Settings &settings)
     std::wstring decorationPath;
     std::wstring backgroundPath;
     const std::wstring packageRoot =
-        package ? (skinsRoot / std::filesystem::u8path(package->id)).wstring() + L"\\" : std::wstring();
+        package ? (skinsRoot / std::filesystem::u8path(package->id)).wstring() + L"/" : std::wstring();
     bool decorationShown = false;
     if (package)
     {

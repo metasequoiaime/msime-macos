@@ -295,3 +295,19 @@
 - 功能对齐：侧栏 19 页分组顺序与图标；词库页支持 Rime / LibIME 多选导入与三版五笔分别导出；快捷短语表补权重列与编辑对齐；统计页按首次可见查询、配置监听改用 weak_ptr；外观页移除固定候选徽标旧开关、候选字号上限对齐到 72、翻译字体列表更新修复；整句与云候选页新增 AI 候选位置（`page_start`/`second` 的 `candidate_position`）配置与候选重排；神经整句模型升级到 v2，旧 model-v1 继续可用并提示更新，支持后台下载完成后的「立即安装」；密钥可留空的自定义接口（`ProviderRequiresToken`）与凭据测试对齐；皮肤页支持排布 / 明暗 / 预览与内置皮肤卡片；全半角转换作用于键盘提交（语音 / 外部插入不转），快捷短语通过 `NormalVerbatim` 回复保持原文；日语契约补 `〜` 固定标点映射。
 - 引擎移植了 9d0b3c71 的逐键性能优化（整句词格增量解码、搭配打分记忆化、直接辅助码列复用），并同步了 `character_width.h`、`long_commit_text.h`、`ipc_negotiation.h`、`windows_ipc.h` 等契约头。
 - 仍未移植（Windows 专有）：`sherpa-onnx` 本地 ASR 模型下载 / 推理、DR Dict 词典联动、游戏兼容名称；`model_path_cache.cpp` 的逐键模型路径缓存未接入，Mac 版 sherpa 模型也未纳入。
+
+
+## 对照 Windows a2b8ceed 的皮肤对齐
+
+- `skins/` 与 `examples/skin-examples/` 逐文件对齐参考实现：补齐 `acrylic-glassy` / `mica-glassy` 通透皮肤、`acrylic` / `mica` 的工具栏材质表、`pinned_text`、`selected_bar_width = "0.17em"` 及最新皮肤清单文档。
+- 修正候选窗与悬浮工具栏拼接皮肤目录时残留 Windows `\` 分隔符的问题：v2 贴图皮肤、APNG / GIF 挂件、装饰图、背景图、九宫格面板和图片模式工具栏在 macOS 上正常加载。
+- 悬浮工具栏补上皮肤的亚克力 / 云母 backdrop（复用候选窗的 `NSVisualEffectView`，随自动隐藏淡出调整透明度）；设置页皮肤目录占位改为 macOS 路径。
+- 随包外部皮肤升级沿用 Windows 安装器规则：内容与随包不同时备份为 `<id>.bak` / `<id>.2.bak`… 后替换，相同则保留；`default` 仍每次覆盖。
+- 皮肤相关测试从参考实现同步（含 `candidate_skin_catalog_decoration_layouts`），并更新九宫格 `round` / `space` 测试。
+
+## Rime / LibIME 词库导入对齐
+
+- `dictionary_manager.cpp` / `dictionary_validation.*` / `dictionary_page.h` 对齐参考实现：导入其他词库（Rime、LibIME 文本、LibIME 二进制）现在是独立的种子词库，可由设置页单独启停、查询、修改和删除；多选文件导入、按文件名词频名次映射权重、用户删除墓碑和逐条更新均与 Windows 版一致。
+- 补齐 webview 契约中的 `seeds` / `listSources` / `setSourceEnabled` / `deleteSource` 与 `sourceId` 字段，设置窗口的种子词库请求可通过协议校验。
+- 修复导入外部词库时把 Windows 路径分隔符用于数据目录的残留；macOS 侧测试脚手架在每个临时数据目录结束后关闭缓存用户日志连接。
+- 同步 `test_foreign_dictionary.cpp` 与 `test_dictionary_validation.cpp` 的完整导入/种子词库集成用例，全部通过。

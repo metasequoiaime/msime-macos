@@ -1,6 +1,7 @@
 #include "dictionary_validation.h"
 
 #include "ipc/ipc_protocol_limits.h"
+#include "engine/contracts/long_commit_text.h"
 #include "platform/mac/string_convert.h"
 #include "utils/common_utils.h"
 #include "engine/quanpin/quanpin_utils.h"
@@ -8,6 +9,7 @@
 #include <utf8.h>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <sstream>
 #include <vector>
 
@@ -24,6 +26,31 @@ const std::string &PreferredWubiCode(const WubiCharCodes &char_codes, const std:
     return found == char_codes.end() ? kEmpty : found->second;
 }
 } // namespace
+
+std::vector<int> MapImportFrequencies(const std::vector<std::optional<double>> &frequencies)
+{
+    const auto usable = [](const std::optional<double> &value) { return value && std::isfinite(*value); };
+    std::vector<double> distinct;
+    for (const auto &value : frequencies)
+        if (usable(value))
+            distinct.push_back(*value);
+    std::sort(distinct.begin(), distinct.end());
+    distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+
+    std::vector<int> weights(frequencies.size(), kMinImportWeight);
+    if (distinct.size() < 2)
+        return weights;
+    const double steps = static_cast<double>(distinct.size() - 1);
+    for (size_t i = 0; i < frequencies.size(); ++i)
+    {
+        if (!usable(frequencies[i]))
+            continue;
+        const auto rank = std::lower_bound(distinct.begin(), distinct.end(), *frequencies[i]) - distinct.begin();
+        weights[i] =
+            kMinImportWeight + static_cast<int>(std::lround((kMaxImportWeight - kMinImportWeight) * (rank / steps)));
+    }
+    return weights;
+}
 
 std::string ComposeWubiPhraseCode(const std::string &word, const WubiCharCodes &char_codes)
 {
@@ -242,9 +269,21 @@ bool QuickPhraseFitsNamedPipe(const std::string &phrase)
 {
     try
     {
-        // 上限按 UTF-16 码元计（线格式的 FanyImeWireChar）。macOS 的 wstring 是 UTF-32，按码点数会让
-        // 含 emoji 的短语多放进一个字符，所以显式换成 UTF-16 再数。
+        // 上限按 UTF-16 码元计（线格式的 FanyImeWireChar）；macOS 的 wstring 是 UTF-32，按码点数会
+        // 让含 emoji 的短语多放进一个字符，所以显式换成 UTF-16 再数。
         return msime::text::Utf8ToUtf16(phrase).size() <= FanyImePipeLimits::CandidateTextMaxLength;
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
+bool QuickPhraseWithinLimit(const std::string &phrase)
+{
+    try
+    {
+        return msime::text::Utf8ToUtf16(phrase).size() <= FanyImeLongCommitText::kMaxQuickPhraseChars;
     }
     catch (...)
     {

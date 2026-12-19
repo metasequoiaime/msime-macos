@@ -72,6 +72,8 @@ set_target_properties(MetasequoiaImeSettings PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${MSIME_SETTINGS_INFO_PLIST}
     MACOSX_BUNDLE_GUI_IDENTIFIER com.metasequoiaime.MetasequoiaImeSettings
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/app)
+set_property(TARGET MetasequoiaImeSettings APPEND PROPERTY LINK_DEPENDS
+    "${MSIME_SERVER_DIR}/assets/settings/msime-settings-icon.png")
 target_link_libraries(MetasequoiaImeSettings PRIVATE msime_server_core msime_settings msimeui
     "-framework AppKit")
 if(TARGET msime_voice)
@@ -89,7 +91,8 @@ endif()
 # msimeui 的分词词表（Cmd+Backspace）、出厂皮肤（皮肤页预览）。
 set(_msime_settings_res $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaImeSettings>/Resources)
 add_custom_command(TARGET MetasequoiaImeSettings POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${_msime_settings_res}/assets/settings ${_msime_settings_res}/assets/opencc
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${_msime_settings_res} ${_msime_settings_res}/assets/settings ${_msime_settings_res}/assets/opencc
+    COMMAND sips -z 512 512 -s format icns ${MSIME_SERVER_DIR}/assets/settings/msime-settings-icon.png --out ${_msime_settings_res}/msime.icns
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_SERVER_DIR}/assets/settings ${_msime_settings_res}/assets/settings
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_REPO_ROOT}/ui/assets/dict.txt ${_msime_settings_res}/assets
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_OPENCC_RUNTIME_FILES} ${_msime_settings_res}/assets/opencc

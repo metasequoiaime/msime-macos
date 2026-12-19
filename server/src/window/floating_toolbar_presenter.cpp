@@ -53,6 +53,13 @@ QUARTZ_COLOR_F ColorFromRgb(UINT rgb, float alpha = 1.0f)
     return Quartz::ColorF(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
 }
 
+// 系统「透明效果」（设置 → 个性化 → 颜色）。关掉时系统材质一律退回纯色，皮肤的亚克力也跟着退回不透明底色。
+// macOS：对应「辅助功能 → 显示 → 降低透明度」（NSWorkspace.accessibilityDisplayShouldReduceTransparency）。
+bool SystemTransparencyEnabled()
+{
+    return !WindowPlatform::ShouldReduceTransparency();
+}
+
 // Same reserve as the candidate card shadow: about 2σ of the shadow below,
 // biased to the lower right like the shadow is.
 constexpr float kShadowPadLeft = 16.0f;
@@ -550,6 +557,9 @@ struct FloatingToolbarPresenter::Impl
     bool shadow = false;
     float cardHeightDip = 0.0f;
     float opacity = 1.0f;
+    // 皮肤 candidate_window.backdrop 要亚克力或云母、系统开着透明效果时，条形工具栏的卡片下面垫一层系统材质
+    // （DeviceResources 的 backdrop composition），色调由合成层画，卡片底色留空。图片模式不垫。
+    bool backdropActive = false;
     int cnEn = 1;
     int doubleSingleByte = 0;
     int punctuation = 1;
@@ -844,6 +854,8 @@ void FloatingToolbarPresenter::RebuildScene()
             {12.0f, impl_->light ? 0.18f : 0.34f, 8.0f, 10.0f},
             {4.0f, impl_->light ? 0.10f : 0.22f, 2.0f, 3.0f},
         });
+        // 卡片底色留空时阴影会透上来把材质压暗，只画在卡片外面（同候选窗）。
+        impl_->card->SetShadowOutsideOnly(impl_->backdropActive);
     }
     impl_->card->AddChild(row);
     impl_->frame = std::make_shared<msimeui::Container>();
@@ -895,7 +907,7 @@ void FloatingToolbarPresenter::ApplyTheme()
     std::wstring imageKey;
     if (impl_->imageMode)
     {
-        impl_->packageRoot = (skinsRoot / std::filesystem::u8path(package->id)).wstring() + L"\\";
+        impl_->packageRoot = (skinsRoot / std::filesystem::u8path(package->id)).wstring() + L"/";
         impl_->imagePath = impl_->packageRoot + string_to_wstring(package->toolbarImage);
         impl_->imageWidthDip = static_cast<float>(package->toolbarImageWidthDip);
         impl_->imageHeightDip = static_cast<float>(package->toolbarImageHeightDip);
@@ -911,6 +923,33 @@ void FloatingToolbarPresenter::ApplyTheme()
         impl_->resources.SetAnimationEpoch(msimeui::DeviceResources::AnimationClock::now());
         impl_->shapePath.clear();
     }
+    // 皮肤的系统材质（亚克力 / 云母）跟候选窗一样垫在条形工具栏下面：色调取工具栏 background，
+    // 两个材质参数先看 [toolbar.<主题>]，没写沿用同一主题候选框的。
+    const bool wantsBackdrop =
+        package && !impl_->imageMode && !package->backdrop.empty() && package->backdrop != "none";
+    impl_->backdropActive = wantsBackdrop && SystemTransparencyEnabled();
+    if (impl_->backdropActive)
+    {
+        const bool mica = package->backdrop == "mica";
+        const CandidateSkinCatalog::ToolbarColors &toolbarColors = light ? package->toolbarLight : package->toolbarDark;
+        const CandidateSkinCatalog::CandidateColors &candidateColors = light ? package->light : package->dark;
+        msimeui::BackdropMaterial material;
+        material.source = mica ? msimeui::BackdropMaterial::Source::Wallpaper
+                               : msimeui::BackdropMaterial::Source::WindowsBehind;
+        material.tint = skin.fill;
+        material.tintOpacity = static_cast<float>(
+            toolbarColors.backdropOpacity.value_or(candidateColors.backdropOpacity.value_or(skin.fill.a)));
+        material.luminosityOpacity = static_cast<float>(
+            toolbarColors.backdropLuminosity.value_or(candidateColors.backdropLuminosity.value_or(mica ? 1.0 : 0.85)));
+        impl_->resources.SetBackdropMaterial(material);
+        skin.fill.a = 0.0f;
+    }
+    else if (wantsBackdrop)
+    {
+        // 要材质却用不上（透明效果关闭或系统不支持）：半透明底色补成不透明，免得直接透出后面的窗口。
+        skin.fill.a = 1.0f;
+    }
+    impl_->resources.SetBackdropComposition(impl_->backdropActive);
     impl_->fill = skin.fill;
     impl_->border = skin.border;
     impl_->glyph = skin.glyph;
@@ -1166,6 +1205,12 @@ void FloatingToolbarPresenter::RenderFrame()
         {
             target->PopLayer();
         }
+    }
+    if (impl_->backdropActive)
+    {
+        // 和这一帧的内容同一次提交；自动隐藏淡出时材质跟着同一个不透明度淡，看不见时整个藏掉。
+        const RectF cardBounds = impl_->card && impl_->opacity > 0.0f ? impl_->card->GetBounds() : RectF{};
+        impl_->resources.SetBackdrop(cardBounds, impl_->radius * ToolbarUserScale(), impl_->opacity);
     }
     const HRESULT hr = target->EndDraw();
     if (hr == QUARTZERR_RECREATE_TARGET)

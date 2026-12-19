@@ -5,8 +5,9 @@
   <key>CFBundleIdentifier</key><string>com.metasequoiaime.MetasequoiaImeSettings</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>CFBundleExecutable</key><string>MetasequoiaImeSettings</string>
-  <key>CFBundleName</key><string>msime-macos Settings</string>
-  <key>CFBundleDisplayName</key><string>水杉设置</string>
+  <key>CFBundleName</key><string>水杉输入法</string>
+  <key>CFBundleDisplayName</key><string>水杉输入法</string>
+  <key>CFBundleIconFile</key><string>msime.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleVersion</key><string>@PROJECT_VERSION@</string>

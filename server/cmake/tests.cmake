@@ -62,6 +62,7 @@ if(BUILD_TESTING)
         test_candidate_skin_catalog_colors test_candidate_skin_catalog_images
         test_candidate_skin_catalog_non_ascii_path test_candidate_skin_catalog_page_arrows
         test_candidate_skin_catalog_supports test_candidate_skin_catalog_toolbar_image
+        test_candidate_skin_catalog_decoration_layouts
         test_diagnostic_log_naming
         test_config_template_merge test_config_non_ascii_path test_system_font_family
         test_dictionary_validation test_foreign_dictionary test_collocation_model test_neural_model test_lattice_model

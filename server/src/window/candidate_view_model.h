@@ -1,8 +1,11 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "engine/core/scheme_type.h"
+#include "engine/core/word_item.h"
 #include "ipc/candidate_translation_policy.h"
 
 // Built once on the candidate worker. Renderers only adapt this presentation data;
@@ -11,7 +14,7 @@ struct CandidateViewItem
 {
     std::string text;
     std::string annotation;
-    // 来源/状态徽标（☁️/🤖、固定排位 📎）。纯展示字段：D2D 候选窗把 text+badge 拼起来画。
+    // 来源/状态徽标（☁️/🤖）。纯展示字段：D2D 候选窗把 text+badge 拼起来画。
     // page_words 与上屏内容不含徽标。
     std::string badge;
     std::string translation;
@@ -20,6 +23,88 @@ struct CandidateViewItem
     // 放在最后：已有的按位置聚合初始化（{text, annotation, badge, translation, fixed}）不受影响。
     std::string phonetic;
 };
+
+// 模糊音查询的 pinyin 保留用户实际匹配码，双拼下还会还原成双拼编码；规范全拼只在
+// canonical_pinyin。旧数据缺规范字段时才回退，绝不能拿匹配码当纠正提示。
+inline const std::string &FuzzyPinyinDisplayReading(const WordItem &item)
+{
+    return item.canonical_pinyin.empty() ? item.pinyin : item.canonical_pinyin;
+}
+
+using PinyinSegmenter = std::vector<std::string> (*)(const std::string &);
+using PinyinSpellingCanonicalizer = std::string (*)(std::string);
+
+// 全拼下用候选自己的读音切分（重切出的「双方」按 suang'fang 比，不按方案层的 su'ang'fang）；
+// 整句一类候选的 pinyin 是不带分隔的原串，切不出逐字音节时退回方案层切分。
+inline std::vector<std::string> FuzzyPinyinTypedSegments(const WordItem &item, bool shuangpin,
+                                                         const std::vector<std::string> &scheme_segments,
+                                                         std::size_t reading_syllables, PinyinSegmenter split)
+{
+    if (shuangpin)
+        return scheme_segments;
+    auto own = split(item.pinyin);
+    return own.size() < reading_syllables ? scheme_segments : own;
+}
+
+// 模糊音候选逐字对比原始读音与实际读音，只在读音变化的字后反显规范音节。原始输入仍由
+// 预编辑区保留；每页只给首个能标出差异的模糊音候选加提示。提示只是展示，不进入上屏文本。
+inline bool ApplyFuzzyPinyinHint(CandidateViewItem &view, bool show, const std::vector<std::string> &typed,
+                                 const std::vector<std::string> &actual, PinyinSpellingCanonicalizer canonical)
+{
+    if (!show || typed.size() < actual.size() || actual.empty())
+        return false;
+
+    std::vector<std::pair<std::size_t, std::size_t>> characters;
+    std::size_t begin = 0;
+    while (begin < view.text.size())
+    {
+        std::size_t end = begin + 1;
+        while (end < view.text.size() && (static_cast<unsigned char>(view.text[end]) & 0xC0) == 0x80)
+            ++end;
+        characters.emplace_back(begin, end);
+        begin = end;
+    }
+    if (characters.size() != actual.size())
+        return false;
+
+    std::string annotated;
+    annotated.reserve(view.text.size() + actual.size() * 5);
+    bool changed = false;
+    for (std::size_t i = 0; i < actual.size(); ++i)
+    {
+        const auto &[start, end] = characters[i];
+        annotated.append(view.text, start, end - start);
+        if (canonical ? canonical(typed[i]) != canonical(actual[i]) : typed[i] != actual[i])
+        {
+            annotated += "(" + actual[i] + ")";
+            changed = true;
+        }
+    }
+    if (changed)
+        view.text = std::move(annotated);
+    return changed;
+}
+
+template <typename WordIterator>
+inline void ApplyFuzzyPinyinHintsToPage(WordIterator first, WordIterator last, std::vector<CandidateViewItem> &views,
+                                        SchemeType scheme, const std::string &scheme_segmentation,
+                                        PinyinSegmenter split, PinyinSpellingCanonicalizer canonical)
+{
+    const bool shuangpin = scheme == SchemeType::Shuangpin;
+    const std::vector<std::string> scheme_segments = split(scheme_segmentation);
+    bool hint_shown = false;
+    for (std::size_t i = 0; first != last; ++first, ++i)
+    {
+        const WordItem &item = *first;
+        if (!item.fuzzy)
+            continue;
+        const auto actual = split(FuzzyPinyinDisplayReading(item));
+        if (ApplyFuzzyPinyinHint(views[i], !hint_shown,
+                                 FuzzyPinyinTypedSegments(item, shuangpin, scheme_segments, actual.size(), split),
+                                 actual, canonical))
+            hint_shown = true;
+    }
+}
 
 inline std::string EscapeCandidateViewHtml(const std::string &text)
 {
@@ -48,8 +133,8 @@ inline std::string EscapeCandidateViewHtml(const std::string &text)
     return result;
 }
 
-// AI 联想候选的来源徽标：与固定排位徽标走同一条展示路径（badge 字段），同样是纯展示字段。
-// 出厂默认 🤖（机器人头），可切到 🐳。设计取舍与固定排位徽标一致：存枚举名而不是字面
+// AI 联想候选的来源徽标（badge 字段），纯展示字段。
+// 出厂默认 🤖（机器人头），可切到 🐳。存枚举名而不是字面
 // emoji，TOML/日志/diff 里不出现图形字符。样式到字形的映射只有这一张表，配置层白名单
 // IsValidCandidateAiBadgeStyle 也查它，新增样式只改这里，两边不会漂移。
 // 未知样式返回 nullptr。
@@ -96,6 +181,7 @@ inline std::string CandidateTranslationHtml(const std::string &translation)
 inline std::string CandidateViewHtml(const CandidateViewItem &item)
 {
     std::string html = EscapeCandidateViewHtml(item.text + item.annotation + item.badge);
+    // 固定状态只有这里带进页签名，删了的话固定之后候选窗可能不重画。
     if (item.fixed_position)
         html = "<span style=\"color:#379AD3\">" + html + "</span>";
     if (!item.phonetic.empty())

@@ -1389,12 +1389,13 @@ void SetHostAlpha(HWND hwnd, float alpha)
         impl->window.alphaValue = std::clamp(alpha, 0.0f, 1.0f);
 }
 
-void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, float radius, bool dark)
+void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, float radius, bool dark, float opacity)
 {
     HostWindowImpl *impl = Impl(hwnd);
     if (!impl)
         return;
-    if (width <= 0.0f || height <= 0.0f)
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    if (width <= 0.0f || height <= 0.0f || opacity <= 0.0f)
     {
         impl->backdrop.hidden = YES;
         return;
@@ -1411,6 +1412,7 @@ void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, flo
     NSVisualEffectView *backdrop = impl->backdrop;
     backdrop.material = dark ? NSVisualEffectMaterialHUDWindow : NSVisualEffectMaterialPopover;
     backdrop.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    backdrop.alphaValue = opacity;
     const CGFloat containerHeight = impl->container.bounds.size.height;
     const NSRect frame = NSMakeRect(x, containerHeight - y - height, width, height);
     if (!NSEqualRects(backdrop.frame, frame))

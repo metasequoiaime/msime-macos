@@ -53,8 +53,8 @@ void SetHostLevel(HWND hwnd, int level);
 void SetHostAlpha(HWND hwnd, float alpha);
 
 // 毛玻璃背景（DeviceResources::SetBackdrop 用）：内容视图下面的 NSVisualEffectView，填充客户区坐标里的
-// 圆角矩形 rect（point）。width/height 为 0 时隐藏。dark 选择深色材质。
-void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, float radius, bool dark);
+// 圆角矩形 rect（point）。width/height 为 0 或 opacity 为 0 时隐藏。dark 选择深色材质。
+void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, float radius, bool dark, float opacity);
 
 // 窗口所在屏幕的 backing scale（物理像素 / point）。
 double HostBackingScale(HWND hwnd);

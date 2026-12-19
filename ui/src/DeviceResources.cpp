@@ -388,7 +388,7 @@ void DeviceResources::SetBackdropComposition(bool enabled)
     backdropComposition_ = enabled;
     if (!enabled && hwnd_)
     {
-        mac::SetHostBackdrop(hwnd_, 0, 0, 0, 0, 0, false);
+        mac::SetHostBackdrop(hwnd_, 0, 0, 0, 0, 0, false, 0.0f);
     }
 }
 
@@ -402,19 +402,21 @@ void DeviceResources::SetBackdropMaterial(const BackdropMaterial &material)
     backdropMaterial_ = material;
 }
 
-void DeviceResources::SetBackdrop(const RectF &rectDips, float radiusDips)
+void DeviceResources::SetBackdrop(const RectF &rectDips, float radiusDips, float opacity)
 {
     if (!backdropComposition_ || !hwnd_)
     {
         return;
     }
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
     // 毛玻璃的明暗跟着染色：深色染色用深色材质。
     const QUARTZ_COLOR_F &tint = backdropMaterial_.tint;
     const float luminance = 0.2126f * tint.r + 0.7152f * tint.g + 0.0722f * tint.b;
     const bool dark = (backdropMaterial_.tintOpacity > 0.0f || backdropMaterial_.luminosityOpacity > 0.0f) &&
                       luminance < 0.5f;
-    mac::SetHostBackdrop(hwnd_, rectDips.x, rectDips.y, rectDips.width, rectDips.height, (std::max)(radiusDips, 0.0f),
-                         dark);
+    const float width = opacity > 0.0f ? rectDips.width : 0.0f;
+    const float height = opacity > 0.0f ? rectDips.height : 0.0f;
+    mac::SetHostBackdrop(hwnd_, rectDips.x, rectDips.y, width, height, (std::max)(radiusDips, 0.0f), dark, opacity);
 }
 
 bool DeviceResources::BeginDraw()

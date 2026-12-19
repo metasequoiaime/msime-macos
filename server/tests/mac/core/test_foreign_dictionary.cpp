@@ -1,6 +1,14 @@
+#include "settings/dictionary_manager.h"
+#include "settings/dictionary_validation.h"
 #include "settings/foreign_dictionary.h"
-#include "utils/parse_decimal.h"
+#include "engine/quanpin/quanpin_query.h"
+#include "engine/user_dictionary/user_dictionary_journal.h"
 #include "tests/includes/test_framework.h"
+#include "tests/includes/test_utf8_path.h"
+
+#include <windows.h>
+#include <sqlite3.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -48,15 +56,6 @@ std::string Utf16(const std::wstring &text)
     return out;
 }
 } // namespace
-
-TEST_CASE(DecimalFieldsUseTheClassicLocaleAndRequireCompleteInput)
-{
-    double value = 0;
-    REQUIRE(msime::ParseDecimal("-1.25e+2", value) && value == -125.0);
-    REQUIRE(msime::ParseDecimal(".75", value) && value == 0.75);
-    for (const auto text : {"", " 1", "1 ", "+2", "1,3", "1.2.3", "1e", "1e999", "nan", "-inf", "0x12"})
-        REQUIRE(!msime::ParseDecimal(text, value));
-}
 
 TEST_CASE(ForeignDictionaryFormatsMatchTheContract)
 {
@@ -162,6 +161,135 @@ TEST_CASE(ForeignDictionaryRejectsFilesOfAnotherFormat)
     REQUIRE(!ForeignDictionary::Parse("libimebin", garbage, entries, error));
     REQUIRE(entries.empty());
 }
+
+// 用真实词库核对条数。默认不跑：设 MSIME_FOREIGN_DICTIONARY_SAMPLES 指向样本目录才跑，
+// 目录里放经 imewlconverter 转出的 tangshi.<格式>.<扩展名>（源是它测试资源里的
+// 唐诗300首【官方推荐】.scel，3563 条）。
+TEST_CASE(ForeignDictionaryMatchesImewlconverterOnRealSamples)
+{
+    const char *root = std::getenv("MSIME_FOREIGN_DICTIONARY_SAMPLES");
+    if (!root || !*root)
+        return;
+    const std::filesystem::path dir = std::filesystem::u8path(root);
+    const auto read = [&dir](const std::wstring &name) {
+        std::ifstream stream(dir / name, std::ios::binary);
+        REQUIRE(static_cast<bool>(stream));
+        return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+    };
+    struct Sample
+    {
+        const char *format;
+        const wchar_t *file;
+        size_t count;
+    };
+    const Sample samples[] = {
+        {"rime", L"tangshi.rime.txt", 3563},
+        {"libimetxt", L"tangshi.libimetxt.txt", 3563},
+        {"libimebin", L"tangshi.libimebin.dict", 3563},
+    };
+    for (const auto &sample : samples)
+    {
+        const auto entries = ParseOk(sample.format, read(sample.file));
+        REQUIRE_EQ(entries.size(), sample.count);
+        size_t withPinyin = 0;
+        for (const auto &entry : entries)
+        {
+            REQUIRE(!entry.word.empty());
+            withPinyin += entry.pinyin.empty() ? 0 : 1;
+        }
+        REQUIRE(withPinyin * 10 >= entries.size() * 9);
+    }
+}
+
+namespace
+{
+class ScopedForeignDataDir
+{
+  public:
+    ScopedForeignDataDir()
+        : path_(test::TempRoot() / (L"msime-foreign-import-" + std::to_wstring(GetCurrentProcessId())))
+    {
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+        std::filesystem::create_directories(path_, error);
+        wchar_t buffer[32768];
+        const DWORD length = GetEnvironmentVariableW(kName, buffer, 32768);
+        hadPrevious_ = length != 0 || GetLastError() != ERROR_ENVVAR_NOT_FOUND;
+        previous_.assign(buffer, length);
+        // 与 test_dictionary_validation.cpp 的 ScopedDataDir 同理：Win32 环境块和 CRT 副本都要改，
+        // 否则引擎侧的用户日志会写进真实数据目录。
+        SetEnvironmentVariableW(kName, path_.wstring().c_str());
+        _wputenv_s(kName, path_.wstring().c_str());
+    }
+    ~ScopedForeignDataDir()
+    {
+        user_dictionary::close_default_user_database();
+        SetEnvironmentVariableW(kName, hadPrevious_ ? previous_.c_str() : nullptr);
+        _wputenv_s(kName, hadPrevious_ ? previous_.c_str() : L"");
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+    }
+    ScopedForeignDataDir(const ScopedForeignDataDir &) = delete;
+    ScopedForeignDataDir &operator=(const ScopedForeignDataDir &) = delete;
+
+    const std::filesystem::path &path() const
+    {
+        return path_;
+    }
+
+  private:
+    static constexpr const wchar_t *kName = L"METASEQUOIA_IME_DATA_DIR";
+    std::filesystem::path path_;
+    std::wstring previous_;
+    bool hadPrevious_ = false;
+};
+// 测试数据目录里建好这些读音所在的全拼分表。
+void CreatePinyinTables(const ScopedForeignDataDir &data, std::initializer_list<const char *> keys)
+{
+    sqlite3 *raw = nullptr;
+    REQUIRE_EQ(sqlite3_open(test::Utf8(data.path() / L"msime.db").c_str(), &raw), SQLITE_OK);
+    const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
+    for (const char *key : keys)
+    {
+        const std::string sql = "CREATE TABLE IF NOT EXISTS \"" +
+                                quanpin::build_table_name(quanpin::split_segments(key)) +
+                                "\"(key TEXT NOT NULL,jp TEXT NOT NULL,value TEXT NOT NULL,"
+                                "weight INTEGER NOT NULL,UNIQUE(key,value))";
+        REQUIRE_EQ(sqlite3_exec(db.get(), sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
+    }
+}
+
+// 按编码查拼音词库，取某个词的权重；查不到返回 -1。
+int64_t PinyinWeight(const char *code, const std::string &word)
+{
+    const auto query =
+        SettingsDictionary::HandleRequest({{"dictionary", "quanpin"}, {"action", "query"}, {"code", code}});
+    REQUIRE(query.at("ok").as_bool());
+    for (const auto &row : query.at("rows").as_array())
+    {
+        const auto &object = row.as_object();
+        if (object.at("word").as_string() == word)
+            return object.at("weight").as_int64();
+    }
+    return -1;
+}
+} // namespace
+
+TEST_CASE(ImportFrequenciesMapByRankIntoTheImportRange)
+{
+    using SettingsDictionary::Validation::MapImportFrequencies;
+    const std::optional<double> none;
+    // 不同的词频值排名次：最小 10、最大 1000、中间均分；相同词频同一权重；没给词频记 10。
+    REQUIRE_EQ(MapImportFrequencies({5.0, none, 1.0, 5.0, 100.0}), (std::vector<int>{505, 10, 10, 505, 1000}));
+    // 只看名次不看数值：libime 的负对数概率、悬殊的次数都一样排。
+    REQUIRE_EQ(MapImportFrequencies({-5.5, -1.0, -3.0}), (std::vector<int>{10, 1000, 505}));
+    REQUIRE_EQ(MapImportFrequencies({1.0, 2.0, 3.0, 4.0, 1e9}), (std::vector<int>{10, 258, 505, 753, 1000}));
+    // 只有一种词频值，分不出高低，等于没有词频。
+    REQUIRE_EQ(MapImportFrequencies({7.0, 7.0, none}), (std::vector<int>{10, 10, 10}));
+    REQUIRE_EQ(MapImportFrequencies({std::nan(""), 3.0, 9.0}), (std::vector<int>{10, 10, 1000}));
+    REQUIRE(MapImportFrequencies({}).empty());
+}
+
 TEST_CASE(ForeignDictionaryReportsTheFrequencyEachFormatCarries)
 {
     const auto frequencies = [](const char *format, const std::string &bytes) {
@@ -177,3 +305,336 @@ TEST_CASE(ForeignDictionaryReportsTheFrequencyEachFormatCarries)
                (std::vector<std::optional<double>>{-4.25, none}));
 }
 
+TEST_CASE(ForeignDictionaryImportWritesThroughThePinyinImportPath)
+{
+    ScopedForeignDataDir data;
+    CreatePinyinTables(data, {"ni'hao", "shi'jie", "lve'wei"});
+
+    // 文件名带中文：路径经 UTF-8 传过来，宿主要按宽字符打开。
+    const std::filesystem::path file = data.path() / L"其他词库.txt";
+    {
+        std::ofstream stream(file, std::ios::binary);
+        stream << "你好\tni hao\t100\n世界\tshi jie\t50\n你好\tni hao\t100\n略微\tlue wei\n１２\tzz\t1\n";
+    }
+    const auto request = [&file](const char *dictionary, const char *format) {
+        return SettingsDictionary::HandleRequest(
+            {{"dictionary", dictionary}, {"action", "importForeign"}, {"format", format}, {"path", test::Utf8(file)}});
+    };
+
+    const auto imported = request("quanpin", "rime");
+    REQUIRE(imported.at("ok").as_bool());
+    const std::string message(imported.at("message").as_string());
+    REQUIRE(message.rfind("成功导入 3 条，跳过 1 条（已存在），失败 1 条。第 5 条：１２：", 0) == 0);
+    // 面板整批导入时按这三个数拼汇总文案，失败数必须是条目数：一条词没进去不等于整个文件没进去。
+    REQUIRE_EQ(imported.at("inserted").as_int64(), int64_t{3});
+    REQUIRE_EQ(imported.at("skipped").as_int64(), int64_t{1});
+    REQUIRE_EQ(imported.at("failed").as_int64(), int64_t{1});
+
+    // 词频 {1, 50, 100} 排名次换算；没写词频的记 10。lue 按规范写法 lve 入库，查得到。
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{1000});
+    REQUIRE_EQ(PinyinWeight("shijie", "世界"), int64_t{505});
+    REQUIRE_EQ(PinyinWeight("lvewei", "略微"), int64_t{10});
+
+    // 只进拼音词库；未知格式、文件不存在都给出明确原因。
+    REQUIRE(!request("wubi", "rime").at("ok").as_bool());
+    REQUIRE_EQ(std::string(request("quanpin", "zip").at("message").as_string()), std::string("不支持的词库格式"));
+    REQUIRE_EQ(std::string(request("quanpin", "scel").at("message").as_string()), std::string("不支持的词库格式"));
+    const auto missing = SettingsDictionary::HandleRequest({{"dictionary", "quanpin"},
+                                                            {"action", "importForeign"},
+                                                            {"format", "libimebin"},
+                                                            {"path", test::Utf8(data.path() / L"不存在.dict")}});
+    REQUIRE_EQ(std::string(missing.at("message").as_string()), std::string("读取文件失败"));
+}
+
+TEST_CASE(ForeignDictionaryImportCreatesManageableSeedDictionary)
+{
+    ScopedForeignDataDir data;
+    CreatePinyinTables(data, {"ni'hao", "shi'jie"});
+    const std::filesystem::path file = data.path() / L"文学词库.txt";
+    {
+        std::ofstream stream(file, std::ios::binary);
+        stream << "你好\tni hao\t100\n世界\tshi jie\t50\n";
+    }
+    const auto imported = SettingsDictionary::HandleRequest({{"dictionary", "quanpin"},
+                                                             {"action", "importForeign"},
+                                                             {"format", "rime"},
+                                                             {"path", test::Utf8(file)},
+                                                             {"name", "文学"}});
+    REQUIRE(imported.at("ok").as_bool());
+    const std::string source_id(imported.at("sourceId").as_string());
+    REQUIRE(!source_id.empty());
+    REQUIRE_EQ(std::string(imported.at("sourceName").as_string()), std::string("文学"));
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{1000});
+
+    auto sources = SettingsDictionary::HandleRequest({{"dictionary", "seeds"}, {"action", "listSources"}});
+    REQUIRE(sources.at("ok").as_bool());
+    REQUIRE_EQ(sources.at("sources").as_array().size(), size_t{1});
+    REQUIRE_EQ(std::string(sources.at("sources").as_array()[0].as_object().at("id").as_string()), source_id);
+    REQUIRE_EQ(sources.at("sources").as_array()[0].as_object().at("entryCount").as_int64(), int64_t{2});
+
+    const auto personal = SettingsDictionary::HandleRequest(
+        {{"dictionary", "quanpin"}, {"action", "query"}, {"scope", "user"}, {"offset", 0}, {"limit", 100}});
+    REQUIRE(personal.at("rows").as_array().empty());
+    const auto entries = SettingsDictionary::HandleRequest(
+        {{"dictionary", "seeds"}, {"action", "query"}, {"sourceId", source_id}, {"offset", 0}, {"limit", 1}});
+    REQUIRE_EQ(entries.at("rows").as_array().size(), size_t{1});
+    REQUIRE(entries.at("hasMore").as_bool());
+
+    const auto disabled = SettingsDictionary::HandleRequest(
+        {{"dictionary", "seeds"}, {"action", "setSourceEnabled"}, {"sourceId", source_id}, {"enabled", false}});
+    REQUIRE(disabled.at("ok").as_bool());
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{-1});
+    REQUIRE_EQ(PinyinWeight("shijie", "世界"), int64_t{-1});
+    const auto personal_insert = SettingsDictionary::HandleRequest(
+        {{"dictionary", "quanpin"}, {"action", "create"}, {"code", "ni hao"}, {"word", "你好"}, {"weight", 77}});
+    REQUIRE(personal_insert.at("ok").as_bool());
+    const auto enabled = SettingsDictionary::HandleRequest(
+        {{"dictionary", "seeds"}, {"action", "setSourceEnabled"}, {"sourceId", source_id}, {"enabled", true}});
+    REQUIRE(enabled.at("ok").as_bool());
+    // 停用期间手工加的同键词已转为个人词条，重新启用来源不会接管，删除来源也不会误删。
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{77});
+    REQUIRE_EQ(PinyinWeight("shijie", "世界"), int64_t{10});
+
+    const auto removed = SettingsDictionary::HandleRequest(
+        {{"dictionary", "seeds"}, {"action", "deleteSource"}, {"sourceId", source_id}});
+    REQUIRE(removed.at("ok").as_bool());
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{77});
+    REQUIRE_EQ(PinyinWeight("shijie", "世界"), int64_t{-1});
+    sources = SettingsDictionary::HandleRequest({{"dictionary", "seeds"}, {"action", "listSources"}});
+    REQUIRE(sources.at("sources").as_array().empty());
+}
+
+TEST_CASE(SeedDictionaryImportSkipsWordsTheUserDeleted)
+{
+    ScopedForeignDataDir data;
+    CreatePinyinTables(data, {"ni'hao", "shi'jie"});
+    // 用户加过又删掉「你好」，日志里留下删除墓碑，主表里已经没有这个词。
+    REQUIRE(SettingsDictionary::HandleRequest(
+                {{"dictionary", "quanpin"}, {"action", "create"}, {"code", "ni hao"}, {"word", "你好"}, {"weight", 5}})
+                .at("ok")
+                .as_bool());
+    REQUIRE(SettingsDictionary::HandleRequest({{"dictionary", "quanpin"},
+                                               {"action", "delete"},
+                                               {"code", "ni'hao"},
+                                               {"word", "你好"},
+                                               {"oldCode", "ni'hao"},
+                                               {"oldWord", "你好"}})
+                .at("ok")
+                .as_bool());
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{-1});
+
+    const std::filesystem::path file = data.path() / L"含已删词.txt";
+    {
+        std::ofstream stream(file, std::ios::binary);
+        stream << "你好\tni hao\t100\n世界\tshi jie\t50\n";
+    }
+    // 墓碑与日志主键冲突时不能让整批回滚：跳过这个词，其余照常导入，删掉的词也不复活。
+    const auto imported = SettingsDictionary::HandleRequest(
+        {{"dictionary", "quanpin"}, {"action", "importForeign"}, {"format", "rime"}, {"path", test::Utf8(file)}});
+    REQUIRE(imported.at("ok").as_bool());
+    REQUIRE(std::string(imported.at("message").as_string()).rfind("成功导入 1 条，跳过 1 条", 0) == 0);
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{-1});
+    REQUIRE(PinyinWeight("shijie", "世界") > 0);
+}
+
+// 两个来源都有的词各记一份：停用、删除其中一个，另一个还启用着就保留。出厂词条不进来源，也从不被撤下。
+TEST_CASE(SeedDictionariesShareWordsAndNeverTouchShippedEntries)
+{
+    ScopedForeignDataDir data;
+    CreatePinyinTables(data, {"ni'hao", "shi'jie"});
+    {
+        sqlite3 *raw = nullptr;
+        REQUIRE_EQ(sqlite3_open(test::Utf8(data.path() / L"msime.db").c_str(), &raw), SQLITE_OK);
+        const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
+        const std::string sql = "INSERT INTO \"" + quanpin::build_table_name(quanpin::split_segments("ni'hao")) +
+                                "\" VALUES('ni''hao','nh','你好',4242)";
+        REQUIRE_EQ(sqlite3_exec(db.get(), sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
+    }
+    const auto import = [&](const wchar_t *file_name, const char *content) {
+        const std::filesystem::path file = data.path() / file_name;
+        {
+            std::ofstream stream(file, std::ios::binary);
+            stream << content;
+        }
+        const auto imported = SettingsDictionary::HandleRequest(
+            {{"dictionary", "quanpin"}, {"action", "importForeign"}, {"format", "rime"}, {"path", test::Utf8(file)}});
+        REQUIRE(imported.at("ok").as_bool());
+        return std::string(imported.at("sourceId").as_string());
+    };
+    const std::string first = import(L"甲.txt", "你好\tni hao\t100\n世界\tshi jie\t50\n");
+    const std::string second = import(L"乙.txt", "世界\tshi jie\t50\n");
+
+    const auto sources = SettingsDictionary::HandleRequest({{"dictionary", "seeds"}, {"action", "listSources"}});
+    REQUIRE_EQ(sources.at("sources").as_array().size(), size_t{2});
+    for (const auto &source : sources.at("sources").as_array())
+        REQUIRE_EQ(source.as_object().at("entryCount").as_int64(), int64_t{1});
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{4242});
+
+    const auto set = [](const std::string &id, const char *action, bool enabled) {
+        const auto changed = SettingsDictionary::HandleRequest(
+            {{"dictionary", "seeds"}, {"action", action}, {"sourceId", id}, {"enabled", enabled}});
+        REQUIRE(changed.at("ok").as_bool());
+    };
+    set(first, "setSourceEnabled", false);
+    REQUIRE(PinyinWeight("shijie", "世界") > 0);
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{4242});
+    set(second, "deleteSource", false);
+    REQUIRE_EQ(PinyinWeight("shijie", "世界"), int64_t{-1});
+    set(first, "setSourceEnabled", true);
+    REQUIRE(PinyinWeight("shijie", "世界") > 0);
+    set(first, "deleteSource", false);
+    REQUIRE_EQ(PinyinWeight("shijie", "世界"), int64_t{-1});
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{4242});
+}
+
+// 种子词条逐条修改、删除：删除留墓碑（重新导入也不复活），修改即用户接管，来源里的那一行换成改后的词。
+TEST_CASE(SeedDictionaryEntriesCanBeEditedAndDeleted)
+{
+    ScopedForeignDataDir data;
+    CreatePinyinTables(data, {"ni'hao", "shi'jie", "shi'ji"});
+    const std::filesystem::path file = data.path() / L"可编辑.txt";
+    {
+        std::ofstream stream(file, std::ios::binary);
+        stream << "你好\tni hao\t100\n世界\tshi jie\t50\n世纪\tshi ji\t10\n";
+    }
+    const auto import = [&]() {
+        return SettingsDictionary::HandleRequest(
+            {{"dictionary", "quanpin"}, {"action", "importForeign"}, {"format", "rime"}, {"path", test::Utf8(file)}});
+    };
+    const auto imported = import();
+    REQUIRE(imported.at("ok").as_bool());
+    const std::string source_id(imported.at("sourceId").as_string());
+    const auto seeds = [&](boost::json::object request) {
+        request["dictionary"] = "seeds";
+        request["sourceId"] = source_id;
+        return SettingsDictionary::HandleRequest(request);
+    };
+    const auto words = [&]() {
+        std::vector<std::string> result;
+        const auto response = seeds({{"action", "query"}, {"offset", 0}, {"limit", 100}});
+        for (const auto &row : response.at("rows").as_array())
+            result.emplace_back(row.as_object().at("word").as_string());
+        std::sort(result.begin(), result.end());
+        return result;
+    };
+    const auto count = [&]() {
+        return SettingsDictionary::HandleRequest({{"dictionary", "seeds"}, {"action", "listSources"}})
+            .at("sources")
+            .as_array()[0]
+            .as_object()
+            .at("entryCount")
+            .as_int64();
+    };
+    REQUIRE_EQ(count(), int64_t{3});
+
+    // 单条删除：主库撤下，列表和计数都不再有它，重新导入同一个文件也不会把它带回来。
+    const auto removed = seeds({{"action", "delete"}, {"oldCode", "ni'hao"}, {"oldWord", "你好"}});
+    REQUIRE(removed.at("ok").as_bool());
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{-1});
+    REQUIRE_EQ(count(), int64_t{2});
+    REQUIRE_EQ(words(), (std::vector<std::string>{"世界", "世纪"}));
+    REQUIRE(import().at("ok").as_bool());
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{-1});
+
+    // 只改权重：主库按新权重，列表显示新权重。
+    const auto reweighted = seeds({{"action", "update"},
+                                   {"oldCode", "shi'jie"},
+                                   {"oldWord", "世界"},
+                                   {"code", "shi'jie"},
+                                   {"word", "世界"},
+                                   {"weight", 321}});
+    REQUIRE(reweighted.at("ok").as_bool());
+    REQUIRE_EQ(PinyinWeight("shijie", "世界"), int64_t{321});
+    const auto listed = seeds({{"action", "query"}, {"offset", 0}, {"limit", 100}});
+    for (const auto &row : listed.at("rows").as_array())
+    {
+        if (row.as_object().at("word").as_string() == "世界")
+            REQUIRE_EQ(row.as_object().at("weight").as_int64(), int64_t{321});
+    }
+
+    // 改词：旧词撤下，新词按改后的读音生效，并留在这个来源的列表里。
+    const auto renamed = seeds({{"action", "update"},
+                                {"oldCode", "shi'ji"},
+                                {"oldWord", "世纪"},
+                                {"code", "shi jie"},
+                                {"word", "视界"},
+                                {"weight", 20}});
+    REQUIRE(renamed.at("ok").as_bool());
+    REQUIRE_EQ(PinyinWeight("shiji", "世纪"), int64_t{-1});
+    REQUIRE_EQ(PinyinWeight("shijie", "视界"), int64_t{20});
+    REQUIRE_EQ(words(), (std::vector<std::string>{"世界", "视界"}));
+
+    // 停用的来源不能改，但可以删；批量删除一次删完。
+    REQUIRE(seeds({{"action", "setSourceEnabled"}, {"enabled", false}}).at("ok").as_bool());
+    REQUIRE(!seeds({{"action", "update"},
+                    {"oldCode", "shi'jie"},
+                    {"oldWord", "世界"},
+                    {"code", "shi'jie"},
+                    {"word", "世界"},
+                    {"weight", 5}})
+                 .at("ok")
+                 .as_bool());
+    REQUIRE(seeds({{"action", "setSourceEnabled"}, {"enabled", true}}).at("ok").as_bool());
+    const auto batch =
+        seeds({{"action", "deleteMany"},
+               {"entries", boost::json::array{boost::json::object{{"code", "shi'jie"}, {"word", "世界"}},
+                                              boost::json::object{{"code", "shi'jie"}, {"word", "视界"}},
+                                              boost::json::object{{"code", "shi'jie"}, {"word", "不存在"}}}}});
+    REQUIRE(batch.at("ok").as_bool());
+    REQUIRE_EQ(batch.at("failed").as_int64(), int64_t{1});
+    REQUIRE_EQ(PinyinWeight("shijie", "世界"), int64_t{-1});
+    REQUIRE_EQ(PinyinWeight("shijie", "视界"), int64_t{-1});
+    REQUIRE_EQ(count(), int64_t{0});
+}
+
+TEST_CASE(SeedDictionaryLatinWordsSupportLegacyTablesWithoutUniqueConstraints)
+{
+    ScopedForeignDataDir data;
+    CreatePinyinTables(data, {});
+    {
+        sqlite3 *raw = nullptr;
+        REQUIRE_EQ(sqlite3_open(test::Utf8(data.path() / L"msime.db").c_str(), &raw), SQLITE_OK);
+        const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
+        REQUIRE_EQ(sqlite3_exec(db.get(), "CREATE TABLE latin_words(key TEXT,value TEXT,weight INTEGER)", nullptr,
+                                nullptr, nullptr),
+                   SQLITE_OK);
+    }
+    const std::filesystem::path file = data.path() / L"字母.txt";
+    {
+        std::ofstream stream(file, std::ios::binary);
+        stream << "T恤\t100\n";
+    }
+    const auto imported = SettingsDictionary::HandleRequest(
+        {{"dictionary", "quanpin"}, {"action", "importForeign"}, {"format", "rime"}, {"path", test::Utf8(file)}});
+    REQUIRE(imported.at("ok").as_bool());
+    const std::string source_id(imported.at("sourceId").as_string());
+    for (const bool enabled : {false, true})
+    {
+        const auto changed = SettingsDictionary::HandleRequest(
+            {{"dictionary", "seeds"}, {"action", "setSourceEnabled"}, {"sourceId", source_id}, {"enabled", enabled}});
+        REQUIRE(changed.at("ok").as_bool());
+    }
+}
+
+TEST_CASE(PinyinBatchImportMapsWeightsUnlessRestoringABackup)
+{
+    ScopedForeignDataDir data;
+    CreatePinyinTables(data, {"ni'hao", "shi'jie", "lve'wei", "shi'ji"});
+
+    // 设置页的批量导入：权重列按文件内名次换算，没写权重的行记 10。
+    const auto imported =
+        SettingsDictionary::HandleRequest({{"dictionary", "quanpin"},
+                                           {"action", "import"},
+                                           {"content", "你好\tni hao\t300\n世界\tshi jie\t20\n略微\tlve wei\n"}});
+    REQUIRE(imported.at("ok").as_bool());
+    REQUIRE_EQ(PinyinWeight("nihao", "你好"), int64_t{1000});
+    REQUIRE_EQ(PinyinWeight("shijie", "世界"), int64_t{10});
+    REQUIRE_EQ(PinyinWeight("lvewei", "略微"), int64_t{10});
+
+    // 备份恢复（keepWeights）写回的是自己导出的真实权重，原样保留。设置窗口发不出这个字段：
+    // 协议的 dictionaryRequest 不收它。
+    const auto restored = SettingsDictionary::HandleRequest(
+        {{"dictionary", "quanpin"}, {"action", "import"}, {"keepWeights", true}, {"content", "世纪\tshi ji\t4321\n"}});
+    REQUIRE(restored.at("ok").as_bool());
+    REQUIRE_EQ(PinyinWeight("shiji", "世纪"), int64_t{4321});
+}

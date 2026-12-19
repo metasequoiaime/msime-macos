@@ -67,7 +67,7 @@ namespace json = boost::json;
 
 namespace
 {
-constexpr wchar_t kWindowTitle[] = L"水杉设置";
+constexpr wchar_t kWindowTitle[] = L"水杉输入法";
 constexpr wchar_t kSingleInstanceMutex[] = L"Local\\MetasequoiaImeSettings.SingleInstance";
 constexpr UINT kActivateExistingWindow = WM_APP + 1;
 constexpr UINT kOpenAboutSection = WM_APP + 2;
