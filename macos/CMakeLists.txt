@@ -24,12 +24,5 @@ target_include_directories(msime_tip_core PUBLIC ${MSIME_MACOS_DIR}/src/core ${M
 # server 的头（ipc/inproc_transport.h）与 engine/contracts 经 msime_server_ipc → msime_server_core 带进来。
 target_link_libraries(msime_tip_core PUBLIC msime_server_ipc msimeui "-framework Carbon" "-framework CoreFoundation")
 target_compile_options(msime_tip_core PRIVATE -Wno-nonportable-include-path)
-# server-core 的 update_check 引用设置模块（msime_settings）的下载函数；那个目标出现之前用临时实现。
-if(NOT TARGET msime_settings)
-    add_library(msime_update_download_stub STATIC ${MSIME_MACOS_DIR}/src/app/update_download_stub.cpp)
-    target_link_libraries(msime_update_download_stub PUBLIC msime_server_core)
-    target_compile_options(msime_update_download_stub PRIVATE -Wno-nonportable-include-path)
-    target_link_libraries(msime_tip_core PUBLIC msime_update_download_stub)
-endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/app.cmake OPTIONAL)

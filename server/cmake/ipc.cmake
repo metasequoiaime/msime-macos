@@ -2,8 +2,7 @@
 # 负责人：input-pipeline（见 docs/PORTING.md）。
 #
 # 参考实现里这些文件编进 MetasequoiaImeServer.exe，经命名管道与 TSF DLL 通信；macOS 上它们和 IMK 前端
-# 在同一个进程里，传输换成 ipc/inproc_transport.h。window/window_stub_mac.cpp 是 window 负责人移植
-# window/ 之前的临时窗口实现（见该文件开头）；msime_server_window 目标存在时由它提供同名函数。
+# 在同一个进程里，传输换成 ipc/inproc_transport.h。
 
 set(MSIME_SERVER_IPC_SOURCES
     ipc/inproc_transport.cpp
@@ -35,18 +34,6 @@ function(msime_server_ipc_link_late_targets)
     if(TARGET msime_voice)
         target_link_libraries(msime_server_ipc PUBLIC msime_voice)
     endif()
-    if(TARGET msime_server_window)
-        target_link_libraries(msime_server_ipc PUBLIC msime_server_window)
-    else()
-        # 临时窗口实现：window 负责人的 msime_server_window 目标出现之前由这里提供 window_bridge_mac.h
-        # 里 ipc 用到的函数。那个目标出现后删掉 window_stub_mac.cpp、window_stub_panel_mac.* 与这段。
-        add_library(msime_server_window_stub STATIC
-            ${MSIME_SERVER_DIR}/src/window/window_stub_mac.cpp
-            ${MSIME_SERVER_DIR}/src/window/window_stub_panel_mac.mm)
-        target_link_libraries(msime_server_window_stub PUBLIC msime_server_core "-framework AppKit"
-            "-framework CoreGraphics")
-        target_compile_options(msime_server_window_stub PRIVATE -fobjc-arc)
-        target_link_libraries(msime_server_ipc PUBLIC msime_server_window_stub)
-    endif()
+    target_link_libraries(msime_server_ipc PUBLIC msime_server_window)
 endfunction()
 cmake_language(DEFER CALL msime_server_ipc_link_late_targets)

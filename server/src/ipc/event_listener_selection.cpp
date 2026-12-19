@@ -146,7 +146,7 @@ void WaitForCandidateRenderSync(UINT keycode)
     const auto renderLagsPublished = []() {
         return FanyImeIpc::ShouldWaitForCandidateRender(
             Global::rendered_candidate_page_generation.load(std::memory_order_acquire),
-            Global::candidate_page_generation.load(std::memory_order_acquire), false,
+            Global::candidate_page_generation.load(std::memory_order_acquire),
             Global::candidate_window_rendered_visible.load(std::memory_order_acquire));
     };
     if (!renderLagsPublished())

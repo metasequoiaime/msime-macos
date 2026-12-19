@@ -146,12 +146,10 @@ constexpr std::uint32_t CapsLockEdge = 0x14; // VK_CAPITAL, as first shipped
 constexpr std::uint32_t FocusEntered = 1;
 } // namespace FanyImeCaretStateTrigger
 
-// OR'd into modifiers_down on Main-pipe packets. Server strips UiLess before
-// any key-modifier policy runs. IMESwitch packets use the next two high bits
+// OR'd into modifiers_down on Main-pipe packets. IMESwitch packets use the next two high bits
 // as an append-only event-time Caps Lock snapshot; old Servers ignore them.
 namespace FanyImePipeFlags
 {
-constexpr std::uint32_t UiLess = 0x80000000u;
 constexpr std::uint32_t ImeSwitchCapsSnapshotPresent = 0x40000000u;
 constexpr std::uint32_t ImeSwitchCapsSnapshotEnabled = 0x20000000u;
 // KeyEvent only: the focused field declares a password or PIN input scope. The
@@ -355,10 +353,6 @@ constexpr std::uint32_t MovePageNext = 8;
 constexpr std::uint32_t PipeReady = 9;
 // candidate_string is the complete text to commit; do not append punctuation.
 constexpr std::uint32_t CommitExactText = 10;
-// UILess hosts (games): candidate_string = preedit + L'\t' + cand1,cand2,...
-// Plain words only — no helpcodes — so ITfCandidateListUIElement::GetString
-// matches Microsoft IME behavior for host-drawn candidate UI.
-constexpr std::uint32_t UiLessComposition = 11;
 // Registration-only replies, consumed before a new client may send keys.
 constexpr std::uint32_t ProtocolReady = 12;
 constexpr std::uint32_t ProtocolMismatch = 13;
@@ -486,11 +480,6 @@ constexpr std::uint32_t TrilingualCycleChanged = 33;
 // read the focused field's input scope and mark password fields with FanyImePipeFlags::SensitiveField, so with
 // the assistant off the key path does no extra TSF work.
 constexpr std::uint32_t AiContextUploadChanged = 34;
-// UI-less hosts only: the Server replaced the candidate page outside a key reply (cloud/AI suggestion, reranking,
-// mixed English). Payload has the UiLessComposition shape "<preedit>\t<page>\t<selection>\t<generation>" with an
-// empty preedit; see FanyImeUiLessPage. Without it the host keeps drawing the page it read on the last key while
-// digits commit from the new one.
-constexpr std::uint32_t UiLessCandidatesChanged = 35;
 // Temporary R-mode policy: one character 0..3, see temporary_japanese_input.h.
 constexpr std::uint32_t TemporaryJapanesePolicyChanged = 36;
 // Which keys open a shuangpin end helpcode block while the end helpcode is indirect (triggered by a guide key instead

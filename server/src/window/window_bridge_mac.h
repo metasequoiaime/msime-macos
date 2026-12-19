@@ -8,7 +8,7 @@
 // 重定向到下面两个函数（见那里的说明），这样窗口这一侧不管最终是 msimeui 的宿主窗口（winshim 的
 // PostMessageW）还是别的实现，ipc 都不用改。
 //
-// 临时实现在 window/window_stub_mac.cpp（候选列表画在一个简单的 NSPanel 里，并回写已绘制代次）；
+// 实现见 window/ime_windows.cpp；
 // window 负责人移植 ime_windows*.cpp 之后删掉那个文件，用真正的窗口过程实现这里的函数（最简单的实现
 // 就是转发给 PostMessageW / ::IsWindow）。消息在主线程上异步执行，语义与 Win32 PostMessage 相同：
 // 任何线程可调用，同一线程投递的消息按顺序处理，句柄为空或不是本进程的 IME 窗口时返回 FALSE。

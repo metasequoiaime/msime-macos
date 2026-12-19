@@ -7,7 +7,6 @@
 #include "../mid_sentence_helpcode.h"
 #include "../trilingual_input.h"
 #include "../temporary_japanese_input.h"
-#include "../uiless_page.h"
 #include "../v_mode_input.h"
 #include "../voice_composition_pipe.h"
 
@@ -80,8 +79,6 @@ int main()
 
     const auto capsOffSnapshot = FanyImePipeFlags::EncodeImeSwitchCapsLockSnapshot(false);
     const auto capsOnSnapshot = FanyImePipeFlags::EncodeImeSwitchCapsLockSnapshot(true);
-    CHECK((FanyImePipeFlags::ImeSwitchCapsSnapshotPresent & FanyImePipeFlags::UiLess) == 0);
-    CHECK((FanyImePipeFlags::ImeSwitchCapsSnapshotEnabled & FanyImePipeFlags::UiLess) == 0);
     CHECK((FanyImePipeFlags::ImeSwitchCapsSnapshotPresent & 0xffu) == 0);
     CHECK((FanyImePipeFlags::ImeSwitchCapsSnapshotEnabled & 0xffu) == 0);
     CHECK(FanyImePipeFlags::HasImeSwitchCapsLockSnapshot(capsOffSnapshot));
@@ -164,7 +161,7 @@ int main()
         CHECK(FanyImeTrilingualInput::Next(false, false) == Mode::Chinese);
         // A plain VK_SHIFT is the binary toggle; only the explicit request bit cycles.
         CHECK(!FanyImeTrilingualInput::IsCycleRequest(0x10, 0));
-        CHECK(!FanyImeTrilingualInput::IsCycleRequest(0x10, FanyImePipeFlags::UiLess));
+        CHECK(!FanyImeTrilingualInput::IsCycleRequest(0x10, 0x80000000u));
         for (unsigned modifiers = 0; modifiers < 8; ++modifiers)
         {
             const auto request = FanyImeTrilingualInput::EncodeCycleRequest(true, false) | modifiers;
@@ -172,12 +169,12 @@ int main()
             CHECK(!FanyImeTrilingualInput::IsCycleRequest(0x09, request));
         }
         CHECK(FanyImeTrilingualInput::IsCycleRequest(0x10, FanyImeTrilingualInput::EncodeCycleRequest(false, true) |
-                                                               FanyImePipeFlags::UiLess));
+                                                               0x80000000u));
         CHECK(!FanyImeTrilingualInput::IsCycleRequest(0x20, FanyImeTrilingualInput::EncodeCycleRequest(true, true)));
         // The request bits stay clear of the Shift/Ctrl/Alt bits and every pipe flag.
         CHECK((FanyImeTrilingualInput::CycleRequestMask & 7u) == 0);
         CHECK((FanyImeTrilingualInput::CycleRequestMask &
-               (FanyImePipeFlags::UiLess | FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
+               (FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
                 FanyImePipeFlags::ImeSwitchCapsSnapshotEnabled)) == 0);
         for (const bool ime : {false, true})
         {
@@ -249,7 +246,6 @@ int main()
     CHECK(FanyImeWorkerReplyType::VModeChanged == 32);
     CHECK(FanyImeWorkerReplyType::TrilingualCycleChanged == 33);
     CHECK(FanyImeWorkerReplyType::AiContextUploadChanged == 34);
-    CHECK(FanyImeWorkerReplyType::UiLessCandidatesChanged == 35);
     CHECK(FanyImeWorkerReplyType::TemporaryJapanesePolicyChanged == 36);
     CHECK(FanyImeWorkerReplyType::EndHelpcodeTriggersChanged == 37);
     CHECK(FanyImeWorkerReplyType::EnumerationCommaKeysChanged == 38);
@@ -372,7 +368,7 @@ int main()
     // The second/third candidate flag stays clear of every other flag bit.
     CHECK((FanyImePipeFlags::CandidateSlotSelect & 7u) == 0);
     CHECK((FanyImePipeFlags::CandidateSlotSelect &
-           (FanyImePipeFlags::UiLess | FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
+           (FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
             FanyImePipeFlags::ImeSwitchCapsSnapshotEnabled | FanyImeTrilingualInput::CycleRequestMask |
             FanyImePipeFlags::SensitiveField | FanyImePipeFlags::HorizontalArrowSelection |
             FanyImePipeFlags::DirectHelpcodeEndTriggerRewrite | FanyImePipeFlags::PagingHelpcodeRewrite)) == 0);
@@ -385,34 +381,21 @@ int main()
               (FanyImeEnumerationComma::kBackslash | FanyImeEnumerationComma::kSlash) &&
           !FanyImeEnumerationComma::IsValidPayload(L'0') && !FanyImeEnumerationComma::IsValidPayload(L'4') &&
           FanyImeEnumerationComma::KeysFromPayload(L'x') == FanyImeEnumerationComma::kBackslash);
-    {
-        const auto full = FanyImeUiLessPage::Parse(FanyImeUiLessPage::Format(L"ni hao", L"你好,拟好", 1, 42));
-        CHECK(full.preedit == L"ni hao" && full.page == L"你好,拟好" && full.selection == 1 && full.generation == 42);
-        // A Server predating the generation field.
-        CHECK(full.hasPage && !FanyImeUiLessPage::Parse(L"ni hao").hasPage);
-        const auto legacy = FanyImeUiLessPage::Parse(L"\t你好,拟好\t1");
-        CHECK(legacy.page == L"你好,拟好" && legacy.selection == 1 && legacy.generation == 0);
-        // A DLL predating the field reads selection with _wtoi, which must stop at the third tab.
-        const std::wstring formatted = FanyImeUiLessPage::Format(L"", L"你好", 3, 7);
-        CHECK(std::wcstol(formatted.c_str() + formatted.find(L'\t', 1) + 1, nullptr, 10) == 3);
-        CHECK(FanyImeUiLessPage::IsCurrent(0, 9) && FanyImeUiLessPage::IsCurrent(9, 9));
-        CHECK(FanyImeUiLessPage::IsCurrent(10, 9) && !FanyImeUiLessPage::IsCurrent(8, 9));
-    }
     // The sensitive-field flag stays clear of Shift/Ctrl/Alt, every pipe flag and the cycle request bits.
     CHECK((FanyImePipeFlags::SensitiveField & 7u) == 0);
     CHECK((FanyImePipeFlags::SensitiveField &
-           (FanyImePipeFlags::UiLess | FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
+           (FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
             FanyImePipeFlags::ImeSwitchCapsSnapshotEnabled | FanyImeTrilingualInput::CycleRequestMask)) == 0);
     // The direct helpcode end trigger flag stays clear of every other flag bit.
     CHECK((FanyImePipeFlags::DirectHelpcodeEndTriggerRewrite & 7u) == 0);
     CHECK((FanyImePipeFlags::DirectHelpcodeEndTriggerRewrite &
-           (FanyImePipeFlags::UiLess | FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
+           (FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
             FanyImePipeFlags::ImeSwitchCapsSnapshotEnabled | FanyImeTrilingualInput::CycleRequestMask |
             FanyImePipeFlags::SensitiveField | FanyImePipeFlags::HorizontalArrowSelection)) == 0);
     // Same for the horizontal arrow selection flag, which also stays clear of the sensitive-field bit.
     CHECK((FanyImePipeFlags::HorizontalArrowSelection & 7u) == 0);
     CHECK((FanyImePipeFlags::HorizontalArrowSelection &
-           (FanyImePipeFlags::UiLess | FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
+           (FanyImePipeFlags::ImeSwitchCapsSnapshotPresent |
             FanyImePipeFlags::ImeSwitchCapsSnapshotEnabled | FanyImeTrilingualInput::CycleRequestMask |
             FanyImePipeFlags::SensitiveField)) == 0);
     // V 模式的形状规则，TSF（WCHAR）与 Server（char）共用。

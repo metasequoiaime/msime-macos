@@ -6,20 +6,18 @@ TEST_CASE(candidate_render_sync_waits_only_when_a_painted_page_lags_the_publishe
     using FanyImeIpc::ShouldWaitForCandidateRender;
 
     // Already painted: no wait, so normal typing pays nothing.
-    REQUIRE(!ShouldWaitForCandidateRender(7, 7, false, true));
+    REQUIRE(!ShouldWaitForCandidateRender(7, 7, true));
     // A newer page was published while the painted frame is older: wait for the paint.
-    REQUIRE(ShouldWaitForCandidateRender(6, 7, false, true));
-    REQUIRE(ShouldWaitForCandidateRender(1, 2, false, true));
+    REQUIRE(ShouldWaitForCandidateRender(6, 7, true));
+    REQUIRE(ShouldWaitForCandidateRender(1, 2, true));
     // Generation 0 means nothing has been published or painted yet.
-    REQUIRE(!ShouldWaitForCandidateRender(0, 7, false, true));
-    REQUIRE(!ShouldWaitForCandidateRender(7, 0, false, true));
-    REQUIRE(!ShouldWaitForCandidateRender(0, 0, false, true));
-    // Host-drawn (UI-less) candidate windows have no on-screen list to match.
-    REQUIRE(!ShouldWaitForCandidateRender(6, 7, true, true));
+    REQUIRE(!ShouldWaitForCandidateRender(0, 7, true));
+    REQUIRE(!ShouldWaitForCandidateRender(7, 0, true));
+    REQUIRE(!ShouldWaitForCandidateRender(0, 0, true));
     // A hidden candidate window has no on-screen list to match either.
-    REQUIRE(!ShouldWaitForCandidateRender(6, 7, false, false));
+    REQUIRE(!ShouldWaitForCandidateRender(6, 7, false));
     // A render echoed ahead of the published page is not a lag (page cleared and republished).
-    REQUIRE(!ShouldWaitForCandidateRender(8, 7, false, true));
+    REQUIRE(!ShouldWaitForCandidateRender(8, 7, true));
 }
 
 TEST_CASE(candidate_render_echo_never_moves_backwards)
@@ -33,7 +31,7 @@ TEST_CASE(candidate_render_echo_never_moves_backwards)
     rendered = AdvanceRenderedCandidateGeneration(rendered, 332);
     rendered = AdvanceRenderedCandidateGeneration(rendered, 331);
     REQUIRE_EQ(rendered, 332u);
-    REQUIRE(!ShouldWaitForCandidateRender(rendered, 332, false, true));
+    REQUIRE(!ShouldWaitForCandidateRender(rendered, 332, true));
 
     // A newer echo still advances.
     REQUIRE_EQ(AdvanceRenderedCandidateGeneration(332, 333), 333u);

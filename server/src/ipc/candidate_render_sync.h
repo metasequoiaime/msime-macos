@@ -21,12 +21,12 @@ namespace FanyImeIpc
 constexpr int kCandidateSelectionRenderWaitMaxMs = 80;
 
 // Header-only pure policy so tests can pin it without linking the Windows/server stack.
-// Generation 0 means "never published/rendered". A host-drawn (UI-less) or invisible candidate
-// window has no on-screen list to match either, so none of those cases waits.
-constexpr bool ShouldWaitForCandidateRender(std::uint64_t rendered, std::uint64_t current, bool uiless,
+// Generation 0 means "never published/rendered". An invisible candidate window has no
+// on-screen list to match either, so neither case waits.
+constexpr bool ShouldWaitForCandidateRender(std::uint64_t rendered, std::uint64_t current,
                                             bool visible) noexcept
 {
-    if (uiless || !visible)
+    if (!visible)
     {
         return false;
     }

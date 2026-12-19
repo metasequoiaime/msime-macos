@@ -5,7 +5,7 @@
 # 非激活 NSPanel（ui/include/msimeui/mac/HostWindow.h），绘制走 msimeui/apple（CoreGraphics / CoreText）。
 # 平台差异集中在 window/mac/ 下的 ObjC++ 胶水（屏幕、前台 app、全局鼠标监视、AX 光标兜底、Caps Lock），
 # 业务文件只在调用点改写。window_bridge_mac.h 的 ImeWindowPostMessage / ImeWindowIsWindow / CreateImeWindows /
-# DestroyImeWindows 由 window/ime_windows.cpp 实现（替代 input-pipeline 的临时 window_stub_mac.cpp）。
+# DestroyImeWindows 由 window/ime_windows.cpp 实现。
 
 set(MSIME_SERVER_WINDOW_SOURCES
     window/candidate_presenter.cpp
@@ -46,8 +46,6 @@ set_target_properties(msime_window_smoke PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${C
 function(msime_window_smoke_link_late_targets)
     if(TARGET msime_settings)
         target_link_libraries(msime_window_smoke PRIVATE msime_settings)
-    elseif(EXISTS ${MSIME_REPO_ROOT}/macos/src/app/update_download_stub.cpp)
-        target_sources(msime_window_smoke PRIVATE ${MSIME_REPO_ROOT}/macos/src/app/update_download_stub.cpp)
     endif()
 endfunction()
 cmake_language(DEFER CALL msime_window_smoke_link_late_targets)
