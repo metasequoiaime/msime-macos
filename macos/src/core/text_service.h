@@ -453,6 +453,7 @@ class TextService final : public CompositionEngine::Host
     void _AssembleVoiceCompositionFrame(std::uint32_t msgType, const std::wstring &payload);
     void _ResetVoiceCompositionAssemble();
     void _DispatchUnsolicitedText(KEYSTROKE_FUNCTION function, const std::wstring &text);
+    void _HandleVoiceInsertText(const std::wstring &payload);
 
     // ---------------- 成员 ----------------
     TextClient *_client = nullptr;

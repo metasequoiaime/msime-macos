@@ -30,6 +30,7 @@
 #include "window/window_bridge_mac.h"
 #include "log/candidate_diag_log.h"
 #include "ime_service.h"
+#include "voice-input/voice_input_service.h"
 
 using namespace event_listener_detail;
 using namespace FanyNamedPipe;
@@ -146,6 +147,7 @@ bool IsKnownMainPipeEvent(UINT event_type)
     case FanyImePipeEventType::ClientSuspended:
     case FanyImePipeEventType::FocusRestored:
     case FanyImePipeEventType::HideCaretState:
+    case FanyImePipeEventType::VoiceInsertReceipt:
         return true;
     default:
         return false;
@@ -171,6 +173,11 @@ bool IsValidMainPipeFrame(const FanyImeNamedpipeData &pipe_data)
     if ((pipe_data.event_type == FanyImePipeEventType::KeyEvent ||
          pipe_data.event_type == FanyImePipeEventType::InputStateAction) &&
         pipe_data.request_id == 0)
+    {
+        return false;
+    }
+    if (pipe_data.event_type == FanyImePipeEventType::VoiceInsertReceipt &&
+        (pipe_data.request_id == 0 || pipe_data.keycode > 1 || pipe_data.pinyin_length != 0))
     {
         return false;
     }
@@ -359,6 +366,12 @@ bool HandleMainFrame(uint64_t clientId, uint64_t mainRegistrationId, const FanyI
         // A repeated hello from the same pinned connection is harmless.
         return true;
     }
+    if (pipeData.event_type == FanyImePipeEventType::VoiceInsertReceipt)
+    {
+        if (ClientNegotiatedVoiceInsertReceipt(clientId))
+            VoiceInput::RecordTsfInsertReceipt(clientId, pipeData.request_id, pipeData.keycode == 1);
+        return true;
+    }
     if (pipeData.event_type == FanyImePipeEventType::ClientActivated)
     {
         LogClientLifecycle(L"activated", clientId, pipeData.event_type);
@@ -520,6 +533,7 @@ bool HandleMainFrame(uint64_t clientId, uint64_t mainRegistrationId, const FanyI
 
 void HandleClientDisconnect(uint64_t clientId, uint64_t mainRegistrationId)
 {
+    VoiceInput::AbandonTsfInsertReceipts(clientId);
     // MainPipeClientThread 退出循环后的那段。
     if (mainRegistrationId != 0)
     {

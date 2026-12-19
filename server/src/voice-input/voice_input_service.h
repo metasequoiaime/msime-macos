@@ -19,6 +19,10 @@ void StartRecording();
 void StopRecording();
 void CancelRecording();
 bool IsRecording();
+// VoiceInsertReceipt (reference #1625): report whether each InsertVoiceText
+// chunk reached the host document, so a failure keeps the transcript on the card.
+void RecordTsfInsertReceipt(std::uint64_t client, std::uint64_t receipt, bool accepted);
+void AbandonTsfInsertReceipts(std::uint64_t client);
 
 // ---------------------------------------------------------------------------------------------
 // macOS additions (the Windows build had a global WH_KEYBOARD_LL hook and WinEvent/UIA focus

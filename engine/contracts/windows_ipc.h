@@ -122,6 +122,9 @@ constexpr std::uint32_t PuncSwitch = 8;
 constexpr std::uint32_t DoubleSingleByteSwitch = 9;
 // Main, negotiated InputStateShortcuts: keycode is the stable input-state Action ID.
 constexpr std::uint32_t InputStateAction = 17;
+// Main, negotiated VoiceInsertReceipt. request_id identifies the worker
+// insertion and keycode is 1 (written) or 0 (edit failed).
+constexpr std::uint32_t VoiceInsertReceipt = 19;
 constexpr bool IsRouteDeactivation(std::uint32_t event_type)
 {
     return event_type == ClientDeactivated || event_type == ClientSuspended;
@@ -519,6 +522,10 @@ constexpr std::uint32_t UpdateInstallerReady = 40;
 // buffer from the Server's CompositionRestored reply. Older DLLs ignore the opcode and keep the keys as punctuation.
 constexpr std::uint32_t DirectHelpcodeEndTriggerChanged = 41;
 // Keep the upstream wire number. Groups are encoded by FanyImePagingHelpcode.
+// Drop the current composition without committing anything (kept for parity with the reference protocol).
+constexpr std::uint32_t CancelComposition = 42;
+// VoiceInsertReceipt capability, payload encoded by voice_insert_receipt.h.
+constexpr std::uint32_t InsertVoiceText = CancelComposition + 1;
 constexpr std::uint32_t PagingHelpcodeKeysChanged = 44;
 // macOS：45..48 还没有移植，保留参考实现的编号。
 // Whether unselected spelling is removed when the composition ends because the user left it (another application

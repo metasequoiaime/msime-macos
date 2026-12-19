@@ -4,6 +4,7 @@
 // IME/MetasequoiaIME_WindowProc.cpp 里的 WM_CheckGlobalCompartment / WM_ThreadFocus / WM_IpcReconnect。
 
 #include "text_service.h"
+#include "engine/contracts/voice_insert_receipt.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -806,6 +807,9 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
     case FanyImeWorkerReplyType::EnumerationCommaKeysChanged:
         validFrame = payload.size() == 1 && FanyImeEnumerationComma::IsValidPayload(payload[0]);
         break;
+    case FanyImeWorkerReplyType::InsertVoiceText:
+        validFrame = FanyImeVoiceInsert::Decode(payload).receipt != 0;
+        break;
     case FanyImeWorkerReplyType::UpdateVoiceComposition:
     case FanyImeWorkerReplyType::CommitVoiceComposition:
         validFrame = FanyImeVoiceCompositionPipe::ParseFrame(buf.data(), buf.size()).valid;
@@ -865,6 +869,9 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
     case FanyImeWorkerReplyType::InsertText:
         if (_workerCommitReady)
             _DispatchUnsolicitedText(FUNCTION_INSERT_TEXT, payload);
+        break;
+    case FanyImeWorkerReplyType::InsertVoiceText:
+        _HandleVoiceInsertText(payload);
         break;
     case FanyImeWorkerReplyType::UpdateVoiceComposition:
     case FanyImeWorkerReplyType::CommitVoiceComposition:
@@ -1118,6 +1125,30 @@ void TextService::_DispatchUnsolicitedText(KEYSTROKE_FUNCTION function, const st
     keyState.Category = function == FUNCTION_FINALIZE_CANDIDATELIST ? CATEGORY_CANDIDATE : CATEGORY_COMPOSING;
     keyState.Function = function;
     (void)_InvokeKeyHandler(0, 0, keyState, FANY_IME_UNSOLICITED_REQUEST_ID, text);
+}
+
+void TextService::_HandleVoiceInsertText(const std::wstring &payload)
+{
+    const auto decoded = FanyImeVoiceInsert::Decode(payload);
+    if (decoded.receipt == 0)
+        return;
+    bool accepted = false;
+    if (_workerCommitReady && !_localSessionResetPending && _acknowledgedWorkerFocusToken != 0 &&
+        _expectedWorkerFocusToken == decoded.focus && _IsFocusSessionCurrent(_expectedWorkerFocusToken))
+    {
+        _KEYSTROKE_STATE keyState{};
+        keyState.Category = CATEGORY_COMPOSING;
+        keyState.Function = FUNCTION_INSERT_TEXT;
+        accepted = SUCCEEDED(_InvokeKeyHandler(0, 0, keyState, FANY_IME_UNSOLICITED_REQUEST_ID, std::wstring(decoded.text)));
+    }
+    FanyImeNamedpipeData frame{};
+    frame.event_type = FanyImePipeEventType::VoiceInsertReceipt;
+    frame.request_id = decoded.receipt;
+    frame.keycode = accepted ? 1 : 0;
+    frame.modifiers_down = 0;
+    frame.pinyin_length = 0;
+    frame.pinyin_string[0] = 0;
+    _PostMainFrame(frame);
 }
 
 // ---------------------------------------------------------------------------------------------------

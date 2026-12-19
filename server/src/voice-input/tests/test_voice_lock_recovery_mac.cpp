@@ -1626,6 +1626,11 @@ PipeClientActivation GetActivePipeClient()
     return active;
 }
 
+bool ClientNegotiatedVoiceInsertReceipt(uint64_t)
+{
+    return false;
+}
+
 bool SendToTsfWorkerThreadClientViaNamedpipe(uint64_t, uint64_t, UINT msg_type, const std::wstring &text)
 {
     if (msg_type == Global::DataFromServerMsgTypeToTsfWorkerThread::InsertText)

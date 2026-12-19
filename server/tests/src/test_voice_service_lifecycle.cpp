@@ -2,6 +2,7 @@
 // are production code. Only device/network/target/pipe/UI boundaries are doubles.
 #include "voice-input/voice_commit_policy.h"
 #include "voice-input/voice_control_policy.h"
+#include "engine/contracts/voice_insert_receipt.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -29,7 +30,7 @@ using ControlRequest = VoiceInput::ControlPolicy::Request;
 constexpr unsigned kSampleRate = 16000;
 namespace Global::DataFromServerMsgTypeToTsfWorkerThread
 {
-constexpr UINT InsertText = 1, CancelVoiceComposition = 2, CommitVoiceComposition = 3;
+constexpr UINT InsertText = 1, CancelVoiceComposition = 2, CommitVoiceComposition = 3, InsertVoiceText = 4;
 }
 struct FanyImeNamedpipeDataToTsfWorkerThread
 {
@@ -232,6 +233,25 @@ void StopRecording(std::uint64_t, std::uintptr_t = 0);
 void CancelRecording(std::uintptr_t = 0);
 void CancelRecordingForSession(std::uint64_t, std::uintptr_t = 0);
 void DiscardRecording(const VoiceInputConfig &);
+bool ClientNegotiatedVoiceInsertReceipt(std::uint64_t)
+{
+    return false;
+}
+struct VoiceInsertReceiptTestDouble
+{
+    std::uint64_t Begin(std::uint64_t, std::size_t)
+    {
+        return 0;
+    }
+    void Forget(std::uint64_t)
+    {
+    }
+    bool Wait(std::uint64_t, std::chrono::seconds)
+    {
+        return true;
+    }
+} g_voice_insert_receipts;
+constexpr auto kVoiceInsertReceiptTimeout = std::chrono::seconds(2);
 #include "voice_service_source.h"
 
 void WaitForRecognition()

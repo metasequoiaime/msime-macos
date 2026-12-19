@@ -17,6 +17,8 @@
 #include "cue_player.h"
 #include "voice_target.h"
 #include "voice_result_card.h"
+#include "voice_insert_receipts.h"
+#include "engine/contracts/voice_insert_receipt.h"
 #include "voice_commit_policy.h"
 #include "voice_control_policy.h"
 #include "voice_input_delivery.h"
@@ -74,6 +76,8 @@ VoiceInput::Target g_inline_owner;
 // cancellation's UIA capture ran outside the lock.
 std::uint64_t g_inline_owner_session = 0;
 std::wstring g_last_inline_preedit;
+VoiceInput::VoiceInsertReceipts g_voice_insert_receipts;
+constexpr auto kVoiceInsertReceiptTimeout = std::chrono::seconds(2);
 std::thread g_control_thread;
 std::mutex g_control_mutex;
 std::condition_variable g_control_cv;
@@ -1111,7 +1115,8 @@ bool CancelInlinePreeditOnControlThread(std::uint64_t expected_session)
 // caller shows the full original on the card and never replays any part,
 // because automatic replay would duplicate the delivered prefix.
 // Must be called under g_send_mutex.
-std::size_t SendTextViaTsf(const std::wstring &text, const VoiceInput::Target &route)
+std::size_t SendTextViaTsf(const std::wstring &text, const VoiceInput::Target &route,
+                           std::unique_lock<std::mutex> &send_lock)
 {
     if (text.empty() || route.client == 0 || route.epoch == 0)
     {
@@ -1121,6 +1126,12 @@ std::size_t SendTextViaTsf(const std::wstring &text, const VoiceInput::Target &r
     constexpr size_t maxCharsPerPacket = (sizeof(((FanyImeNamedpipeDataToTsfWorkerThread *)nullptr)->data) /
                                           sizeof(((FanyImeNamedpipeDataToTsfWorkerThread *)nullptr)->data[0])) -
                                          1;
+    const bool confirms = ClientNegotiatedVoiceInsertReceipt(route.client);
+    if (confirms && route.focus_token == 0)
+        return 0;
+    const std::uint64_t route_session = g_voice_session.load(std::memory_order_acquire);
+    const size_t chunkLimit =
+        confirms ? maxCharsPerPacket - FanyImeVoiceInsert::MaxPrefixChars : maxCharsPerPacket;
     size_t offset = 0;
     while (offset < text.size())
     {
@@ -1128,12 +1139,27 @@ std::size_t SendTextViaTsf(const std::wstring &text, const VoiceInput::Target &r
         {
             break;
         }
-        const size_t chunkLen = (std::min)(maxCharsPerPacket, text.size() - offset);
-        if (!SendToTsfWorkerThreadClientViaNamedpipe(route.client, route.epoch,
-                                                     Global::DataFromServerMsgTypeToTsfWorkerThread::InsertText,
-                                                     text.substr(offset, chunkLen)))
+        const size_t chunkLen = (std::min)(chunkLimit, text.size() - offset);
+        const auto opcode = confirms ? Global::DataFromServerMsgTypeToTsfWorkerThread::InsertVoiceText
+                                     : Global::DataFromServerMsgTypeToTsfWorkerThread::InsertText;
+        const auto receipt = confirms ? g_voice_insert_receipts.Begin(route.client, 1) : 0;
+        const std::wstring payload =
+            confirms ? FanyImeVoiceInsert::Encode(receipt, route.focus_token, text.substr(offset, chunkLen))
+                     : text.substr(offset, chunkLen);
+        if (!SendToTsfWorkerThreadClientViaNamedpipe(route.client, route.epoch, opcode, payload))
         {
+            if (confirms)
+                g_voice_insert_receipts.Forget(receipt);
             break;
+        }
+        if (confirms)
+        {
+            // Wait outside the send lock so cancellation and the next recording remain usable.
+            send_lock.unlock();
+            const bool written = g_voice_insert_receipts.Wait(receipt, kVoiceInsertReceiptTimeout);
+            send_lock.lock();
+            if (!written || g_voice_session != route_session)
+                break;
         }
         offset += chunkLen;
     }
@@ -1156,7 +1182,7 @@ void CommitRecognizedText(const std::string &utf8, const VoiceInputConfig &confi
     // cross-process query is slow and the lock stays lean (no COM under it).
     const VoiceInput::Target final_target = CaptureVoiceTarget();
 
-    std::lock_guard<std::mutex> send_lock(g_send_mutex);
+    std::unique_lock<std::mutex> send_lock(g_send_mutex);
     if (g_voice_session != voice_session)
     {
         return;
@@ -1214,7 +1240,7 @@ void CommitRecognizedText(const std::string &utf8, const VoiceInputConfig &confi
         // This action requires a live captured route. A failed chunk leaves
         // any delivered prefix in the field; keep the full original on the
         // Copy surface without replaying it through another delivery method.
-        if (SendTextViaTsf(text, final_target) == text.size())
+        if (SendTextViaTsf(text, final_target, send_lock) == text.size())
         {
             return;
         }
@@ -2053,6 +2079,16 @@ void VoiceInput::CancelRecording()
 bool VoiceInput::IsRecording()
 {
     return g_recording;
+}
+
+void VoiceInput::RecordTsfInsertReceipt(std::uint64_t client, std::uint64_t receipt, bool accepted)
+{
+    g_voice_insert_receipts.Record(client, receipt, accepted);
+}
+
+void VoiceInput::AbandonTsfInsertReceipts(std::uint64_t client)
+{
+    g_voice_insert_receipts.Abandon(client);
 }
 
 void VoiceInput::Shutdown()
