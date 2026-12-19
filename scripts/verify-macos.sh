@@ -28,7 +28,7 @@ modes = info['ComponentInputModeDict']['tsInputModeListKey']
 assert len(modes) == 2
 assert info['tsInputMethodIconFileKey'] == 'Logo.tiff'
 # Only the Chinese mode is a menu-bar item; the English mode stays a hidden
-# target for Shift's selectInputMode toggle.
+# internal target for Shift's 中/英 toggle.
 assert info['ComponentInputModeDict']['tsVisibleInputModeOrderedArrayKey'] == \
     [info['CFBundleIdentifier'] + '.Chinese']
 
@@ -58,8 +58,8 @@ for suffix, glyph in (('Chinese', 'Chinese.tiff'), ('English', 'English.tiff')):
     mode = modes[info['CFBundleIdentifier'] + '.' + suffix]
     assert mode['TISIntendedLanguage'] == 'zh-Hans', mode
     assert mode['TISIconLabels'] == {'Primary': '水杉'}, mode
-    # Status bar / System Settings use the colorful logo; the capsule near the
-    # caret draws the 中/英 glyph from AlternateMenuIcon (as a white mask).
+    # Status bar / System Settings use the colorful logo; AlternateMenuIcon
+    # keeps the 中/英 glyphs for the system input-source menus.
     assert mode['tsInputModeMenuIconFileKey'] == 'Logo.tiff', mode
     assert mode['tsInputModeAlternateMenuIconFileKey'] == glyph, mode
     assert mode['tsInputModePaletteIconFileKey'] == glyph, mode

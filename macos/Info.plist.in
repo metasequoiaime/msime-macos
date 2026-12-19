@@ -24,10 +24,11 @@
   <key>InputMethodServerDelegateClass</key><string>MSInputController</string>
   <key>tsInputMethodIconFileKey</key><string>Logo.tiff</string>
   <!-- 不设 TISIconIsTemplate：设了系统会把图标按单色模板渲染，彩色 logo 变黑白。
-       菜单栏状态项 / 系统设置列表用模式的 MenuIcon（Logo.tiff，取自 msime-windows 原图，彩色）；
-       光标旁的切换提示框画 AlternateMenuIcon（Chinese.tiff / English.tiff 的中/英字形，系统按
-       白色蒙版画在蓝色胶囊上）。所有 TIFF 的每个表示都要带显式 DPI 标签、非预乘 alpha
-       （见 tools/menu_icons.mm），缺一样提示框就只剩空白的图标槽。 -->
+       菜单栏状态项 / 系统设置列表用模式的 MenuIcon（Logo.tiff，取自 msime-windows 原图，彩色）。
+       中/英切换提示由输入法自绘（Server 的 CaretStateIndicator），不调用 IMK 的 selectInputMode:，
+       因此不会弹出带系统图标和文字的切换框；AlternateMenuIcon / PaletteIcon 仍保留中/英字形供
+       系统输入源菜单使用。所有 TIFF 的每个表示都要带显式 DPI 标签、非预乘 alpha
+       （见 tools/menu_icons.mm）。 -->
   <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hans</string></array>
   <key>ComponentInputModeDict</key>
   <dict>
@@ -55,8 +56,8 @@
         <key>TISIntendedLanguage</key><string>zh-Hans</string>
         <key>tsInputModeCharacterRepertoireKey</key><array><string>Latn</string></array>
         <key>tsInputModeDefaultStateKey</key><true/>
-        <!-- 英文模式是 Shift 切换的目标，不作为独立输入源出现在菜单栏（参考实现里它也只是内部状态）；
-             selectInputMode 仍可选中它，切换提示框照常弹出。 -->
+        <!-- 英文模式是 Shift 切换的内部状态，不作为独立输入源出现在菜单栏；
+             切换时光标旁的状态提示由输入法自绘 中/英。 -->
         <key>tsInputModeIsVisibleKey</key><false/>
         <key>tsInputModeMenuIconFileKey</key><string>Logo.tiff</string>
         <key>tsInputModeAlternateMenuIconFileKey</key><string>English.tiff</string>

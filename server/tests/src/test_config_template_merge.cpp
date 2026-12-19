@@ -152,8 +152,8 @@ TEST_CASE(shipped_caret_indicator_defaults_and_upgrade_behavior)
     std::ifstream development(working_path, std::ios::binary);
     REQUIRE(static_cast<bool>(development));
     const std::string working((std::istreambuf_iterator<char>(development)), {});
-    REQUIRE(!toml::parse(installed)["general"]["caret_state_indicator"].value_or(true));
-    REQUIRE(!toml::parse(working)["general"]["caret_state_indicator"].value_or(true));
+    REQUIRE(toml::parse(installed)["general"]["caret_state_indicator"].value_or(false));
+    REQUIRE(toml::parse(working)["general"]["caret_state_indicator"].value_or(false));
     // value_or(true) also fails when a template omits the key: an upgrade
     // would then drop a user's choice (MergeConfigIntoTemplate keeps only
     // keys the shipped template has).
@@ -167,7 +167,7 @@ TEST_CASE(shipped_caret_indicator_defaults_and_upgrade_behavior)
 
     const std::string old_template = "[general]\nfloating_toolbar = true\n";
     const auto upgraded = toml::parse(MergeConfigIntoTemplate(installed, old_template, old_template));
-    REQUIRE(!upgraded["general"]["caret_state_indicator"].value_or(true));
+    REQUIRE(upgraded["general"]["caret_state_indicator"].value_or(false));
 
     const std::string enabled = "[general]\nfloating_toolbar = true\ncaret_state_indicator = true\n";
     const auto preserved = toml::parse(MergeConfigIntoTemplate(installed, enabled, old_template));
@@ -175,7 +175,7 @@ TEST_CASE(shipped_caret_indicator_defaults_and_upgrade_behavior)
 
     // A value identical to the previous baseline is indistinguishable from an untouched default.
     const auto changed = toml::parse(MergeConfigIntoTemplate(installed, enabled, enabled));
-    REQUIRE(!changed["general"]["caret_state_indicator"].value_or(true));
+    REQUIRE(changed["general"]["caret_state_indicator"].value_or(false));
     const std::string previous_off = "[general]\nfloating_toolbar = true\ncaret_state_indicator = false\n";
     const auto opted_in = toml::parse(MergeConfigIntoTemplate(installed, enabled, previous_off));
     REQUIRE(opted_in["general"]["caret_state_indicator"].value_or(false));

@@ -90,18 +90,21 @@ void EnsureInputSourceObserver()
 }
 } // namespace
 
-@protocol MSInputModeClient
-- (void)selectInputMode:(NSString *)mode;
-@end
+namespace
+{
+// 中/英文是输入法自己的内部状态：只用自绘的光标状态提示（CaretStateIndicator）显示 中/英，
+// 不再调用 IMK 的 selectInputMode:，因为系统会据此在光标旁弹出带输入源图标和 TISIconLabels
+// 的系统提示（水杉 logo + 水杉）。所有文本客户端共享同一个模式。
+bool gSharedImeOpen = true;
+bool gSharedImeOpenKnown = false;
+} // namespace
 
 @implementation MSInputController
 {
     std::unique_ptr<ImkTextClient> _textClient;
     std::unique_ptr<ImkSession> _session;
     BOOL _active;
-    BOOL _selectingMode;
-    BOOL _modeSyncQueued;
-    NSString *_reportedMode;
+    BOOL _activating;
 }
 
 - (instancetype)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)inputClient
@@ -112,7 +115,7 @@ void EnsureInputSourceObserver()
         _textClient = std::make_unique<ImkTextClient>(self, inputClient);
         _session = ImkSession::Create(_textClient.get());
         __weak MSInputController *weakSelf = self;
-        _session->SetStatusObserver([weakSelf] { [weakSelf scheduleModeSync]; });
+        _session->SetStatusObserver([weakSelf] { [weakSelf rememberSessionMode]; });
         [LiveControllers() addObject:self];
         EnsureInputSourceObserver();
     }
@@ -168,60 +171,14 @@ void EnsureInputSourceObserver()
     return _session->HandleEvent(raw) ? YES : NO;
 }
 
-// IMK can report a mode before activation or synchronously during selectInputMode:.
-// Defer outbound changes until the current key and its composition callbacks finish.
-- (void)scheduleModeSync
+// 会话的中/英文状态变了（Shift、语言栏、配置或外部切换）。同步给之后激活的客户端；
+// 同时不触发系统菜单/提示框，光标旁只由 Server 的 CaretStateIndicator 自绘 中/英。
+- (void)rememberSessionMode
 {
-    if (!_active || _modeSyncQueued || _selectingMode)
+    if (!_active || !_session || _activating)
         return;
-    _modeSyncQueued = YES;
-    __weak MSInputController *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        MSInputController *controller = weakSelf;
-        if (!controller)
-            return;
-        controller->_modeSyncQueued = NO;
-        [controller syncInputMode];
-    });
-}
-
-- (void)syncInputMode
-{
-    if (!_active || !_session || _selectingMode || !IsOurInputSourceSelected())
-        return;
-    NSString *mode = [kOurBundleIdentifier stringByAppendingString:_session->IsImeOpen() ? @".Chinese" : @".English"];
-    id client = _textClient->Sender();
-    if ([_reportedMode isEqualToString:mode] || ![client respondsToSelector:@selector(selectInputMode:)])
-        return;
-    _selectingMode = YES;
-    @try
-    {
-        [(id<MSInputModeClient>)client selectInputMode:mode];
-        _reportedMode = mode;
-    }
-    @catch (NSException *exception)
-    {
-        _reportedMode = nil; // The host may have closed while the key was being handled.
-    }
-    @finally
-    {
-        _selectingMode = NO;
-    }
-}
-
-- (void)setValue:(id)value forTag:(long)tag client:(id)sender
-{
-    if (tag == kTextServiceInputModePropertyTag && !_selectingMode && [value isKindOfClass:NSString.class])
-    {
-        const BOOL chinese = [value isEqualToString:[kOurBundleIdentifier stringByAppendingString:@".Chinese"]];
-        if (chinese || [value isEqualToString:[kOurBundleIdentifier stringByAppendingString:@".English"]])
-        {
-            _reportedMode = [value copy];
-            if (_active && _session && _session->IsImeOpen() != chinese)
-                _session->SetImeOpen(chinese);
-        }
-    }
-    [super setValue:value forTag:tag client:sender];
+    gSharedImeOpen = _session->IsImeOpen();
+    gSharedImeOpenKnown = true;
 }
 
 - (void)activateServer:(id)sender
@@ -233,18 +190,18 @@ void EnsureInputSourceObserver()
     }
     _textClient->SetSender(sender);
     _active = YES;
+    _activating = YES;
     _session->Activate();
-    TISInputSourceRef current = TISCopyCurrentKeyboardInputSource();
-    if (current)
+    if (!gSharedImeOpenKnown)
     {
-        NSString *mode = (__bridge NSString *)TISGetInputSourceProperty(current, kTISPropertyInputSourceID);
-        if ([mode hasPrefix:[kOurBundleIdentifier stringByAppendingString:@"."]])
-            _reportedMode = [mode copy];
-        CFRelease(current);
+        gSharedImeOpen = _session->IsImeOpen();
+        gSharedImeOpenKnown = true;
     }
-    if (_reportedMode && !_selectingMode)
-        _session->SetImeOpen([_reportedMode hasSuffix:@".Chinese"]);
-    [self scheduleModeSync];
+    else if (_session->IsImeOpen() != gSharedImeOpen)
+    {
+        _session->SetImeOpen(gSharedImeOpen);
+    }
+    _activating = NO;
 }
 
 - (void)deactivateServer:(id)sender
