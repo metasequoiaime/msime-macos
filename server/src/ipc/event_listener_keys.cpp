@@ -9,6 +9,7 @@
 #include "ipc.h"
 #include "ipc/candidate_text_policy.h"
 #include "ipc/candidate_translation_policy.h"
+#include "ipc/candidate_commit_guard_policy.h"
 #include "ipc/input_key_policy.h"
 #include "engine/contracts/candidate_select_keys.h"
 #include "engine/contracts/date_time_input.h"
@@ -1595,10 +1596,27 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         if (has_active_composition)
         {
             ScopedKeyStage ensure_punct{client_id, activation_epoch, request_id, L"handle-candidates"};
-            EnsureCandidatePageReady();
+            const bool page_ready = EnsureCandidatePageForComposition(client_id, activation_epoch);
             ensure_punct.Stop();
             auto &ui = Global::candidate_ui;
-            ui.selected_text = FanyImeIpc::HighlightedCandidateText(ui.page_words, ui.selected_index_in_page);
+            if (!ui.page_words.empty())
+            {
+                ui.selected_index_in_page =
+                    std::clamp(ui.selected_index_in_page, 0, static_cast<int>(ui.page_words.size()) - 1);
+            }
+            const std::wstring highlighted =
+                FanyImeIpc::HighlightedCandidateText(ui.page_words, ui.selected_index_in_page);
+            if (FanyImeIpc::ShouldRejectPunctuationCommit(has_active_composition, page_ready, highlighted.empty()))
+            {
+                CAND_DIAG_LOGF(L"punctuation-page-missing keycode=0x{:X} input_units={} page_units={}", Global::Keycode,
+                               g_inputSession ? g_inputSession->get_pinyin_sequence_with_cases().size() : 0,
+                               ui.page_words.size());
+                ui.selected_text = L"OutofRange";
+                Global::MsgTypeToTsf = Global::DataFromServerMsgType::OutofRange;
+                SendCurrentDataToClient(client_id, activation_epoch, request_id);
+                return;
+            }
+            ui.selected_text = highlighted;
 
             WordItem highlighted_item;
             const bool highlighted_resolved = ResolveCandidateItem(ui.selected_index_in_page + 1, highlighted_item);
@@ -1657,7 +1675,16 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         }
         else
         {
-            ClearState();
+            if (GlobalIme::composition.creating_word.active)
+            {
+                Global::candidate_ui.selected_text.clear();
+                Global::MsgTypeToTsf = Global::DataFromServerMsgType::Normal;
+                SendCurrentDataToClient(client_id, activation_epoch, request_id);
+            }
+            else
+            {
+                ClearState();
+            }
         }
         return;
     }

@@ -359,6 +359,9 @@ struct CandidateUiState
     std::vector<CandidateViewItem> page_views;
     std::vector<std::wstring> page_words;
     std::vector<std::wstring> page_glosses;
+    // Input string and prefix boundary the published page was built for.
+    std::string page_input;
+    std::size_t page_prefix_end = 0;
     std::wstring selected_text = L"";
     int page_size = 8;
     int page_index = 0;

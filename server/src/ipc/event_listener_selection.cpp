@@ -222,11 +222,24 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
         WaitForCandidateRenderSync(keycode);
     }
 
-    EnsureCandidatePageReady();
-
     const bool is_space = keycode == VK_SPACE;
     const bool is_digit_selection = keycode >= '1' && keycode <= '9';
     const bool is_direct_selection = forced_index_in_page >= 0;
+
+    if (!is_direct_selection)
+    {
+        const bool commit_page_ready = EnsureCandidatePageForComposition(client_id, activation_epoch);
+        if (!commit_page_ready && g_inputSession && !g_inputSession->get_pinyin_sequence_with_cases().empty())
+        {
+            CAND_DIAG_LOGF(L"commit-page-missing keycode=0x{:X} input_units={} page_units={}", keycode,
+                           g_inputSession->get_pinyin_sequence_with_cases().size(),
+                           Global::candidate_ui.page_words.size());
+        }
+    }
+    else
+    {
+        EnsureCandidatePageReady();
+    }
     const int index = is_direct_selection
                           ? forced_index_in_page
                           : (is_space ? Global::candidate_ui.selected_index_in_page : static_cast<int>(keycode - '1'));
@@ -234,9 +247,12 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
     const int page_size =
         Global::candidate_ui.page_size > 0 ? Global::candidate_ui.page_size : GetConfiguredCandidatePageSize();
     const bool within_page_size = !is_digit_selection || index < page_size;
-    const bool is_valid_selection = within_page_size && (is_direct_selection || is_space || is_digit_selection) &&
+    bool is_valid_selection = within_page_size && (is_direct_selection || is_space || is_digit_selection) &&
                                     index >= 0 && static_cast<size_t>(index) < Global::candidate_ui.page_words.size() &&
                                     ResolveCandidateItem(index + 1, curWordItem);
+
+    if (is_valid_selection && CandidateOutputText(curWordItem).empty())
+        is_valid_selection = false;
 
     if (is_valid_selection && metasequoia::local_modes::is_date_time_menu_item(curWordItem))
     {
