@@ -311,3 +311,25 @@
 - 补齐 webview 契约中的 `seeds` / `listSources` / `setSourceEnabled` / `deleteSource` 与 `sourceId` 字段，设置窗口的种子词库请求可通过协议校验。
 - 修复导入外部词库时把 Windows 路径分隔符用于数据目录的残留；macOS 侧测试脚手架在每个临时数据目录结束后关闭缓存用户日志连接。
 - 同步 `test_foreign_dictionary.cpp` 与 `test_dictionary_validation.cpp` 的完整导入/种子词库集成用例，全部通过。
+
+
+## macOS 端 2026-12-20 对齐与清理
+
+- **明确不做的 Windows 专有机制**：新增 [AGENTS.md](AGENTS.md)，明确 macOS 端不实现 UI-less 宿主、游戏兼容伪装名、语言栏、mintty 键盘钩子、TSF Display Attribute GUID、Win32 SendInput 标点改写、profile 图标和旧 WebView2 设置页。删除 `settings/game_compat_name.{h,cpp}` 与设置进程的 `gameCompatRequest` 分支。
+- **UI-less 清理**：删除 `IsUiLessMode`、`ApplyUiLessFromPacket`、`SendUiLessCompositionToClient`、`PushUiLessCandidatesToOwner`、`BuildUiLessCandidatePageW`、`UiLessComposition` / `UiLessCandidatesChanged` 常量与 IPC 帧、前端 `UiLessCandidatesChanged` 分支、临时窗口 stub（`window_stub_mac.*`）与 `update_download_stub.cpp`，以及相关契约测试。
+- **语音上屏回执（#1625）**：移植 `engine/contracts/voice_insert_receipt.h` 与 `voice-input/voice_insert_receipts.h`；前端声明 `VoiceInsertReceipt` 能力，处理 `InsertVoiceText` 并回执；服务端分块发送语音文本时等待回执，失败时保留结果卡片全文；IPC 校验、断开清理与测试桩同步。
+- **提交守卫（#1310）**：移植 `candidate_commit_guard_policy.h`；`CandidateUiState` 记录 `page_input` / `page_prefix_end`，`EnsureCandidatePageForComposition` 在标点与选词提交前校验候选页归属，标点空页回 `OutofRange` 而不是吞预填；空候选 / 空组合的 `Normal` 回复兜底处理。
+- **大写字母开头原样输入（#1674）**：移植 `original_input_candidate_policy.h`，服务端组页、翻页扩展、混输合并、选词调频统计与英文槽位学习接入原样输入行规则。
+- **逐键模型路径缓存（#1772）**：新增 `session/model_path_cache.{h,cpp}`（POSIX 目录指纹监视 `models/` 与一级子目录），`EngineInputSession::ApplyConfiguration` 逐键复用搭配 / 神经 / 语言模型路径；同时修复 macOS 上神经整句模型仍只认 v2、不回落旧版 `model-v1` 的问题并同步测试。
+- **用户词库日志连接**：`user_dictionary_journal.cpp` 默认连接缓存记录 `st_dev/st_ino`，每次命中先校验路径仍指向同一文件，修复目录删除重建后缓存指向已删除 inode 的问题。
+- **契约测试**：同步 `windows_ipc_contract.cpp` 的 `FanyImeReplyType::MaxKnown` 期望到 `NormalVerbatim`。
+
+### 仍未移植 / 待办
+
+- **sherpa-onnx 本地语音识别**：运行库 / VAD / 模型包下载与校验、`bz2_tar` / `archive_path` 解包、本地流式识别（`local_asr.*`、`local_asr_catalog.h`）和设置页本地模型管理。目前 macOS 只有系统 Speech 设备端识别；上游运行库资产只有 Windows DLL，需要先提供并锁定 macOS 运行库与对应 SHA-256。
+- **DR Dict 词典联动与 macOS 水杉词典**：`dr-dict` 仓库已克隆到 `~/EDisk/CppCodes/dr-dict`；`msime-macos` 的 `DrDictLookup` / `DrDictDock` 与 macOS 版 C++ + WebView 应用尚未移植。当前词典联动设置/入口不显示。
+- **繁体写法记录**（#1237）：`traditional_variant_choice_policy.h` / journal 接线未移植，选过排在后面的繁体写法暂不记忆。
+- **混输保留与异步结算策略**：`candidate_mixed_english_preservation.h`、`candidate_requery_policy.h`、`candidate_rescore_budget.h`、`mixed_candidates_policy.h` 及异步刷新合并仍按较早快照工作，尚未逐项同步 Windows 的修复。
+- **窗口优化**：候选右键菜单避让屏幕边缘（`candidate_menu_placement.h`）与菜单/工具栏指针派发优化（#1657）未同步。
+- **工程清理**：Win32 风格类型/命名迁移、`Boost::headers` 的 `/opt/homebrew/include` 收敛、出厂配置模板字体默认值是否改为 `PingFang SC` / `SF Pro`。
+- **验证边界**：macOS 13 实机、注册后多应用 IMK 焦点切换、真实云 AI 服务、WebDAV / S3、自动更新全流程与公证尚未验证。
