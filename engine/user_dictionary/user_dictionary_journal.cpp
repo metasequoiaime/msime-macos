@@ -1,6 +1,7 @@
 #include "../contracts/assets/assets.h"
 #include "../contracts/dictionary/format.h"
 #include "user_dictionary_journal.h"
+#include <sys/stat.h>
 #include <metasequoia/personal_dictionary.h>
 
 #include <sqlite3.h>
@@ -492,6 +493,8 @@ struct CachedDatabase
 {
     std::string path;
     std::uint64_t generation = 0;
+    std::uint64_t device = 0;
+    std::uint64_t inode = 0;
     std::shared_ptr<sqlite3> connection;
 };
 
@@ -536,7 +539,18 @@ std::shared_ptr<sqlite3> acquire_database(const std::string &path)
 
     auto &cache = default_database_cache();
     const std::uint64_t generation = database_cache_generation().load(std::memory_order_acquire);
-    if (cache.connection && cache.path == path && cache.generation == generation)
+    bool cache_hit = cache.connection && cache.path == path && cache.generation == generation;
+    if (cache_hit)
+    {
+        // POSIX can delete and recreate the data directory under the same path;
+        // the cached connection would still point at the unlinked inode. Verify
+        // the path still names the same file before reusing it.
+        struct stat st{};
+        cache_hit = ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+                    static_cast<std::uint64_t>(st.st_dev) == cache.device &&
+                    static_cast<std::uint64_t>(st.st_ino) == cache.inode;
+    }
+    if (cache_hit)
         return cache.connection;
     // Release a connection cached for an earlier data directory or generation
     // before opening, so a thread never holds two journal files open.
@@ -544,6 +558,12 @@ std::shared_ptr<sqlite3> acquire_database(const std::string &path)
     auto connection = open_shared_database(path);
     if (!connection)
         return {};
+    struct stat st{};
+    if (::stat(path.c_str(), &st) == 0)
+    {
+        cache.device = static_cast<std::uint64_t>(st.st_dev);
+        cache.inode = static_cast<std::uint64_t>(st.st_ino);
+    }
     cache.path = path;
     cache.generation = generation;
     cache.connection = connection;

@@ -19,6 +19,7 @@ set(MSIME_SERVER_IPC_SOURCES
     ipc/voice_control_dispatch.cpp
     session/engine_input_session.cpp
     session/input_cadence.cpp
+    session/model_path_cache.cpp
     session/session_factory.cpp
     main.cpp
 )

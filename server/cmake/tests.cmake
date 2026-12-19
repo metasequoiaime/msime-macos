@@ -89,6 +89,7 @@ if(BUILD_TESTING)
             # 用例依赖、但属于别的模块的翻译单元：只编进测试，不进 msime_server_core。
             ${MSIME_SERVER_DIR}/src/session/engine_input_session.cpp
             ${MSIME_SERVER_DIR}/src/session/input_cadence.cpp
+            ${MSIME_SERVER_DIR}/src/session/model_path_cache.cpp
             # MSIME_AI_ASSISTANT_TEST 打开 ai_assistant.cpp 里的测试钩子：测试里再编一份带这个宏的，
             # 链接器用它而不再从静态库里取 ai_assistant.o（参考实现同样把它直接编进测试）。
             ${MSIME_SERVER_DIR}/src/ai/ai_assistant.cpp
