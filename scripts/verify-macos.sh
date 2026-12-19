@@ -21,17 +21,54 @@ from pathlib import Path
 import plistlib, sys
 contents = Path(sys.argv[1]) / 'Contents'
 info = plistlib.loads((contents / 'Info.plist').read_bytes())
-assert info['CFBundleName'] == info['CFBundleExecutable'] == 'msime-macos'
+assert info['CFBundleName'] == '水杉'
+assert info['CFBundleExecutable'] == 'msime-macos'
+assert 'TISIconIsTemplate' not in info  # the colorful logo must not be flattened to a template mask
 modes = info['ComponentInputModeDict']['tsInputModeListKey']
 assert len(modes) == 2
-assert info['TISIconIsTemplate'] is True
-for suffix, label in (('Chinese', '水杉'), ('English', 'MSIME')):
+assert info['tsInputMethodIconFileKey'] == 'Logo.tiff'
+# Only the Chinese mode is a menu-bar item; the English mode stays a hidden
+# target for Shift's selectInputMode toggle.
+assert info['ComponentInputModeDict']['tsVisibleInputModeOrderedArrayKey'] == \
+    [info['CFBundleIdentifier'] + '.Chinese']
+
+# Every TIFF representation must carry explicit XRes/YRes and unassociated
+# alpha. HIToolbox resolves the icon's point size from the DPI tags, and
+# CoreUI's template-mask extraction silently renders nothing for a
+# premultiplied (ExtraSamples=1) TIFF; both quirks left the mode-switch popup
+# near the caret drawing blank (fixed in tools/menu_icons.mm).
+def assert_tiff_dpi(path):
+    data = path.read_bytes()
+    assert data[:2] == b'MM', 'expected big-endian TIFF'
+    offset = int.from_bytes(data[4:8], 'big')
+    seen = 0
+    while offset:
+        count = int.from_bytes(data[offset:offset + 2], 'big')
+        tags = {}
+        for i in range(count):
+            entry = data[offset + 2 + i * 12: offset + 14 + i * 12]
+            tags[int.from_bytes(entry[0:2], 'big')] = entry[8:12]
+        assert 282 in tags and 283 in tags, f'{path.name}: rep {seen} has no XRes/YRes'
+        assert int.from_bytes(tags[338][:2], 'big') == 2, f'{path.name}: rep {seen} alpha is premultiplied'
+        seen += 1
+        offset = int.from_bytes(data[offset + 2 + count * 12: offset + 6 + count * 12], 'big')
+    assert seen >= 2, f'{path.name}: expected multi-rep TIFF'
+
+for suffix, glyph in (('Chinese', 'Chinese.tiff'), ('English', 'English.tiff')):
     mode = modes[info['CFBundleIdentifier'] + '.' + suffix]
     assert mode['TISIntendedLanguage'] == 'zh-Hans', mode
-    assert mode['TISIconLabels'] == {'Primary': label}, mode
-    icon = suffix + '.tiff'
-    assert mode['tsInputModeMenuIconFileKey'] == mode['tsInputModePaletteIconFileKey'] == icon
-    assert (contents / 'Resources' / icon).is_file()
+    assert mode['TISIconLabels'] == {'Primary': '水杉'}, mode
+    # Status bar / System Settings use the colorful logo; the capsule near the
+    # caret draws the 中/英 glyph from AlternateMenuIcon (as a white mask).
+    assert mode['tsInputModeMenuIconFileKey'] == 'Logo.tiff', mode
+    assert mode['tsInputModeAlternateMenuIconFileKey'] == glyph, mode
+    assert mode['tsInputModePaletteIconFileKey'] == glyph, mode
+    assert (contents / 'Resources' / glyph).is_file()
+    assert_tiff_dpi(contents / 'Resources' / glyph)
+assert modes[info['CFBundleIdentifier'] + '.English']['tsInputModeIsVisibleKey'] is False
+assert modes[info['CFBundleIdentifier'] + '.Chinese']['tsInputModeIsVisibleKey'] is True
+assert (contents / 'Resources' / 'Logo.tiff').is_file()
+assert_tiff_dpi(contents / 'Resources' / 'Logo.tiff')
 PY
 for file in "$ime" "$settings" "$(dirname "$app")/msime-input-source"; do
     [ "$(lipo -archs "$file")" = arm64 ] || { echo "Expected arm64 only in $file" >&2; exit 1; }

@@ -4,9 +4,9 @@
 <dict>
   <key>CFBundleIdentifier</key><string>com.metasequoiaime.inputmethod.MetasequoiaIME</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleName</key><string>水杉</string>
   <key>CFBundleExecutable</key><string>msime-macos</string>
-  <key>CFBundleName</key><string>msime-macos</string>
-  <key>CFBundleDisplayName</key><string>msime-macos</string>
+  <key>CFBundleDisplayName</key><string>水杉</string>
   <key>CFBundleIconFile</key><string>msime.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -22,10 +22,12 @@
   <key>InputMethodConnectionName</key><string>com.metasequoiaime.inputmethod.MetasequoiaIME_Connection</string>
   <key>InputMethodServerControllerClass</key><string>MSInputController</string>
   <key>InputMethodServerDelegateClass</key><string>MSInputController</string>
-  <key>tsInputMethodIconFileKey</key><string>Chinese.tiff</string>
-  <!-- macOS 14 起菜单栏和切换输入法时光标旁的提示框画的是各模式的 TISIconLabels 文字，没有就是空框；
-       TIFF 图标只在更早的系统上用。图标按模板处理，深浅色菜单栏都能看清。 -->
-  <key>TISIconIsTemplate</key><true/>
+  <key>tsInputMethodIconFileKey</key><string>Logo.tiff</string>
+  <!-- 不设 TISIconIsTemplate：设了系统会把图标按单色模板渲染，彩色 logo 变黑白。
+       菜单栏状态项 / 系统设置列表用模式的 MenuIcon（Logo.tiff，取自 msime-windows 原图，彩色）；
+       光标旁的切换提示框画 AlternateMenuIcon（Chinese.tiff / English.tiff 的中/英字形，系统按
+       白色蒙版画在蓝色胶囊上）。所有 TIFF 的每个表示都要带显式 DPI 标签、非预乘 alpha
+       （见 tools/menu_icons.mm），缺一样提示框就只剩空白的图标槽。 -->
   <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hans</string></array>
   <key>ComponentInputModeDict</key>
   <dict>
@@ -39,7 +41,8 @@
         <key>tsInputModeCharacterRepertoireKey</key><array><string>Hans</string></array>
         <key>tsInputModeDefaultStateKey</key><true/>
         <key>tsInputModeIsVisibleKey</key><true/>
-        <key>tsInputModeMenuIconFileKey</key><string>Chinese.tiff</string>
+        <key>tsInputModeMenuIconFileKey</key><string>Logo.tiff</string>
+        <key>tsInputModeAlternateMenuIconFileKey</key><string>Chinese.tiff</string>
         <key>tsInputModePaletteIconFileKey</key><string>Chinese.tiff</string>
         <key>tsInputModePrimaryInScriptKey</key><true/>
         <key>tsInputModeScriptKey</key><string>smSimpChinese</string>
@@ -47,13 +50,16 @@
       <key>com.metasequoiaime.inputmethod.MetasequoiaIME.English</key>
       <dict>
         <key>TISInputSourceID</key><string>com.metasequoiaime.inputmethod.MetasequoiaIME.English</string>
-        <key>TISIconLabels</key><dict><key>Primary</key><string>MSIME</string></dict>
+        <key>TISIconLabels</key><dict><key>Primary</key><string>水杉</string></dict>
         <!-- Both modes belong to the Simplified Chinese input method in System Settings. -->
         <key>TISIntendedLanguage</key><string>zh-Hans</string>
         <key>tsInputModeCharacterRepertoireKey</key><array><string>Latn</string></array>
         <key>tsInputModeDefaultStateKey</key><true/>
-        <key>tsInputModeIsVisibleKey</key><true/>
-        <key>tsInputModeMenuIconFileKey</key><string>English.tiff</string>
+        <!-- 英文模式是 Shift 切换的目标，不作为独立输入源出现在菜单栏（参考实现里它也只是内部状态）；
+             selectInputMode 仍可选中它，切换提示框照常弹出。 -->
+        <key>tsInputModeIsVisibleKey</key><false/>
+        <key>tsInputModeMenuIconFileKey</key><string>Logo.tiff</string>
+        <key>tsInputModeAlternateMenuIconFileKey</key><string>English.tiff</string>
         <key>tsInputModePaletteIconFileKey</key><string>English.tiff</string>
         <key>tsInputModePrimaryInScriptKey</key><false/>
         <key>tsInputModeScriptKey</key><string>smRoman</string>
@@ -62,7 +68,6 @@
     <key>tsVisibleInputModeOrderedArrayKey</key>
     <array>
       <string>com.metasequoiaime.inputmethod.MetasequoiaIME.Chinese</string>
-      <string>com.metasequoiaime.inputmethod.MetasequoiaIME.English</string>
     </array>
   </dict>
 </dict>
