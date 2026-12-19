@@ -198,8 +198,9 @@ VisualPtr BuildToolsPage(PageContext &context)
                        L"前挪。关闭后快捷短语始终在首位",
                        quickFrequency));
         details.Add(DetailsRow(context, L"日期时间混入候选",
-                               L"输入 rq / riqi / date、sj / shijian / time、xq / xingqi / week "
-                               L"时，当前日期、时间或星期直接出现在首个候选之后，不用按 Shift+T",
+                               L"输入 rq / riqi / date、sj / shijian / time、xq / xingqi / week / day、rqsj / sjrq / "
+                               L"riqishijian / shijianriqi / datetime "
+                               L"时，当前日期、时间、星期或日期加时间直接出现在首个候选之后，不用按 Shift+T",
                                dateTime));
         details.Add(
             DetailsRow(context, L"日期格式入口",
@@ -240,29 +241,27 @@ VisualPtr BuildToolsPage(PageContext &context)
     // 快捷短语(K 模式): .dict-card.quick-phrase-card
     auto panel = std::make_shared<DictionaryPanel>(context, DictionaryPanel::Kind::Quick);
     {
-        auto body = std::make_shared<Column>(0.0f);
+        // <Card>: the title row, the toolbar, the caption, the bordered table and the pager, 8px apart.
+        auto body = std::make_shared<Column>(8.0f);
         auto heading = std::make_shared<TopAlignedRow>(
             QuickTitleBlock(L"快捷短语(K 模式)",
                             L"中文模式下按 Shift+K，再输入编码即可调用快捷短语。要让快捷短语直接混进"
                             L"候选，见上方「候选混输」"),
             BindToggle(context, "utility.quick_phrase"), 2.0f);
-        // .quick-phrase-heading { padding: 20px 24px 4px }
-        heading->SetMargin({24.0f, 20.0f, 24.0f, 4.0f});
         body->Add(heading);
         panel->AddTo(*body);
-        page.AddRaw(std::make_shared<PageCard>(body, PageCard::Style::DictCard, Thickness{}), 18.0f);
+        page.AddSection(body);
     }
-    // .quick-phrase-export-section: padding 4px 24px, row min-height 42px without a divider.
-    page.AddRaw(
-        std::make_shared<PageCard>(MakeExportRow(
-                                       L"导出快捷短语用户词库", [panel]() { panel->Export("quick"); }, 42.0f, false),
-                                   PageCard::Style::Section, Thickness{24.0f, 4.0f, 24.0f, 4.0f}),
-        18.0f);
+    // <Card>: the label and the 导出 button in one row.
+    page.AddSection(MakeExportRow(L"导出快捷短语用户词库", [panel]() { panel->Export("quick"); }, 0.0f, false));
 
-    page.AddSection(MakeRow(L"日期与时间快捷输入(T 模式)",
-                            L"中文模式下按 Shift+T，再输入 rq / riqi / date 可输入当前日期；输入 sj / shijian / time "
-                            L"可输入当前时间；输入 xq / xingqi / week 可输入当前星期。全拼、双拼、五笔都支持。",
-                            BindToggle(context, "utility.date_time_mode")));
+    page.AddSection(
+        MakeRow(L"日期与时间快捷输入(T 模式)",
+                L"中文模式下按 Shift+T，再输入 rq / riqi / date 可输入当前日期；输入 sj / shijian / time "
+                L"可输入当前时间；输入 xq / xingqi / week / day 可输入当前星期；输入 rqsj / sjrq / riqishijian / "
+                L"shijianriqi / datetime "
+                L"可输入当前日期加时间。全拼、双拼、五笔都支持。",
+                BindToggle(context, "utility.date_time_mode")));
     page.AddSection(std::make_shared<TopAlignedRow>(
         QuickTitleBlock(L"U 模式（部件拆字）",
                         L"中文模式下按 Shift+U，输入一个字各组成部分的拼音连写即可候选出该字，候"
@@ -302,16 +301,14 @@ VisualPtr BuildToolsPage(PageContext &context)
                  L"中文模式下按 Shift+Y，之后输入的字母按英文处理，不会当作拼音。空格上屏当前输入；数字可选英"
                  L"文词库中的单词。上屏后自动回到中文输入。",
                  "utility.y_mode"));
-    page.AddSection(
-        centered(L"临时日语(R 模式)",
-                 L"中文模式下按 Shift+R，之后输入的字母按日语罗马字处理。空格上屏首选，数字可选其他日语候选。"
-                 L"上屏后自动回到中文输入。",
-                 "utility.r_mode"));
+    page.AddSection(MakeRow(L"中日临时切换 (R 模式)", L"", BindToggle(context, "utility.r_mode")));
     page.AddSection(
         centered(L"数字与计算(V 模式)",
-                 L"中文模式下输入 V 再接数字或算式：V123 → 一百二十三 / 壹佰贰拾叁；V123.45 → "
-                 L"壹佰贰拾叁元肆角伍分；V1+2*3 → 7（支持 + - * / 和括号）。双拼和五笔按 Shift+V；全拼大小写 v "
-                 L"都可以。空格上屏；数字键用来输入，Shift+数字选词。",
+                 L"中文模式下输入 V 再接数字或算式：V123 → 壹佰贰拾叁 / 一百二十三 / 壹佰贰拾叁元整 / CXXIII；"
+                 L"V123.45 → 壹佰贰拾叁点肆伍 / 一百二十三点四五 / 壹佰贰拾叁元肆角伍分；V1+2*3 → 7（支持 "
+                 L"+ - * / % ^ 和括号）。双拼和五笔按 "
+                 L"Shift+V；全拼大小写 v 都可以。空格或回车（含小键盘回车）上屏首选，字母选其他候选（a 是第一个），"
+                 L"￥ 直接上屏货币格式。",
                  "utility.v_mode"));
 
     struct Holder : msimeui::Container

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "msimeui/apple/QuartzGraphics.h"
+#include "msimeui/apple/CoreTextLayout.h"
 #include <string>
 
-// Colors and type scale of the Direct2D settings window. Every value was taken from a CSS
-// custom property of the former web settings page (styles/variables.css, see
-// native_settings_pages.h); the property name is noted where it is not obvious.
+// Colors and type scale of the Direct2D settings window, taken from the design reference
+// ui/docs/settings-design-reference.html (Reshaped "slate" theme with the overrides at the
+// end of that file). The `--rs-*` fields are the design's tokens resolved to sRGB; the older
+// fields kept their names for the pages that read them and now point at those tokens.
 namespace native_settings
 {
 constexpr QUARTZ_COLOR_F Hex(unsigned rgb, float alpha = 1.0f)
@@ -27,9 +29,65 @@ QUARTZ_COLOR_F Over(const QUARTZ_COLOR_F &top, const QUARTZ_COLOR_F &bottom);
 bool ParseCssColor(const std::string &text, QUARTZ_COLOR_F &color);
 std::string ToCssHex(const QUARTZ_COLOR_F &color);
 
+// One CSS `box-shadow` layer: offsets, blur and spread in DIPs, then its color.
+struct CssShadow
+{
+    float x;
+    float y;
+    float blur;
+    float spread;
+    QUARTZ_COLOR_F color;
+};
+
 struct Palette
 {
     bool light = false;
+
+    // Design tokens (--rs-color-*).
+    QUARTZ_COLOR_F fgNeutral;            // foreground-neutral
+    QUARTZ_COLOR_F fgNeutralFaded;       // foreground-neutral-faded
+    QUARTZ_COLOR_F fgDisabled;           // foreground-disabled
+    QUARTZ_COLOR_F fgPrimary;            // foreground-primary
+    QUARTZ_COLOR_F fgCritical;           // foreground-critical
+    QUARTZ_COLOR_F fgPositive;           // foreground-positive
+    QUARTZ_COLOR_F fgWarning;            // foreground-warning
+    QUARTZ_COLOR_F bgPage;               // background-page
+    QUARTZ_COLOR_F bgPageFaded;          // background-page-faded, the window
+    QUARTZ_COLOR_F bgElevationBase;      // background-elevation-base, cards and fields
+    QUARTZ_COLOR_F bgElevationRaised;    // background-elevation-raised
+    QUARTZ_COLOR_F bgElevationOverlay;   // background-elevation-overlay, menus and tooltips
+    QUARTZ_COLOR_F bgNeutral;            // background-neutral
+    QUARTZ_COLOR_F bgNeutralFaded;       // background-neutral-faded
+    QUARTZ_COLOR_F bgNeutralHighlighted; // background-neutral-highlighted
+    QUARTZ_COLOR_F bgDisabled;           // background-disabled
+    QUARTZ_COLOR_F bgDisabledFaded;      // background-disabled-faded
+    QUARTZ_COLOR_F bgPrimary;            // background-primary
+    QUARTZ_COLOR_F bgPrimaryFaded;       // background-primary-faded
+    QUARTZ_COLOR_F bgPrimaryHighlighted; // background-primary-highlighted
+    QUARTZ_COLOR_F bgCritical;           // background-critical
+    QUARTZ_COLOR_F bgCriticalFaded;      // background-critical-faded
+    QUARTZ_COLOR_F bgCriticalHighlighted;
+    QUARTZ_COLOR_F bgPositive;
+    QUARTZ_COLOR_F bgPositiveFaded;
+    QUARTZ_COLOR_F bgWarning;
+    QUARTZ_COLOR_F bgWarningFaded;
+    QUARTZ_COLOR_F borderNeutral;       // border-neutral
+    QUARTZ_COLOR_F borderNeutralFaded;  // border-neutral-faded
+    QUARTZ_COLOR_F borderDivider;       // border-neutral-faded at 55%, the dividers
+    QUARTZ_COLOR_F borderDisabled;      // border-disabled
+    QUARTZ_COLOR_F borderPrimary;       // border-primary
+    QUARTZ_COLOR_F borderPrimaryFaded;  // border-primary-faded
+    QUARTZ_COLOR_F borderCritical;      // border-critical
+    QUARTZ_COLOR_F borderCriticalFaded; // border-critical-faded
+    QUARTZ_COLOR_F borderPositiveFaded; // border-positive-faded
+    QUARTZ_COLOR_F borderWarningFaded;  // border-warning-faded
+    QUARTZ_COLOR_F onPrimary;           // on-background-primary
+
+    // --rs-shadow-outline (cards, fields), --rs-shadow-raised (switch thumb),
+    // --rs-shadow-overlay (menus, the window).
+    CssShadow shadowOutline[2] = {};
+    CssShadow shadowRaised[2] = {};
+    CssShadow shadowOverlay[3] = {};
 
     QUARTZ_COLOR_F accent;                // --accent-color
     QUARTZ_COLOR_F accentStrong;          // --accent-strong
@@ -115,8 +173,8 @@ const Palette &LightPalette();
 const Palette &CurrentPalette();
 void SetCurrentPalette(bool light);
 
-// Body text family: the first installed of the page's `font-family` stack
-// ("Noto Sans SC", "Microsoft YaHei", "Segoe UI Variable", "Segoe UI").
+// Body text family: the first installed of the design's `font-family` stack
+// ("Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI Variable", "Segoe UI").
 const std::wstring &UiFontFamily();
 // `system-ui`: what form controls (<button>, <input>, <select>) render in unless the page
 // sets `font: inherit`; the system message font ("Microsoft YaHei UI" on Chinese Windows).
@@ -132,12 +190,26 @@ void SetLayoutScale(float scale);
 float LayoutScale();
 float CssBorder(float cssPixels = 1.0f);
 
-// Type scale (variables.css :root).
-constexpr float kFontPageTitle = 18.0f;
-constexpr float kFontSectionTitle = 15.0f;
-constexpr float kFontBody = 14.0f;
-constexpr float kFontCaption = 12.0f;
-// `body` sets no font-size, so anything that inherits it renders at 16px.
-constexpr float kFontDefault = 16.0f;
-constexpr float kLineHeightCaption = 1.6f;
+// macOS 上页面按 1:1 点布局：设计稿的 1.1 倍缩放对应 Windows 4K 150% 的窗口尺寸，
+// 在 macOS 上以系统字体和系统设置的字号直接排版，不再额外放大。
+constexpr float kPageZoom = 1.0f;
+
+// Type scale ([data-rs-theme] overrides of the design reference).
+// 字号与 macOS 系统设置保持一致：标题 20 / 正文与侧栏 13 / 次要说明 11（单位 pt）。
+constexpr float kFontPageTitle = 20.0f;
+constexpr float kFontSectionTitle = 13.0f;
+constexpr float kFontBody = 13.0f;
+constexpr float kFontCaption = 11.0f;
+constexpr float kFontDefault = 13.0f;
+constexpr float kLineHeightPageTitle = 24.0f / 20.0f;
+constexpr float kLineHeightSectionTitle = 19.0f / 13.0f;
+constexpr float kLineHeightBody = 18.0f / 13.0f;
+constexpr float kLineHeightCaption = 16.0f / 11.0f;
+
+// 系统字体使用 macOS 的标准字重：Regular / Medium / Semibold。
+constexpr CORETEXT_FONT_WEIGHT kWeightRegular = CORETEXT_FONT_WEIGHT_NORMAL;
+constexpr CORETEXT_FONT_WEIGHT kWeightMedium = CORETEXT_FONT_WEIGHT_MEDIUM;
+constexpr CORETEXT_FONT_WEIGHT kWeightBold = CORETEXT_FONT_WEIGHT_SEMI_BOLD;
+constexpr CORETEXT_FONT_WEIGHT kWeightCss500 = CORETEXT_FONT_WEIGHT_MEDIUM;
+CORETEXT_FONT_WEIGHT DesignWeight(CORETEXT_FONT_WEIGHT weight);
 } // namespace native_settings

@@ -2248,7 +2248,7 @@ void TextService::_RunServerCandidateKey(PendingKeyRequest &request)
         punctuation.prefetchedText = reply.text;
         _RunPunctuationCommit(punctuation);
     }
-    else if (reply.msgType == FanyImeReplyType::Normal)
+    else if (reply.msgType == FanyImeReplyType::Normal || reply.msgType == FanyImeReplyType::NormalVerbatim)
     {
         if (wch == 0)
         {

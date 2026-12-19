@@ -92,6 +92,8 @@ std::string HttpGet(const std::string &url)
 // `.about-link-row`: min-height 66px with a hairline under every row but the last.
 class AboutRow : public msimeui::Panel
 {
+    static constexpr float kRowPaddingY = 12.0f;
+
   public:
     AboutRow(VisualPtr left, VisualPtr right, bool last) : left_(std::move(left)), right_(std::move(right)), last_(last)
     {
@@ -112,7 +114,8 @@ class AboutRow : public msimeui::Panel
         leftSize_ = left_->MeasureInLayout(
             {std::max(availableSize.width - (right_ ? rightSize_.width + 20.0f : 0.0f), 0.0f), availableSize.height});
         const float border = last_ ? 0.0f : CssBorder();
-        return {availableSize.width, std::max(66.0f, std::max(leftSize_.height, rightSize_.height) + border)};
+        const float content = std::max(leftSize_.height, rightSize_.height) + kRowPaddingY * 2.0f;
+        return {availableSize.width, std::max(66.0f, content + border)};
     }
 
     void Arrange(const RectF &finalRect) override
@@ -131,7 +134,16 @@ class AboutRow : public msimeui::Panel
     void Render(msimeui::DeviceResources &dr) override
     {
         if (title_)
-            title_->SetColor(hovered_ ? CurrentPalette().accentStrong : CurrentPalette().text);
+        {
+            const QUARTZ_COLOR_F color = hovered_ ? CurrentPalette().accentStrong : CurrentPalette().text;
+            if (!titleColorSet_ || color.r != titleColor_.r || color.g != titleColor_.g || color.b != titleColor_.b ||
+                color.a != titleColor_.a)
+            {
+                titleColor_ = color;
+                titleColorSet_ = true;
+                title_->SetColor(color);
+            }
+        }
         left_->Render(dr);
         if (right_)
             right_->Render(dr);
@@ -198,6 +210,8 @@ class AboutRow : public msimeui::Panel
     std::shared_ptr<Label> title_;
     bool hovered_ = false;
     bool pressed_ = false;
+    QUARTZ_COLOR_F titleColor_ = {};
+    bool titleColorSet_ = false;
 };
 
 // `.about-mark`: 52px tile with the 32px logo.
@@ -215,8 +229,9 @@ class AboutMark : public msimeui::Visual
     void Render(msimeui::DeviceResources &dr) override
     {
         const Palette &p = CurrentPalette();
-        FillRounded(dr, bounds_, 11.0f, p.surfaceSunken);
-        StrokeRounded(dr, bounds_, 11.0f, p.border, 1.0f);
+        // <View borderRadius="large" border borderColor="neutral-faded" backgroundColor="neutral-faded">
+        FillRounded(dr, bounds_, 8.0f, Over(p.bgNeutralFaded, p.bgElevationBase));
+        StrokeRounded(dr, bounds_, 8.0f, p.borderNeutralFaded, 1.0f);
         logo_.Arrange({bounds_.x + 10.0f, bounds_.y + 10.0f, 32.0f, 32.0f});
         logo_.Render(dr);
     }
@@ -240,6 +255,11 @@ CssButton::Style DialogButtonStyle(bool primary)
 struct AboutState
 {
     std::shared_ptr<CssButton> check;
+    // 后台已下载好安装包时出现在「自动下载更新」一行的「立即安装」。只有正式版才有。
+    std::shared_ptr<CssButton> install;
+    // 每秒读一次后台进度。放在这里是为了让它跟页面同生共死：页面根节点（OwnerBox）持有
+    // AboutState，页面销毁时定时器随之析构并 KillTimer。
+    std::unique_ptr<UiTimer> progressTimer;
     std::shared_ptr<Label> status;
     std::shared_ptr<Hideable> statusBox;
 };
@@ -249,9 +269,27 @@ inline void FinishUpdateDownload(const std::shared_ptr<AboutState> &state, const
 {
     state->check->SetDisabled(false);
     state->check->SetText(L"检查更新");
+    if (state->install)
+        state->install->SetDisabled(false);
     state->status->SetText(message);
     state->status->SetRole(ok ? TextRole::Accent : TextRole::Danger);
     state->statusBox->SetVisible(true);
+}
+
+// 当前构建的版本号，按 update_channel 的规则解析。和 Server 判断「比本机新」用的是同一套。
+bool CurrentChannelVersion(update_channel::Version &current)
+{
+    return update_channel::Parse(MSIME_PRODUCT_VERSION, current) && current.valid;
+}
+
+// 进度文件里的版本是否真比本机新。装完新版本后 Server 要等下一轮轮询才会把进度收回
+// Idle，这段时间里不能再显示「等待安装」。
+bool IsNewerThanCurrent(const std::string &version)
+{
+    update_channel::Version current;
+    update_channel::Version recorded;
+    return CurrentChannelVersion(current) && update_channel::Parse(version, recorded) && recorded.valid &&
+           recorded.kind == current.kind && update_channel::Compare(recorded, current) > 0;
 }
 
 // 下载结束后恢复按钮并给出结果。成功时先用清单摘要重新核对一遍磁盘上的文件，
@@ -534,10 +572,11 @@ VisualPtr BuildAboutPage(PageContext &context)
 
     // .about-hero: mark, then eyebrow / title / text, gap 20px. The eyebrow is uppercased.
     auto heroRow = std::make_shared<Row>(20.0f);
+    heroRow->SetAlign(Row::Align::Center);
     heroRow->Add(std::make_shared<AboutMark>());
     heroRow->Add(MakeDocumentHero(L"msime-macos", L"水杉", L"为现代 macOS 桌面体验打造的开放中文输入法。"),
                  1.0f);
-    page.AddRaw(std::make_shared<PaddedSection>(heroRow, Thickness{28.0f, 26.0f, 28.0f, 26.0f}));
+    page.AddRaw(std::make_shared<PaddedSection>(heroRow, Thickness{24.0f, 20.0f, 24.0f, 20.0f}));
 
     // .about-links: no vertical padding, rows of 66px.
     auto state = std::make_shared<AboutState>();
@@ -545,24 +584,19 @@ VisualPtr BuildAboutPage(PageContext &context)
     {
         auto left = std::make_shared<Column>(0.0f);
         left->Add(MakeLabel(L"当前版本", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary));
-        auto version = MakeLabel(Widen(kShownVersion), DocStyle(12.0f), TextRole::Muted);
-        version->SetMargin({0.0f, 5.0f, 0.0f, 0.0f});
+        auto version = MakeLabel(Widen(kShownVersion), CaptionStyle(), TextRole::Muted);
+        version->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
         left->Add(version);
-        state->status = MakeLabel(L"", DocStyle(11.0f), TextRole::Muted);
+        state->status = MakeLabel(L"", CaptionStyle(), TextRole::Muted);
         state->status->SetMinHeight(16.0f);
         state->statusBox = std::make_shared<Hideable>(state->status, false);
-        state->statusBox->SetMargin({0.0f, 3.0f, 0.0f, 0.0f});
+        state->statusBox->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
         left->Add(state->statusBox);
-        // .about-update-button: padding 7px 13px, fully rounded, 12px; border-strong on
-        // hover and pressed down 1px, like .default-ime-button.
+        // <Button variant="outline" rounded size="small">
         CssButton::Style style;
-        style.paddingX = 13.0f;
-        style.paddingY = 7.0f;
-        style.radius = 99.0f;
-        style.fontSize = 12.0f;
+        style.compact = true;
+        style.rounded = true;
         style.transitionMs = 150.0;
-        style.pressShift = true;
-        style.disabledOpacity = 0.65f;
         state->check = std::make_shared<CssButton>(L"检查更新", style);
         PageContext *ctx = &context;
         std::weak_ptr<AboutState> weak = state;
@@ -579,24 +613,57 @@ VisualPtr BuildAboutPage(PageContext &context)
         auto left = std::make_shared<Column>(0.0f);
         left->Add(MakeLabel(L"自动下载更新", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary));
         auto detail =
-            MakeLabel(L"发现新版本时由输入法后台下载并校验，下载完成后询问是否安装", DocStyle(12.0f), TextRole::Muted);
-        detail->SetMargin({0.0f, 5.0f, 0.0f, 0.0f});
+            MakeLabel(L"发现新版本时由输入法后台下载并校验，下载完成后在这里提示安装，不会弹窗打扰", CaptionStyle(), TextRole::Muted);
+        detail->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
         left->Add(detail);
         // 后台进度：Server 每收到一块数据就更新一次 progress.txt，这里定时读。
         // 页面不显示时定时器也会继续跑，但只读一个小文件，不值得为它做启停。
-        auto progressLabel = MakeLabel(L"", DocStyle(11.0f), TextRole::Muted);
+        auto progressLabel = MakeLabel(L"", CaptionStyle(), TextRole::Muted);
         auto progressBox = std::make_shared<Hideable>(progressLabel, false);
         progressBox->SetMargin({0.0f, 3.0f, 0.0f, 0.0f});
         left->Add(progressBox);
+        // 下载好之后的「立即安装」。走和「检查更新」同一条路：重新取清单拿摘要，发现
+        // 数据目录里已有这一版就直接核对、拉起安装程序，不会再下一遍。清单在这期间换成
+        // 了更新的版本时，它会去下那个更新的版本，这正是想要的结果。
+        CssButton::Style installStyle;
+        installStyle.look = CssButton::Look::Accent;
+        // 比「检查更新」小一号：它挂在说明文字下面，是行内的次级动作。
+        installStyle.compact = true;
+        installStyle.rounded = true;
+        installStyle.transitionMs = 150.0;
+        state->install = std::make_shared<CssButton>(L"立即安装", installStyle);
+        {
+            PageContext *ctx = &context;
+            std::weak_ptr<AboutState> weakState = state;
+            state->install->SetOnClick([ctx, weakState]() {
+                const std::shared_ptr<AboutState> locked = weakState.lock();
+                if (locked && !locked->install->IsDisabled())
+                    DownloadUpdate(*ctx, locked);
+            });
+        }
+        auto installBox = std::make_shared<Hideable>(state->install, false);
+        installBox->SetMargin({0.0f, 6.0f, 0.0f, 0.0f});
+        auto installRow = std::make_shared<Row>(0.0f);
+        installRow->Add(installBox);
+        left->Add(installRow);
         // 只持有弱引用：timer 每跑一次就拿一次标签，页面没了就不再碰它，也不会拖住页面。
         std::weak_ptr<Label> weakLabel = progressLabel;
         std::weak_ptr<Hideable> weakBox = progressBox;
-        const auto refresh = [weakLabel, weakBox]() {
+        std::weak_ptr<Hideable> weakInstallBox = installBox;
+        SettingsModel *model = &context.model;
+        const auto refresh = [model, weakLabel, weakBox, weakInstallBox]() {
             const std::shared_ptr<Label> label = weakLabel.lock();
             const std::shared_ptr<Hideable> box = weakBox.lock();
-            if (!label || !box)
+            const std::shared_ptr<Hideable> install = weakInstallBox.lock();
+            if (!label || !box || !install)
                 return false;
-            const update_channel::DownloadProgress progress = update_channel::ReadProgress();
+            update_channel::DownloadProgress progress = update_channel::ReadProgress();
+            if (progress.state != update_channel::DownloadProgress::State::Idle &&
+                !IsNewerThanCurrent(progress.version))
+                progress.state = update_channel::DownloadProgress::State::Idle;
+            if (!model->GetBool("appearance.auto_download_update", false))
+                progress.state = update_channel::DownloadProgress::State::Idle;
+            install->SetVisible(progress.state == update_channel::DownloadProgress::State::Ready);
             std::wstring text;
             TextRole role = TextRole::Muted;
             switch (progress.state)
@@ -615,7 +682,7 @@ VisualPtr BuildAboutPage(PageContext &context)
                 break;
             }
             case update_channel::DownloadProgress::State::Ready:
-                text = L"v" + Widen(progress.version) + L" 已下载并通过校验，等待安装";
+                text = L"新版本 v" + Widen(progress.version) + L" 已下载并通过校验，点击「立即安装」开始更新";
                 role = TextRole::Accent;
                 break;
             case update_channel::DownloadProgress::State::Failed:
@@ -632,16 +699,10 @@ VisualPtr BuildAboutPage(PageContext &context)
             return true;
         };
         refresh();
-        // 每秒读一次进度。tick 里只拿弱引用，页面销毁后下一次触发就自我重置，顺带 KillTimer。
-        auto timer = std::make_shared<std::unique_ptr<UiTimer>>();
-        std::weak_ptr<std::unique_ptr<UiTimer>> weakTimer = timer;
-        *timer = std::make_unique<UiTimer>(context.host.Hwnd(), 1000, [refresh, weakTimer]() {
-            if (refresh())
-                return;
-            if (const auto held = weakTimer.lock())
-                held->reset();
-        });
-        links->Add(std::make_shared<AboutRow>(left, BindToggle(context, "appearance.auto_download_update"), false));
+        state->progressTimer = std::make_unique<UiTimer>(context.host.Hwnd(), 1000, [refresh]() { refresh(); });
+        context.OnConfig([refresh]() { refresh(); });
+        links->Add(std::make_shared<AboutRow>(
+            left, BindToggle(context, "appearance.auto_download_update", [refresh](bool) { refresh(); }), false));
     }
     struct Link
     {
@@ -662,14 +723,14 @@ VisualPtr BuildAboutPage(PageContext &context)
         titleRow->SetAlign(Row::Align::End);
         titleRow->Add(title);
         if (documents[i].detail)
-            titleRow->Add(MakeLabel(documents[i].detail, DocStyle(12.0f), TextRole::Muted));
+            titleRow->Add(MakeLabel(documents[i].detail, CaptionStyle(), TextRole::Muted));
         auto arrow = MakeLabel(L"↗", DocStyle(16.0f), TextRole::Muted);
         auto row = std::make_shared<AboutRow>(titleRow, arrow, i + 1 == std::size(documents));
         const std::string url = documents[i].url;
         row->SetOnClick([openUrl, url]() { openUrl(url); }, title);
         links->Add(row);
     }
-    auto linksSection = std::make_shared<PaddedSection>(links, Thickness{24.0f, 0.0f, 24.0f, 0.0f});
+    auto linksSection = std::make_shared<PaddedSection>(links, Thickness{20.0f, 0.0f, 20.0f, 0.0f});
     page.AddRaw(linksSection);
 
     // The button's handler only holds the state weakly (the state holds the button), so

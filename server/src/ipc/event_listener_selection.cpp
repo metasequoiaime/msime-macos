@@ -328,6 +328,8 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
                 GetConfiguredChineseAsciiSpacing() && FanyImeIpc::SchemeAllowsChineseAsciiSpacing(curWordItem.scheme),
                 FirstSpellingOfText);
             Global::candidate_ui.selected_text = string_to_wstring(committed);
+            if (curWordItem.source == CandidateSource::QuickPhrase && ClientNegotiatedVerbatimCandidate(client_id))
+                Global::MsgTypeToTsf = Global::DataFromServerMsgType::NormalVerbatim;
             // 仅修改上屏文本，调频和上下文仍使用原词。回车和标点上屏不走选词路径。
             if (g_english_input_mode && GetConfiguredEnglishCommitWithSpace() &&
                 (is_space || is_digit_selection || is_direct_selection) &&

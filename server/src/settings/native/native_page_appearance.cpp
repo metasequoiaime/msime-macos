@@ -758,9 +758,8 @@ VisualPtr BuildAppearancePage(PageContext &context)
                 options.helpcode = false;
             // 翻页箭头与卷轴展开按钮由预览按皮肤清单自己决定，与候选窗同一套判定。
             const Json *external = skinpreview::FindExternalSkin(*model, skin);
-            previewBox->SetDecorated(external && external->contains("decorationTopDip") &&
-                                     (*external)["decorationTopDip"].is_number() &&
-                                     (*external)["decorationTopDip"].get<double>() > 0.0);
+            previewBox->SetDecorated(skinpreview::HasDecorationInLayout(external, horizontal));
+
             control->Set(*model, skin, light, font, options);
         });
     }
@@ -779,11 +778,6 @@ VisualPtr BuildAppearancePage(PageContext &context)
                false);
         addRow(MakeRow(L"候选窗口跟随光标", L"关闭后保持首次位置，直到候选窗口消失",
                        BindToggle(context, "appearance.candidate_window_follow_cursor")));
-        addRow(MakeRow(L"固定候选徽标", L"为手动固定的候选词显示角标，便于辨认",
-                       BindToggle(context, "appearance.candidate_fixed_badge")));
-        addRow(MakeRow(L"固定候选徽标样式", L"",
-                       BindDropdown(context, "appearance.candidate_fixed_badge_style",
-                                    Options({{"paperclip", L"回形针"}, {"pushpin", L"图钉"}, {"dot", L"圆点"}}))));
         addRow(MakeRow(L"AI 联想候选徽标样式", L"AI 联想候选词末尾的来源角标：机器人 🤖 或小鲸鱼 🐳",
                        BindDropdown(context, "appearance.candidate_ai_badge_style",
                                     Options({{"robot", L"机器人"}, {"whale", L"小鲸鱼"}}))));
@@ -802,10 +796,10 @@ VisualPtr BuildAppearancePage(PageContext &context)
         rows->Add(fallback->Panel());
 
         addRow(MakeRow(L"候选窗字号", L"",
-                       BindDropdown(context, "appearance.font_size", NumberOptions(12, 32), Dropdown::Options{true},
+                       BindDropdown(context, "appearance.font_size", NumberOptions(12, 72), Dropdown::Options{true},
                                     ValueKind::Integer)));
         addRow(MakeRow(L"候选窗预编辑字号", L"",
-                       BindDropdown(context, "appearance.candidate_window_preedit_font_size", NumberOptions(12, 32),
+                       BindDropdown(context, "appearance.candidate_window_preedit_font_size", NumberOptions(12, 72),
                                     Dropdown::Options{true}, ValueKind::Integer)));
 
         // 候选译文字体与字号：只在候选词翻译（中文或英文候选）开着时生效，关着时置灰。
@@ -814,8 +808,7 @@ VisualPtr BuildAppearancePage(PageContext &context)
             L"候选译文字体", L"候选词翻译与音标使用的字体，跟随主字体时与候选文字一致", translationFontDropdown));
         addRow(translationFontRow);
         std::vector<DropdownOption> translationSizeOptions = {{L"自动", "0"}};
-        // macOS：上限跟着上面两行的候选字号（kCandidateFontSizeMax），参考实现为 72。
-        for (auto &option : NumberOptions(8, 32))
+        for (auto &option : NumberOptions(8, 72))
             translationSizeOptions.push_back(std::move(option));
         auto translationSizeRow = std::make_shared<Dimmable>(
             MakeRow(L"候选译文字号", L"自动为候选窗字号的 78%",
@@ -830,23 +823,6 @@ VisualPtr BuildAppearancePage(PageContext &context)
                 row->SetDisabled(!enabled);
             if (auto row = weakSizeRow.lock())
                 row->SetDisabled(!enabled);
-        });
-        context.OnConfig([model, weakTranslationFont = std::weak_ptr<Dropdown>(translationFontDropdown)]() {
-            auto font = weakTranslationFont.lock();
-            if (!font)
-                return;
-            std::vector<std::wstring> fontList = StringArray(model->Find("appearance.system_fonts"));
-            if (fontList.empty())
-                fontList = DefaultFontList();
-            const std::wstring selected = Widen(model->GetString("appearance.translation_font", ""));
-            std::vector<DropdownOption> options = {{L"跟随主字体", ""}};
-            if (!selected.empty() && std::find(fontList.begin(), fontList.end(), selected) == fontList.end())
-                options.push_back({selected, Narrow(selected), false, selected});
-            for (const auto &name : fontList)
-                options.push_back({name, Narrow(name), false, name});
-            if (options.size() != font->GetOptions().size())
-                font->SetOptions(std::move(options));
-            font->SetValue(Narrow(selected));
         });
 
         // fallbackKey 非空时，这一行的 auto 跟随另一行的颜色（选中候选色 auto 时用普通候选色），
@@ -905,6 +881,7 @@ VisualPtr BuildAppearancePage(PageContext &context)
         addRow(MakeRow(L"显示选中候选底色", L"关闭后选中项不画高亮底色和侧边标记，只靠文字颜色区分",
                        BindToggle(context, "appearance.first_candidate_background")));
 
+        // 横排固定宽度时一页放几个由宽度决定，这里的数只是上限，标题跟着改。
         auto pageSizeTitle = MakeTitle(L"每页候选项数量");
         auto pageSizeTitleBlock = std::make_shared<Column>(0.0f);
         pageSizeTitleBlock->Add(pageSizeTitle);
@@ -915,17 +892,18 @@ VisualPtr BuildAppearancePage(PageContext &context)
             auto title = weakTitle.lock();
             if (!title)
                 return;
-            const bool horizontal = model->GetString("appearance.candidate_window_layout", "vertical") == "horizontal";
-            const bool fixed = model->GetBool(horizontal ? "appearance.candidate_window_fixed_width"
-                                                         : "appearance.candidate_window_fixed_height", false);
-            const std::wstring text = fixed ? L"每页候选项数量上限" : L"每页候选项数量";
+            const bool fixedWidth =
+                model->GetString("appearance.candidate_window_layout", "vertical") == "horizontal" &&
+                model->GetBool("appearance.candidate_window_fixed_width", false);
+            const std::wstring text = fixedWidth ? L"每页候选项数量上限" : L"每页候选项数量";
             if (title->GetText() != text)
                 title->SetText(text);
         });
         page.AddSection(rows);
 
         std::weak_ptr<Dropdown> weakFont = fontDropdown;
-        context.OnConfig([model, weakFont, fallback]() {
+        std::weak_ptr<Dropdown> weakTranslationFont = translationFontDropdown;
+        context.OnConfig([model, weakFont, weakTranslationFont, fallback]() {
             std::vector<std::wstring> fontList = StringArray(model->Find("appearance.system_fonts"));
             if (fontList.empty())
                 fontList = DefaultFontList();
@@ -941,6 +919,18 @@ VisualPtr BuildAppearancePage(PageContext &context)
                 for (const auto &name : fontList)
                     options.push_back(
                         {name, Narrow(name), false, name == selected && !selectedCss.empty() ? selectedCss : name});
+                if (options.size() != font->GetOptions().size())
+                    font->SetOptions(std::move(options));
+                font->SetValue(Narrow(selected));
+            }
+            if (auto font = weakTranslationFont.lock())
+            {
+                const std::wstring selected = Widen(model->GetString("appearance.translation_font", ""));
+                std::vector<DropdownOption> options = {{L"跟随主字体", ""}};
+                if (!selected.empty() && std::find(fontList.begin(), fontList.end(), selected) == fontList.end())
+                    options.push_back({selected, Narrow(selected), false, selected});
+                for (const auto &name : fontList)
+                    options.push_back({name, Narrow(name), false, name});
                 if (options.size() != font->GetOptions().size())
                     font->SetOptions(std::move(options));
                 font->SetValue(Narrow(selected));
@@ -1005,7 +995,7 @@ VisualPtr BuildAppearancePage(PageContext &context)
             false);
         rows->Add(fixedWidthRow);
 
-        auto slider = std::make_shared<ScreenFractionSlider>([host]() { return SettingsWorkArea(host->Hwnd()).width; });
+        auto slider = std::make_shared<ScreenFractionSlider>([host]() { return static_cast<int>(std::lround(SettingsWorkArea(host->Hwnd()).width)); });
         slider->SetOnCommit(
             [model](double ratio) { model->Update("appearance.candidate_window_fixed_width_ratio", ratio); });
         // 只在开了固定宽度时出现，算作「固定宽度」的一部分：与它左对齐、同一级标题，中间不加分隔线。
@@ -1023,7 +1013,7 @@ VisualPtr BuildAppearancePage(PageContext &context)
         rows->Add(fixedHeightRow);
 
         auto heightSlider =
-            std::make_shared<ScreenFractionSlider>([host]() { return SettingsWorkArea(host->Hwnd()).height; });
+            std::make_shared<ScreenFractionSlider>([host]() { return static_cast<int>(std::lround(SettingsWorkArea(host->Hwnd()).height)); });
         heightSlider->SetOnCommit(
             [model](double ratio) { model->Update("appearance.candidate_window_fixed_height_ratio", ratio); });
         // 与「窗口宽度」一样，算作「固定高度」的一部分。

@@ -3,8 +3,10 @@
 #include "settings/native/native_page_help_widgets.h"
 #include "settings/native/native_page_skin_common.h"
 #include "settings/native/native_settings_controls.h"
+#include "settings/native/native_settings_icons.h"
 #include "settings/native/native_settings_model.h"
 #include "settings/native/native_settings_pages.h"
+#include "settings/native/native_settings_search_field.h"
 #include "settings/native/native_settings_theme.h"
 
 #include "utils/common_utils.h"
@@ -16,6 +18,7 @@
 #include "msimeui/Window.h"
 
 #include "settings/mac/settings_app_mac.h"
+#include "settings/mac/settings_dialogs_mac.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -30,12 +33,15 @@ namespace native_settings
 {
 namespace
 {
-constexpr float kTitleBarHeight = 32.0f;    // --titlebar-height
-constexpr float kSidebarWidth = 200.0f;     // --sidebar-width
-constexpr float kScrollbarWidth = 8.0f;     // ::-webkit-scrollbar { width: 8px }
-constexpr float kContentMaxWidth = 900.0f;  // #content-container > div { max-width: 900px }
-constexpr float kWindowButtonWidth = 18.0f;
-constexpr float kWindowButtonGap = 2.0f;
+// The page is laid out at the design's `zoom: 1.1` (the window renders at 1.1x the monitor DPI, see
+// kPageZoom), except the title bar, which the design zooms back out to real pixels.
+constexpr float kTitleBarHeight = 32.0f / kPageZoom;    // .titlebar { height: 32px }
+constexpr float kSidebarWidth = 200.0f;                 // .sidebar { width: 200px }
+constexpr float kContentMaxWidth = 900.0f;              // .content { max-width: 900px }
+constexpr float kWindowBorder = 1.0f;                   // .window { border: 1px }
+// macOS: the traffic lights keep their real-pixel size, so layout units divide by the zoom.
+constexpr float kWindowButtonWidth = 18.0f / kPageZoom;
+constexpr float kWindowButtonGap = 2.0f / kPageZoom;
 constexpr UINT_PTR kToolTipTimer = 0x4E53;
 constexpr UINT_PTR kToastTimer = 0x4E54;
 // Next frame of an animated skin image (APNG / GIF) in a preview. msimeui::Window does not
@@ -60,19 +66,25 @@ bool SystemAnimationsEnabled()
     return enabled != FALSE;
 }
 
-msimeui::ScrollViewer::Appearance WebKitScrollbar(float reserved)
+// Reshaped ScrollArea with `scrollbarDisplay="scroll"`: an overlay bar that shows while scrolling,
+// a 3px thumb 2px from the edge (5px while hovered or dragged), 2px corners, in foreground-neutral
+// at 0.4 (0.55 hovered). The track is the thumb plus its 2px offsets.
+msimeui::ScrollViewer::Appearance OverlayScrollbar()
 {
     const Palette &p = CurrentPalette();
     msimeui::ScrollViewer::Appearance appearance;
-    appearance.reservedWidth = reserved;
-    appearance.trackWidth = kScrollbarWidth;
-    appearance.thumbWidth = kScrollbarWidth;
+    appearance.reservedWidth = 0.0f;
+    appearance.trackWidth = 9.0f;
+    appearance.thumbWidth = 3.0f;
+    appearance.thumbHoverWidth = 5.0f;
+    appearance.thumbRightInset = 2.0f;
+    appearance.thumbInset = 6.0f;
     appearance.cornerRadius = 2.0f;
     appearance.drawTrack = false;
     appearance.thumbMinLength = 24.0f;
     appearance.thumbColor = p.scrollbarThumb;
     appearance.thumbHoverColor = p.scrollbarThumbHover;
-    appearance.hoverThumbOnly = true;
+    appearance.autoHide = true;
     // Chrome's 100px notch, gliding about as long as its wheel animation.
     appearance.wheelStep = 100.0f;
     appearance.smoothScrollMs = 260.0;
@@ -101,12 +113,13 @@ const std::string &ThemedSvg(const std::wstring &relativePath, bool light)
 }
 
 // ---------------------------------------------------------------------------------
-// Custom title bar with macOS close, minimize and zoom controls.
+// Title bar: `.titlebar` with the window controls on the right.
 // ---------------------------------------------------------------------------------
 class TitleBar : public msimeui::Visual
 {
   public:
-    // Keep the buttons in the client area so the host only drags the caption.
+    // Maximize is reported as a non-client button (HTMAXBUTTON brings up Snap Layouts);
+    // its input arrives as non-client messages and the host forwards the state.
     LRESULT HitTestCaption(const PointF &point) const
     {
         if (!Contains(bounds_, point) || Contains(ButtonRect(HTMINBUTTON), point) ||
@@ -174,9 +187,18 @@ class TitleBar : public msimeui::Visual
         if (dim_.IsRunning(now) && window_)
             window_->RequestAnimationFrame();
 
+        // .titlebar-title: 12px/18px, letter-spacing 0.2px, opacity 0.92, 12px in. The title bar
+        // is not zoomed, so its real-pixel sizes are divided by the page zoom.
+        constexpr float z = kPageZoom;
         TextStyle title;
-        title.size = 13.0f;
-        DrawTextInRect(dr, L"水杉设置", title, bounds_, WithAlpha(p.text, 0.92f * dim), true);
+        title.size = 13.0f / z;
+        title.lineHeight = 18.0f / 13.0f;
+        title.letterSpacing = 0.2f / z;
+        // 设计稿 macOS 模式：红绿灯在左，标题紧跟在它们右边（文字起点距窗口左 77px）。
+        DrawTextInRect(dr, L"Settings", title,
+                       {bounds_.x - kWindowBorder + 77.0f / z, bounds_.y,
+                        std::max(0.0f, bounds_.width - 89.0f / z), bounds_.height},
+                       WithAlpha(p.fgNeutral, 0.92f * dim));
 
         for (LRESULT button : {HTMINBUTTON, HTMAXBUTTON, HTCLOSE})
             RenderButton(dr, button, dim);
@@ -198,16 +220,17 @@ class TitleBar : public msimeui::Visual
         const Palette &p = CurrentPalette();
         // [data-tooltip]::after: 10px text, padding 2px 4px, centered under the button,
         // 2px below it, sliding 2px further down as it fades in.
+        constexpr float z = kPageZoom;
         TextStyle style;
-        style.size = 10.0f;
+        style.size = 10.0f / z;
         style.lineHeight = 1.2f;
         const std::wstring text = ToolTipText(tooltip_);
-        const float width = MeasureTextWidth(text, style) + 8.0f + 2.0f;
-        const float height = 12.0f + 4.0f + 2.0f;
+        const float width = MeasureTextWidth(text, style) + 10.0f / z;
+        const float height = 18.0f / z;
         const RectF button = ButtonRect(tooltip_);
         float x = button.x + (button.width - width) * 0.5f;
         x = std::min(x, bounds_.x + bounds_.width - width - 1.0f);
-        const RectF rect = {std::round(x), button.y + button.height + 2.0f + 2.0f * t, width, height};
+        const RectF rect = {x, button.y + button.height + (2.0f + 2.0f * t) / z, width, height};
         PushOpacity(dr, t);
         FillRounded(dr, rect, 2.0f, p.tooltipBg);
         StrokeRounded(dr, rect, 2.0f, p.tooltipBorder, 1.0f);
@@ -279,7 +302,8 @@ class TitleBar : public msimeui::Visual
     RectF ButtonRect(LRESULT button) const
     {
         const float slot = button == HTCLOSE ? 0.0f : button == HTMINBUTTON ? 1.0f : 2.0f;
-        const float x = bounds_.x + 10.0f + slot * (kWindowButtonWidth + kWindowButtonGap);
+        const float x = bounds_.x - kWindowBorder + 10.0f / kPageZoom +
+                        slot * (kWindowButtonWidth + kWindowButtonGap);
         return {x, bounds_.y + (bounds_.height - kWindowButtonWidth) / 2, kWindowButtonWidth, kWindowButtonWidth};
     }
 
@@ -326,23 +350,25 @@ class TitleBar : public msimeui::Visual
     void RenderButton(msimeui::DeviceResources &dr, LRESULT button, float dim)
     {
         const RectF rect = ButtonRect(button);
+        constexpr float z = kPageZoom;
         const float x = rect.x + rect.width * 0.5f;
         const float y = rect.y + rect.height * 0.5f;
         const bool hover = IsClientButton(hot_);
         const auto color = Quartz::ColorF(button == HTCLOSE ? 0xFF5F57 : button == HTMINBUTTON ? 0xFEBC2E : 0x28C840);
         const auto fill = !active_ && !hover ? Quartz::ColorF(0x939393, dim) : color;
-        const RectF circle{x - 6, y - 6, 12, 12};
-        FillRounded(dr, circle, 6, fill);
-        StrokeRounded(dr, circle, 6, Quartz::ColorF(0, 0.12f), 0.6f);
+        const RectF circle{x - 6 / z, y - 6 / z, 12 / z, 12 / z};
+        FillRounded(dr, circle, 6 / z, fill);
+        StrokeRounded(dr, circle, 6 / z, Quartz::ColorF(0, 0.12f), 0.6f / z);
         if (!hover)
             return;
         if (pressed_ == button && hot_ == button)
-            FillRounded(dr, circle, 6, Quartz::ColorF(0, 0.2f));
+            FillRounded(dr, circle, 6 / z, Quartz::ColorF(0, 0.2f));
         auto *brush = dr.GetSolidColorBrush(Quartz::ColorF(0, 0.58f));
         if (!brush)
             return;
         auto line = [&](float x1, float y1, float x2, float y2) {
-            dr.GetRenderTarget()->DrawLine(Quartz::Point2F(x + x1, y + y1), Quartz::Point2F(x + x2, y + y2), brush, 1.25f);
+            dr.GetRenderTarget()->DrawLine(Quartz::Point2F(x + x1 / z, y + y1 / z),
+                                           Quartz::Point2F(x + x2 / z, y + y2 / z), brush, 1.25f / z);
         };
         if (button == HTCLOSE)
         {
@@ -368,19 +394,19 @@ class TitleBar : public msimeui::Visual
 // ---------------------------------------------------------------------------------
 // Sidebar: `.sidebar` with its header, items and the sliding `.active-indicator`.
 // ---------------------------------------------------------------------------------
-class Sidebar;
+class NavList;
 
 class NavItem : public msimeui::Visual
 {
   public:
-    NavItem(Sidebar *owner, size_t index, std::wstring title, std::wstring icon)
-        : owner_(owner), index_(index), icon_(std::move(icon))
+    NavItem(NavList *owner, size_t index, std::wstring title, std::string_view icon)
+        : owner_(owner), index_(index), icon_(icon)
     {
+        // 侧栏条目：13pt，与 macOS 系统设置侧栏一致。
         TextStyle style;
-        style.size = kFontDefault;
+        style.size = 13.0f;
+        style.lineHeight = 22.0f / 13.0f;
         title_.Set(std::move(title), style);
-        // margin: 2px 8px
-        SetMargin({8.0f, 2.0f, 8.0f, 2.0f});
     }
 
     void SetSelected(bool selected)
@@ -391,10 +417,13 @@ class NavItem : public msimeui::Visual
         InvalidateVisual();
     }
 
+    // .nav-item: 28px tall (2px padding around the 24px icon box), 30px apart.
+    static constexpr float kHeight = 28.0f;
+    static constexpr float kPitch = 30.0f;
+
     SizeF Measure(const SizeF &availableSize) override
     {
-        // padding 6px 12px around a 24px icon and the 16px label.
-        return {availableSize.width, std::max(24.0f, LineHeight(title_.Style())) + 12.0f};
+        return {availableSize.width, kHeight};
     }
 
     void Arrange(const RectF &finalRect) override
@@ -405,21 +434,19 @@ class NavItem : public msimeui::Visual
     void Render(msimeui::DeviceResources &dr) override
     {
         const Palette &p = CurrentPalette();
-        if (hovered_ || pressed_)
-            FillRounded(dr, bounds_, 5.0f, p.sidebarHover);
-        else if (selected_)
-            FillRounded(dr, bounds_, 5.0f, p.itemActiveHover);
+        // :hover neutral-faded, .selected neutral, radius 5px.
+        if (selected_)
+            FillRounded(dr, bounds_, 5.0f, p.bgNeutral);
+        else if (hovered_ || pressed_)
+            FillRounded(dr, bounds_, 5.0f, p.bgNeutralFaded);
 
-        // .icon: 24px box nudged down 1.5px, the 22px image centered in it.
+        // .nav-icon-box: 20x24 at 12px, the 16px icon centered and nudged down 1px; 0.9 opacity
+        // until hovered or selected.
         const bool emphasized = hovered_ || selected_;
-        const float iconX = bounds_.x + 12.0f + 1.0f;
-        const float iconY = bounds_.y + (bounds_.height - 24.0f) * 0.5f + 1.5f + 1.0f;
-        DrawSvg(dr, ThemedSvg(icon_, p.light), {iconX, iconY, 22.0f, 22.0f}, emphasized ? 1.0f : 0.9f);
+        DrawIcon(dr, icon_, {bounds_.x + 14.0f, bounds_.y + 7.0f, 16.0f, 16.0f}, p.fgNeutral, emphasized ? 1.0f : 0.9f);
 
-        const float textX = bounds_.x + 12.0f + 24.0f + 15.0f;
-        const SizeF text = title_.Measure(bounds_.width);
-        const QUARTZ_COLOR_F color = selected_ && hovered_ ? p.text : p.sidebarItem;
-        title_.Draw(dr, {textX, bounds_.y + (bounds_.height - text.height) * 0.5f}, color, bounds_.width);
+        // .nav-label at 42px, its 22px line 3px down.
+        title_.Draw(dr, {bounds_.x + 42.0f, bounds_.y + 3.0f}, p.fgNeutral, bounds_.width);
     }
 
     bool OnMouseDown(const POINT &point, WPARAM) override
@@ -444,374 +471,13 @@ class NavItem : public msimeui::Visual
     }
 
   private:
-    Sidebar *owner_ = nullptr;
+    NavList *owner_ = nullptr;
     size_t index_ = 0;
-    std::wstring icon_;
+    std::string_view icon_;
     TextLayout title_;
     bool selected_ = false;
     bool hovered_ = false;
     bool pressed_ = false;
-};
-
-// WinUI 3 control colors for the search box and its suggestions. The search box follows the
-// Fluent AutoSuggestBox rather than the form controls ported from the web page, so it takes the
-// system's token values (ControlFill*, ControlStroke*, SubtleFill*) instead of the CSS palette.
-struct FluentColors
-{
-    QUARTZ_COLOR_F fillRest;
-    QUARTZ_COLOR_F fillHover;
-    QUARTZ_COLOR_F fillFocused;
-    QUARTZ_COLOR_F stroke;
-    // The darker bottom edge that gives a text box its sunken look.
-    QUARTZ_COLOR_F strokeBottom;
-    QUARTZ_COLOR_F subtleHover;
-    QUARTZ_COLOR_F subtlePressed;
-    QUARTZ_COLOR_F glyph;
-    QUARTZ_COLOR_F flyoutFill;
-    QUARTZ_COLOR_F flyoutStroke;
-};
-
-const FluentColors &Fluent(const Palette &p)
-{
-    static const FluentColors light = {
-        Rgba(255, 255, 255, 0.70f), Rgba(249, 249, 249, 0.50f), Hex(0xFFFFFF),
-        Rgba(0, 0, 0, 0.06f),       Rgba(0, 0, 0, 0.45f),       Rgba(0, 0, 0, 0.037f),
-        Rgba(0, 0, 0, 0.024f),      Rgba(0, 0, 0, 0.62f),       Hex(0xF9F9F9),
-        Rgba(0, 0, 0, 0.06f),
-    };
-    static const FluentColors dark = {
-        Rgba(255, 255, 255, 0.06f), Rgba(255, 255, 255, 0.08f), Rgba(30, 30, 30, 0.70f),
-        Rgba(255, 255, 255, 0.07f), Rgba(255, 255, 255, 0.54f), Rgba(255, 255, 255, 0.06f),
-        Rgba(255, 255, 255, 0.04f), Rgba(255, 255, 255, 0.79f), Hex(0x2C2C2C),
-        Rgba(255, 255, 255, 0.08f),
-    };
-    return p.light ? light : dark;
-}
-
-// Segoe Fluent Icons code points.
-constexpr wchar_t kGlyphSearch[] = L"\xE721";
-constexpr wchar_t kGlyphClear[] = L"\xE894";
-
-void DrawGlyph(msimeui::DeviceResources &dr, const wchar_t *glyph, float size, const RectF &box,
-               const QUARTZ_COLOR_F &color)
-{
-    TextStyle style;
-    style.family = IconFontFamily();
-    style.size = size;
-    style.lineHeight = 1.0f;
-    DrawTextInRect(dr, glyph, style, box, color, true);
-}
-
-// A TextBox that reports the pointer coming and going: the search field draws the chrome around
-// it, and its hover look has to follow the pointer over the text too.
-class HoverTextBox : public msimeui::TextBox
-{
-  public:
-    using msimeui::TextBox::TextBox;
-
-    void SetOnHoverChanged(std::function<void(bool hovered)> handler)
-    {
-        onHoverChanged_ = std::move(handler);
-    }
-
-    void OnMouseEnter() override
-    {
-        msimeui::TextBox::OnMouseEnter();
-        if (onHoverChanged_)
-            onHoverChanged_(true);
-    }
-
-    void OnMouseLeave() override
-    {
-        msimeui::TextBox::OnMouseLeave();
-        if (onHoverChanged_)
-            onHoverChanged_(false);
-    }
-
-    // Clicking into the box keeps its suggestion flyout open.
-    bool KeepsPopupsOpenOnClick() const override
-    {
-        return true;
-    }
-
-  private:
-    std::function<void(bool hovered)> onHoverChanged_;
-};
-
-// The Fluent AutoSuggestBox field: a 4px-rounded box with the sunken bottom edge, an accent
-// underline while focused, the search glyph on the right and a clear button in front of it while
-// there is text to clear.
-class SearchField : public msimeui::Visual
-{
-  public:
-    SearchField()
-    {
-        box_ = std::make_shared<HoverTextBox>(kHeight, L"搜索设置");
-        box_->SetChromeVisible(false);
-        box_->SetFontSize(kFontBody);
-        box_->SetPlaceholderFontSize(kFontBody);
-        box_->SetOnHoverChanged([this](bool hovered) {
-            boxHovered_ = hovered;
-            InvalidateVisual();
-        });
-        box_->SetOnTextChanged([this](const std::wstring &text) {
-            InvalidateArrange();
-            if (onChanged_)
-                onChanged_(text);
-        });
-        box_->SetOnFocusChanged([this](bool focused) {
-            InvalidateArrange();
-            InvalidateVisual();
-            if (onFocusChanged_)
-                onFocusChanged_(focused);
-        });
-        box_->SetOnSubmit([this]() {
-            if (onSubmit_)
-                onSubmit_();
-        });
-        AdoptChild(box_);
-    }
-
-    void SetOnChanged(std::function<void(const std::wstring &)> handler)
-    {
-        onChanged_ = std::move(handler);
-    }
-
-    void SetOnSubmit(std::function<void()> handler)
-    {
-        onSubmit_ = std::move(handler);
-    }
-
-    void SetOnFocusChanged(std::function<void(bool focused)> handler)
-    {
-        onFocusChanged_ = std::move(handler);
-    }
-
-    std::wstring GetText() const
-    {
-        return box_->GetText();
-    }
-
-    // Clears the text and reports it, the same as the clear button.
-    void Clear()
-    {
-        box_->SetText(L"");
-        InvalidateArrange();
-        if (onChanged_)
-            onChanged_(std::wstring());
-    }
-
-    bool IsFocused() const
-    {
-        return box_->IsFocused();
-    }
-
-    void Focus()
-    {
-        if (window_)
-            window_->FocusVisual(box_.get());
-    }
-
-    SizeF Measure(const SizeF &availableSize) override
-    {
-        box_->MeasureInLayout({availableSize.width, kHeight});
-        return {availableSize.width, kHeight};
-    }
-
-    void Arrange(const RectF &finalRect) override
-    {
-        bounds_ = finalRect;
-        const float right = ClearVisible() ? ClearRect().x : GlyphRect().x;
-        box_->ArrangeInLayout(
-            {bounds_.x + kTextInset, bounds_.y, std::max(0.0f, right - bounds_.x - kTextInset), kHeight});
-    }
-
-    void Render(msimeui::DeviceResources &dr) override
-    {
-        const Palette &p = CurrentPalette();
-        const FluentColors &c = Fluent(p);
-        if (themedLight_ != (p.light ? 1 : 0))
-        {
-            themedLight_ = p.light ? 1 : 0;
-            msimeui::TextBox::Appearance appearance;
-            appearance.borderWidth = 0.0f;
-            appearance.paddingX = 0.0f;
-            appearance.paddingY = (kHeight - LineHeight(BodyStyle())) * 0.5f;
-            appearance.fontFamily = UiFontFamily();
-            appearance.text = p.text;
-            appearance.placeholder = p.textMuted;
-            appearance.selection = WithAlpha(p.accent, 0.45f);
-            box_->SetAppearance(appearance);
-        }
-
-        const bool focused = box_->IsFocused();
-        const bool hovered = boxHovered_ || selfHovered_;
-        const QUARTZ_COLOR_F fill = focused ? c.fillFocused : hovered ? c.fillHover : c.fillRest;
-        FillRounded(dr, bounds_, kRadius, fill);
-        StrokeRounded(dr, bounds_, kRadius, c.stroke, CssBorder());
-        // The bottom edge, inside the rounded outline so the corners curve up into it: one hairline
-        // at rest, a two-pixel accent bar while focused.
-        RenderBottomEdge(dr, focused ? p.accent : c.strokeBottom, focused ? CssBorder(2.0f) : CssBorder());
-
-        box_->Render(dr);
-
-        if (ClearVisible())
-        {
-            const RectF clear = ClearRect();
-            if (clearPressed_ && clearHovered_)
-                FillRounded(dr, clear, kRadius, c.subtlePressed);
-            else if (clearHovered_)
-                FillRounded(dr, clear, kRadius, c.subtleHover);
-            DrawGlyph(dr, kGlyphClear, 10.0f, clear, c.glyph);
-        }
-        DrawGlyph(dr, kGlyphSearch, 12.0f, GlyphRect(), c.glyph);
-    }
-
-    void Attach(msimeui::Window *window) override
-    {
-        msimeui::Visual::Attach(window);
-        box_->Attach(window);
-    }
-
-    msimeui::Visual *FindVisualAt(const PointF &point) override
-    {
-        if (!Contains(bounds_, point))
-            return nullptr;
-        if (box_->HitTest(point) && !(ClearVisible() && Contains(ClearRect(), point)))
-            return box_.get();
-        return this;
-    }
-
-    msimeui::Visual *FindFocusableAt(const PointF &point) override
-    {
-        if (!Contains(bounds_, point))
-            return nullptr;
-        // The clear button keeps whatever focus there is; anywhere else in the field focuses the
-        // text, like clicking the padding of an <input>.
-        if (ClearVisible() && Contains(ClearRect(), point))
-            return nullptr;
-        return box_->HitTest(point) ? box_.get() : nullptr;
-    }
-
-    msimeui::Visual *FindFirstFocusableDescendant() override
-    {
-        return box_.get();
-    }
-
-    bool OnMouseDown(const POINT &point, WPARAM) override
-    {
-        if (!window_)
-            return false;
-        const PointF dip = window_->ClientPixelsToDips(point);
-        if (ClearVisible() && Contains(ClearRect(), dip))
-        {
-            clearPressed_ = true;
-            InvalidateVisual();
-            return true;
-        }
-        Focus();
-        return true;
-    }
-
-    bool OnMouseUp(const POINT &point, WPARAM) override
-    {
-        if (!clearPressed_)
-            return false;
-        clearPressed_ = false;
-        InvalidateVisual();
-        if (window_ && ClearVisible() && Contains(ClearRect(), window_->ClientPixelsToDips(point)))
-        {
-            Clear();
-            Focus();
-        }
-        return true;
-    }
-
-    bool OnMouseMove(const POINT &point, WPARAM) override
-    {
-        const bool over = window_ && ClearVisible() && Contains(ClearRect(), window_->ClientPixelsToDips(point));
-        if (over != clearHovered_)
-        {
-            clearHovered_ = over;
-            InvalidateVisual();
-        }
-        return true;
-    }
-
-    void OnMouseEnter() override
-    {
-        selfHovered_ = true;
-        InvalidateVisual();
-    }
-
-    void OnMouseLeave() override
-    {
-        selfHovered_ = false;
-        clearHovered_ = false;
-        clearPressed_ = false;
-        InvalidateVisual();
-    }
-
-    HCURSOR GetCursor() const override
-    {
-        return LoadCursor(nullptr, clearHovered_ ? IDC_ARROW : IDC_IBEAM);
-    }
-
-    bool KeepsPopupsOpenOnClick() const override
-    {
-        return true;
-    }
-
-  private:
-    static constexpr float kHeight = 32.0f;
-    static constexpr float kRadius = 4.0f;
-    static constexpr float kTextInset = 11.0f;
-    static constexpr float kGlyphWidth = 32.0f;
-    static constexpr float kClearSize = 24.0f;
-
-    bool ClearVisible() const
-    {
-        return box_->IsFocused() && !box_->GetText().empty();
-    }
-
-    RectF GlyphRect() const
-    {
-        return {bounds_.x + bounds_.width - kGlyphWidth, bounds_.y, kGlyphWidth, bounds_.height};
-    }
-
-    RectF ClearRect() const
-    {
-        const RectF glyph = GlyphRect();
-        return {glyph.x - kClearSize + 4.0f, bounds_.y + (bounds_.height - kClearSize) * 0.5f, kClearSize, kClearSize};
-    }
-
-    void RenderBottomEdge(msimeui::DeviceResources &dr, const QUARTZ_COLOR_F &color, float thickness)
-    {
-        QuartzRenderTarget *target = dr.GetRenderTarget();
-        QuartzSolidColorBrush *brush = target ? dr.GetSolidColorBrush(color) : nullptr;
-        if (!brush)
-            return;
-        msimeui::apple::AppleRef<QuartzFactory> factory;
-        target->GetFactory(factory.GetAddressOf());
-        msimeui::apple::AppleRef<QuartzRoundedRectangleGeometry> shape;
-        if (!factory || FAILED(factory->CreateRoundedRectangleGeometry(
-                            Quartz::RoundedRect(ToD2D(bounds_), kRadius, kRadius), shape.GetAddressOf())))
-            return;
-        target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), shape.Get()), nullptr);
-        const float bottom = bounds_.y + bounds_.height;
-        target->FillRectangle(Quartz::RectF(bounds_.x, bottom - thickness, bounds_.x + bounds_.width, bottom), brush);
-        target->PopLayer();
-    }
-
-    std::shared_ptr<HoverTextBox> box_;
-    std::function<void(const std::wstring &)> onChanged_;
-    std::function<void()> onSubmit_;
-    std::function<void(bool focused)> onFocusChanged_;
-    int themedLight_ = -1;
-    bool boxHovered_ = false;
-    bool selfHovered_ = false;
-    bool clearHovered_ = false;
-    bool clearPressed_ = false;
 };
 
 // One suggestion under the search box: the page icon, the row title, and the page it is on.
@@ -820,7 +486,8 @@ class SearchField : public msimeui::Visual
 class SearchResultItem : public msimeui::Visual
 {
   public:
-    SearchResultItem(std::wstring title, std::wstring pageTitle, std::wstring icon, std::function<void()> onActivate)
+    SearchResultItem(std::wstring title, std::wstring pageTitle, std::string_view icon,
+                     std::function<void()> onActivate)
         : onActivate_(std::move(onActivate)), title_(std::move(title)), page_(std::move(pageTitle)),
           icon_(std::move(icon))
     {
@@ -876,17 +543,16 @@ class SearchResultItem : public msimeui::Visual
     void Render(msimeui::DeviceResources &dr) override
     {
         const Palette &p = CurrentPalette();
-        const FluentColors &c = Fluent(p);
+        // Like the menu items of a Select: neutral-faded under the pointer or the keyboard.
         if (pressed_ && hovered_)
-            FillRounded(dr, bounds_, 4.0f, c.subtlePressed);
+            FillRounded(dr, bounds_, 4.0f, p.bgNeutral);
         else if (hovered_ || highlighted_)
-            FillRounded(dr, bounds_, 4.0f, c.subtleHover);
+            FillRounded(dr, bounds_, 4.0f, p.bgNeutralFaded);
         if (highlighted_)
-            FillRounded(dr, {bounds_.x, bounds_.y + (bounds_.height - 16.0f) * 0.5f, 3.0f, 16.0f}, 1.5f, p.accent);
+            FillRounded(dr, {bounds_.x, bounds_.y + (bounds_.height - 16.0f) * 0.5f, 3.0f, 16.0f}, 1.5f, p.bgPrimary);
 
         const float iconX = bounds_.x + 12.0f;
-        if (!icon_.empty())
-            DrawSvg(dr, ThemedSvg(icon_, p.light), {iconX, bounds_.y + (bounds_.height - 16.0f) * 0.5f, 16.0f, 16.0f});
+        DrawIcon(dr, icon_, {iconX, bounds_.y + (bounds_.height - 16.0f) * 0.5f, 16.0f, 16.0f}, p.fgNeutral, 0.9f);
         const float textX = TextX();
         const float textWidth = TextWidth();
         // Clipped to the item: a long title is cut at the edge rather than drawn over the list.
@@ -993,7 +659,7 @@ class SearchResultItem : public msimeui::Visual
     float fittedWidth_ = -1.0f;
     std::wstring title_;
     std::wstring page_;
-    std::wstring icon_;
+    std::string_view icon_;
     bool highlighted_ = false;
     bool hovered_ = false;
     bool pressed_ = false;
@@ -1128,12 +794,12 @@ class SearchPopup : public msimeui::Popup
         const Palette &p = CurrentPalette();
         SetPadding(4.0f);
         SetPlacement(msimeui::PopupPlacement::BelowLeading);
-        SetCornerRadius(8.0f);
+        SetCornerRadius(6.0f);
         SetConstrainToViewport(true);
         SetMatchAnchorWidth(true);
         SetOffset(0.0f, 4.0f);
-        SetBackgroundFill(Fluent(p).flyoutFill);
-        SetBorderColor(p.dropdownMenuBorder);
+        SetBackgroundFill(p.bgElevationOverlay);
+        SetBorderColor(p.borderNeutralFaded);
         SetShadowEnabled(true);
         SetShadowPasses({{p.menuShadow[0].sigma, p.menuShadow[0].alpha, 0.0f, p.menuShadow[0].offsetY},
                          {p.menuShadow[1].sigma, p.menuShadow[1].alpha, 0.0f, p.menuShadow[1].offsetY}});
@@ -1271,17 +937,20 @@ class SidebarHeader : public msimeui::Visual
   public:
     SidebarHeader()
     {
+        // 侧栏品牌标题：与页面标题同用粗体，字号略小于页面标题。
         TextStyle style;
-        style.size = 19.0f;
-        style.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
-        title_.Set(L"水杉", style);
-        // padding 0 12px 12px 12px; margin-bottom 8px
-        SetMargin({0.0f, 0.0f, 0.0f, 8.0f});
+        style.size = 18.0f;
+        style.lineHeight = 1.0f;
+        style.weight = CORETEXT_FONT_WEIGHT_BOLD;
+        title_.Set(L"水杉输入法", style);
+        // .sidebar-header { margin-bottom: 6px }
+        SetMargin({0.0f, 0.0f, 0.0f, 6.0f});
     }
 
     SizeF Measure(const SizeF &availableSize) override
     {
-        return {availableSize.width, std::max(25.0f, LineHeight(title_.Style())) + 12.0f};
+        // padding 10px 14px 14px around the 30px logo.
+        return {availableSize.width, 10.0f + kLogoSize + 14.0f};
     }
 
     void Arrange(const RectF &finalRect) override
@@ -1292,20 +961,52 @@ class SidebarHeader : public msimeui::Visual
     void Render(msimeui::DeviceResources &dr) override
     {
         const Palette &p = CurrentPalette();
-        const float rowHeight = bounds_.height - 12.0f;
-        // img 25x25, radius 6px, translateY(1px)
-        const float logoY = bounds_.y + (rowHeight - 25.0f) * 0.5f + 1.0f;
-        logo_.Arrange({bounds_.x + 12.0f, logoY, 25.0f, 25.0f});
-        logo_.Render(dr);
-        // gap 6px + margin-left 3px
-        const SizeF text = title_.Measure(bounds_.width);
-        title_.Draw(dr, {bounds_.x + 12.0f + 25.0f + 6.0f + 3.0f, bounds_.y + (rowHeight - text.height) * 0.5f}, p.text,
-                    bounds_.width);
+        static const std::string logo(icons::kLogo);
+        DrawSvg(dr, logo, {bounds_.x + 14.0f, bounds_.y + 10.0f, kLogoSize, kLogoSize});
+        // gap 10px; the 18px line centered on the logo.
+        title_.Draw(dr, {bounds_.x + 14.0f + kLogoSize + 10.0f, bounds_.y + 10.0f + (kLogoSize - 18.0f) * 0.5f},
+                    p.fgNeutral, bounds_.width);
     }
 
   private:
+    static constexpr float kLogoSize = 30.0f;
+
     TextLayout title_;
-    BitmapImage logo_{AssetPath(L"msime.png"), 25.0f, 25.0f, 6.0f};
+};
+
+// .nav-group-title: 12px/18px weight 500 in neutral-faded, padding 4px 20px 2px; 2px above the
+// group's first item.
+class NavGroupTitle : public msimeui::Visual
+{
+  public:
+    explicit NavGroupTitle(std::wstring text)
+    {
+        TextStyle style;
+        style.size = 11.0f;
+        style.lineHeight = 16.0f / 11.0f;
+        style.weight = static_cast<CORETEXT_FONT_WEIGHT>(kWeightCss500);
+        text_.Set(std::move(text), style);
+    }
+
+    static constexpr float kHeight = 24.0f;
+
+    SizeF Measure(const SizeF &availableSize) override
+    {
+        return {availableSize.width, kHeight};
+    }
+
+    void Arrange(const RectF &finalRect) override
+    {
+        bounds_ = finalRect;
+    }
+
+    void Render(msimeui::DeviceResources &dr) override
+    {
+        text_.Draw(dr, {bounds_.x + 20.0f, bounds_.y + 4.0f}, CurrentPalette().fgNeutralFaded, bounds_.width);
+    }
+
+  private:
+    TextLayout text_;
 };
 
 // The search box at the top of the sidebar. Its suggestions open in a flyout over the window, in
@@ -1337,8 +1038,8 @@ class SidebarSearch : public msimeui::Panel
             const size_t index = highlighted_ >= 0 ? static_cast<size_t>(highlighted_) : 0;
             Activate(results_[std::min(index, results_.size() - 1)]);
         });
-        // margin: 2px 8px 8px, so the box lines up with the navigation items below it.
-        field_->SetMargin({8.0f, 2.0f, 8.0f, 8.0f});
+        // .sidebar-search { padding: 0 8px 8px }
+        field_->SetMargin({8.0f, 0.0f, 8.0f, 8.0f});
         tip_ = std::make_shared<SearchToolTip>();
         AddChild(field_);
     }
@@ -1442,7 +1143,7 @@ class SidebarSearch : public msimeui::Panel
         return field_ ? field_->GetText() : std::wstring();
     }
 
-    static std::wstring PageIcon(const std::string &pageId)
+    static std::string_view PageIcon(const std::string &pageId)
     {
         for (const auto &page : Pages())
         {
@@ -1609,40 +1310,28 @@ class SidebarSearch : public msimeui::Panel
     ActivateHandler onActivate_;
 };
 
-class Sidebar : public msimeui::Panel
+// .nav-list: the pages in their groups, with the sliding `.nav-indicator`. The only part of the
+// sidebar that scrolls.
+class NavList : public msimeui::Panel
 {
   public:
     using SelectHandler = std::function<void(size_t index)>;
 
-    Sidebar()
+    NavList()
     {
-        AddChild(std::make_shared<SidebarHeader>());
-        search_ = std::make_shared<SidebarSearch>([this](const SettingsIndexEntry &entry) { Activate(entry); });
-        AddChild(search_);
         const auto &pages = Pages();
+        const wchar_t *group = nullptr;
         for (size_t i = 0; i < pages.size(); ++i)
         {
+            if (!group || std::wcscmp(group, pages[i].group) != 0)
+            {
+                group = pages[i].group;
+                AddChild(std::make_shared<NavGroupTitle>(group));
+            }
             auto item = std::make_shared<NavItem>(this, i, pages[i].title, pages[i].icon);
             items_.push_back(item);
             AddChild(item);
         }
-    }
-
-    RectF SelectedBounds() const
-    {
-        return items_[selected_]->GetBounds();
-    }
-
-    SidebarSearch *Search()
-    {
-        return search_.get();
-    }
-
-    // Jumps to an arbitrary row, rather than a sidebar page: switches to the entry's page and asks
-    // the window to scroll the row into view.
-    void SetOnActivateEntry(std::function<void(const SettingsIndexEntry &entry)> handler)
-    {
-        onActivateEntry_ = std::move(handler);
     }
 
     void SetOnSelect(SelectHandler handler)
@@ -1701,34 +1390,15 @@ class Sidebar : public msimeui::Panel
         }
     }
 
-    // A search hit: switch to its page, then hand the entry to the window so it can scroll.
-    void Activate(const SettingsIndexEntry &entry)
-    {
-        if (onActivateEntry_)
-            onActivateEntry_(entry);
-    }
-
     SizeF Measure(const SizeF &availableSize) override
     {
-        // padding 12px 0; 8px of the 200px are the stable scrollbar gutter.
-        const float width = std::max(availableSize.width - kScrollbarWidth, 0.0f);
-        float height = 12.0f;
-        for (const auto &child : children_)
-            height += child->MeasureInLayout({width, availableSize.height}).height;
-        return {availableSize.width, height + 12.0f};
+        return {availableSize.width, Layout(nullptr, availableSize.width)};
     }
 
     void Arrange(const RectF &finalRect) override
     {
         bounds_ = finalRect;
-        const float width = std::max(finalRect.width - kScrollbarWidth, 0.0f);
-        float y = finalRect.y + 12.0f;
-        for (const auto &child : children_)
-        {
-            const SizeF size = child->MeasureInLayout({width, finalRect.height});
-            child->ArrangeInLayout({finalRect.x, y, width, size.height});
-            y += size.height;
-        }
+        Layout(&finalRect, finalRect.width);
         hasLayout_ = true;
         if (pendingSnap_ || !indicator_.IsRunning(msimeui::NowMs()))
         {
@@ -1752,26 +1422,58 @@ class Sidebar : public msimeui::Panel
         const float offset = indicator_.Value(now);
         if (indicator_.IsRunning(now) && window_)
             window_->RequestAnimationFrame();
-        // .active-indicator: 4x22, fully rounded, 2px left of the item's edge.
-        const RectF bar = {bounds_.x + 8.0f - 2.0f, bounds_.y + offset, 4.0f, 22.0f};
-        QuartzRenderTarget *target = dr.GetRenderTarget();
-        if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(CurrentPalette().accent))
-            target->FillRoundedRectangle(Quartz::RoundedRect(ToD2D(bar), 2.0f, 2.0f), brush);
+        // .nav-indicator: 3x16, fully rounded, primary, 6.5px in.
+        const RectF bar = {bounds_.x + 6.5f, bounds_.y + offset, 3.0f, 16.0f};
+        FillRounded(dr, bar, 1.5f, CurrentPalette().bgPrimary);
     }
 
   private:
+    // Stacks the groups: a 24px title, the items 2px below it 30px apart, 8px between groups and
+    // 5px of padding at the end. Arranges the children when `rect` is given; returns the height.
+    float Layout(const RectF *rect, float width)
+    {
+        const float x = rect ? rect->x : 0.0f;
+        const float top = rect ? rect->y : 0.0f;
+        float y = 0.0f;
+        bool firstGroup = true;
+        bool afterTitle = false;
+        for (const auto &child : children_)
+        {
+            if (dynamic_cast<NavGroupTitle *>(child.get()))
+            {
+                if (!firstGroup)
+                    y += 8.0f - (NavItem::kPitch - NavItem::kHeight);
+                firstGroup = false;
+                child->MeasureInLayout({width, NavGroupTitle::kHeight});
+                if (rect)
+                    child->ArrangeInLayout({x, top + y, width, NavGroupTitle::kHeight});
+                y += NavGroupTitle::kHeight;
+                afterTitle = true;
+                continue;
+            }
+            // .nav-item { margin: 2px 12px 2px 8px }
+            y += afterTitle ? NavItem::kPitch - NavItem::kHeight : 0.0f;
+            afterTitle = false;
+            const float itemWidth = std::max(width - 20.0f, 0.0f);
+            child->MeasureInLayout({itemWidth, NavItem::kHeight});
+            if (rect)
+                child->ArrangeInLayout({x + 8.0f, top + y, itemWidth, NavItem::kHeight});
+            y += NavItem::kPitch;
+        }
+        // The last item's trailing gap gives way to the list's 5px bottom padding.
+        return y - (NavItem::kPitch - NavItem::kHeight) + 5.0f;
+    }
+
     float TargetOffset(size_t index) const
     {
         if (index >= items_.size())
             return 0.0f;
         const RectF &item = items_[index]->GetBounds();
-        return item.y - bounds_.y + (item.height - 22.0f) * 0.5f;
+        return item.y - bounds_.y + 5.0f;
     }
 
     std::vector<std::shared_ptr<NavItem>> items_;
-    std::shared_ptr<SidebarSearch> search_;
     SelectHandler onSelect_;
-    std::function<void(const SettingsIndexEntry &entry)> onActivateEntry_;
     size_t selected_ = 0;
     msimeui::Tween indicator_{0.0f};
     bool positioned_ = false;
@@ -1789,6 +1491,90 @@ bool NavItem::OnMouseUp(const POINT &point, WPARAM)
         owner_->Activate(index_);
     return true;
 }
+
+// .sidebar: the header and the search box stay put; only the navigation list below them scrolls.
+class Sidebar : public msimeui::Panel
+{
+  public:
+    using SelectHandler = NavList::SelectHandler;
+
+    Sidebar()
+    {
+        header_ = std::make_shared<SidebarHeader>();
+        search_ = std::make_shared<SidebarSearch>([this](const SettingsIndexEntry &entry) {
+            if (onActivateEntry_)
+                onActivateEntry_(entry);
+        });
+        list_ = std::make_shared<NavList>();
+        scroll_ = std::make_shared<msimeui::ScrollViewer>(list_);
+        AddChild(header_);
+        AddChild(search_);
+        AddChild(scroll_);
+    }
+
+    SidebarSearch *Search()
+    {
+        return search_.get();
+    }
+
+    msimeui::ScrollViewer *Scroll()
+    {
+        return scroll_.get();
+    }
+
+    // Jumps to an arbitrary row, rather than a sidebar page: switches to the entry's page and asks
+    // the window to scroll the row into view.
+    void SetOnActivateEntry(std::function<void(const SettingsIndexEntry &entry)> handler)
+    {
+        onActivateEntry_ = std::move(handler);
+    }
+
+    void SetOnSelect(SelectHandler handler)
+    {
+        list_->SetOnSelect(std::move(handler));
+    }
+
+    void Select(size_t index, bool animate)
+    {
+        list_->Select(index, animate);
+    }
+
+    SizeF Measure(const SizeF &availableSize) override
+    {
+        const float fixed =
+            header_->MeasureInLayout(availableSize).height + search_->MeasureInLayout(availableSize).height;
+        scroll_->MeasureInLayout({availableSize.width, std::max(availableSize.height - fixed, 0.0f)});
+        return availableSize;
+    }
+
+    void Arrange(const RectF &finalRect) override
+    {
+        bounds_ = finalRect;
+        float y = finalRect.y;
+        for (const auto &child :
+             {std::static_pointer_cast<msimeui::Visual>(header_), std::static_pointer_cast<msimeui::Visual>(search_)})
+        {
+            const float height = child->MeasureInLayout({finalRect.width, finalRect.height}).height;
+            child->ArrangeInLayout({finalRect.x, y, finalRect.width, height});
+            y += height;
+        }
+        scroll_->ArrangeInLayout({finalRect.x, y, finalRect.width, std::max(finalRect.y + finalRect.height - y, 0.0f)});
+    }
+
+    void Render(msimeui::DeviceResources &dr) override
+    {
+        header_->Render(dr);
+        search_->Render(dr);
+        scroll_->Render(dr);
+    }
+
+  private:
+    std::shared_ptr<SidebarHeader> header_;
+    std::shared_ptr<SidebarSearch> search_;
+    std::shared_ptr<NavList> list_;
+    std::shared_ptr<msimeui::ScrollViewer> scroll_;
+    std::function<void(const SettingsIndexEntry &entry)> onActivateEntry_;
+};
 
 // ---------------------------------------------------------------------------------
 // Overlays: `.dict-toast` and `.dict-modal`.
@@ -2357,7 +2143,7 @@ class SearchHighlight : public msimeui::Visual
 class RootPanel : public msimeui::Panel
 {
   public:
-    RootPanel(std::shared_ptr<TitleBar> titleBar, std::shared_ptr<msimeui::ScrollViewer> sidebar,
+    RootPanel(std::shared_ptr<TitleBar> titleBar, std::shared_ptr<Sidebar> sidebar,
               std::shared_ptr<msimeui::ScrollViewer> content, std::shared_ptr<ModalLayer> modal,
               std::shared_ptr<ToastView> toast, std::shared_ptr<SplashView> splash,
               std::shared_ptr<SearchHighlight> highlight)
@@ -2379,28 +2165,32 @@ class RootPanel : public msimeui::Panel
 
     SizeF Measure(const SizeF &availableSize) override
     {
-        const Columns c = Split(availableSize);
-        titleBar_->MeasureInLayout({availableSize.width, kTitleBarHeight});
+        const SizeF inner = {std::max(availableSize.width - kWindowBorder * 2.0f, 0.0f),
+                             std::max(availableSize.height - kWindowBorder * 2.0f, 0.0f)};
+        const Columns c = Split(inner);
+        titleBar_->MeasureInLayout({inner.width, kTitleBarHeight});
         sidebar_->MeasureInLayout({c.sidebarWidth, c.bodyHeight});
-        content_->MeasureInLayout({c.contentWidth, c.bodyHeight - 2.0f});
-        modal_->MeasureInLayout({availableSize.width, c.bodyHeight});
-        toast_->MeasureInLayout(availableSize);
-        splash_->MeasureInLayout({availableSize.width, c.bodyHeight});
+        content_->MeasureInLayout({c.contentWidth, c.bodyHeight});
+        modal_->MeasureInLayout({inner.width, c.bodyHeight});
+        toast_->MeasureInLayout(inner);
+        splash_->MeasureInLayout({inner.width, c.bodyHeight});
         return availableSize;
     }
 
     void Arrange(const RectF &finalRect) override
     {
         bounds_ = finalRect;
-        const Columns c = Split({finalRect.width, finalRect.height});
-        titleBar_->ArrangeInLayout({finalRect.x, finalRect.y, finalRect.width, kTitleBarHeight});
-        sidebar_->ArrangeInLayout({finalRect.x, finalRect.y + kTitleBarHeight, c.sidebarWidth, c.bodyHeight});
-        // #content-container { margin-top: 2px }
-        content_->ArrangeInLayout({finalRect.x + c.sidebarWidth, finalRect.y + kTitleBarHeight + 2.0f, c.contentWidth,
-                                   std::max(c.bodyHeight - 2.0f, 0.0f)});
-        modal_->ArrangeInLayout({finalRect.x, finalRect.y + kTitleBarHeight, finalRect.width, c.bodyHeight});
-        toast_->ArrangeInLayout(finalRect);
-        splash_->ArrangeInLayout({finalRect.x, finalRect.y + kTitleBarHeight, finalRect.width, c.bodyHeight});
+        const float x = finalRect.x + kWindowBorder;
+        const float y = finalRect.y + kWindowBorder;
+        const float width = std::max(finalRect.width - kWindowBorder * 2.0f, 0.0f);
+        const float height = std::max(finalRect.height - kWindowBorder * 2.0f, 0.0f);
+        const Columns c = Split({width, height});
+        titleBar_->ArrangeInLayout({x, y, width, kTitleBarHeight});
+        sidebar_->ArrangeInLayout({x, y + kTitleBarHeight, c.sidebarWidth, c.bodyHeight});
+        content_->ArrangeInLayout({x + c.sidebarWidth, y + kTitleBarHeight, c.contentWidth, c.bodyHeight});
+        modal_->ArrangeInLayout({x, y + kTitleBarHeight, width, c.bodyHeight});
+        toast_->ArrangeInLayout({x, y, width, height});
+        splash_->ArrangeInLayout({x, y + kTitleBarHeight, width, c.bodyHeight});
     }
 
     void Render(msimeui::DeviceResources &dr) override
@@ -2422,11 +2212,13 @@ class RootPanel : public msimeui::Panel
         modal_->Render(dr);
         splash_->Render(dr);
         titleBar_->RenderOverlay(dr);
+        // .window { border: 1px solid var(--rs-color-border-neutral-faded); border-radius: 8px }
+        StrokeRounded(dr, bounds_, 8.0f, CurrentPalette().borderNeutralFaded, kWindowBorder);
     }
 
     msimeui::Visual *FindVisualAt(const PointF &point) override
     {
-        if (point.y < kTitleBarHeight)
+        if (point.y < kWindowBorder + kTitleBarHeight)
             return titleBar_->FindVisualAt(point);
         if (msimeui::Visual *hit = splash_->FindVisualAt(point))
             return hit;
@@ -2446,7 +2238,7 @@ class RootPanel : public msimeui::Panel
         if (splash_->Visible())
             return nullptr;
         if (modal_->IsOpen())
-            return point.y >= kTitleBarHeight ? modal_->FindFocusableAt(point) : nullptr;
+            return point.y >= kWindowBorder + kTitleBarHeight ? modal_->FindFocusableAt(point) : nullptr;
         if (msimeui::Visual *hit = sidebar_->FindFocusableAt(point))
             return hit;
         return content_->FindFocusableAt(point);
@@ -2462,14 +2254,13 @@ class RootPanel : public msimeui::Panel
 
     static Columns Split(const SizeF &size)
     {
-        // #sidebar-container { flex: 1 } vs #content-container { flex: 4 }, the sidebar
-        // never narrower than its 200px content.
-        const float sidebar = std::max(kSidebarWidth, std::floor(size.width / 5.0f));
+        // .sidebar is a fixed 200px; .main takes the rest.
+        const float sidebar = kSidebarWidth;
         return {sidebar, std::max(size.width - sidebar, 0.0f), std::max(size.height - kTitleBarHeight, 0.0f)};
     }
 
     std::shared_ptr<TitleBar> titleBar_;
-    std::shared_ptr<msimeui::ScrollViewer> sidebar_;
+    std::shared_ptr<Sidebar> sidebar_;
     std::shared_ptr<msimeui::ScrollViewer> content_;
     std::shared_ptr<ModalLayer> modal_;
     std::shared_ptr<ToastView> toast_;
@@ -2510,8 +2301,7 @@ class SettingsWindowImpl : public HostServices
         // Opaque, so text can use ClearType.
         window_->SetCompositionRendering(true, true);
         window_->SetTextAntialiasMode(QUARTZ_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-        // macOS：DIP 就是 point，缩放恒为 1（Retina 由 backing scale 处理）。
-        SetLayoutScale(1.0f);
+        ApplyDpi(96);
         window_->SetBackgroundColor(CurrentPalette().chromeBg);
         window_->StartCaretTimer();
         window_->GetDeviceResources().SetAnimationsEnabled(SystemAnimationsEnabled());
@@ -2519,20 +2309,19 @@ class SettingsWindowImpl : public HostServices
 
         titleBar_ = std::make_shared<TitleBar>();
         sidebar_ = std::make_shared<Sidebar>();
-        sidebarScroll_ = std::make_shared<msimeui::ScrollViewer>(sidebar_);
-        sidebarScroll_->SetAppearance(WebKitScrollbar(0.0f));
+        sidebar_->Scroll()->SetAppearance(OverlayScrollbar());
         pageHost_ = std::make_shared<msimeui::Container>();
-        // #content-container: padding 12px 24px 12px 16px around the 900px column.
+        // .content: max-width 900px, padding 12px 24px 24px 16px. The last card's 12px gap
+        // already sits below it, so the bottom padding adds the other 12.
         auto column = std::make_shared<CenteredColumn>(pageHost_, kContentMaxWidth);
         column->SetPadding({16.0f, 12.0f, 24.0f, 12.0f});
         contentScroll_ = std::make_shared<msimeui::ScrollViewer>(column);
-        contentScroll_->SetAppearance(WebKitScrollbar(kScrollbarWidth));
+        contentScroll_->SetAppearance(OverlayScrollbar());
         modal_ = std::make_shared<ModalLayer>();
         toast_ = std::make_shared<ToastView>();
         splash_ = std::make_shared<SplashView>();
         highlight_ = std::make_shared<SearchHighlight>();
-        root_ =
-            std::make_shared<RootPanel>(titleBar_, sidebarScroll_, contentScroll_, modal_, toast_, splash_, highlight_);
+        root_ = std::make_shared<RootPanel>(titleBar_, sidebar_, contentScroll_, modal_, toast_, splash_, highlight_);
 
         sidebar_->SetOnSelect([this](size_t index) { ShowPageIndex(index, false); });
         sidebar_->SetOnActivateEntry([this](const SettingsIndexEntry &entry) { ActivateSearchEntry(entry); });
@@ -2572,6 +2361,32 @@ class SettingsWindowImpl : public HostServices
     msimeui::Window *Window() const override
     {
         return window_.get();
+    }
+
+    PickedFiles PickFiles(const std::wstring &title, const wchar_t *, const wchar_t *filterPattern) override
+    {
+        std::vector<std::string> extensions;
+        if (filterPattern)
+        {
+            std::wstring pattern(filterPattern);
+            size_t start = 0;
+            while (start <= pattern.size())
+            {
+                const size_t end = pattern.find(L';', start);
+                const std::wstring part =
+                    pattern.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+                const size_t dot = part.rfind(L'.');
+                if (dot != std::wstring::npos && dot + 1 < part.size())
+                    extensions.push_back(Narrow(part.substr(dot + 1)));
+                if (end == std::wstring::npos)
+                    break;
+                start = end + 1;
+            }
+        }
+        PickedFiles picked;
+        for (const std::filesystem::path &path : settings_mac::PromptOpenFiles(hwnd_, title, extensions))
+            picked.paths.push_back(Widen(path.string()));
+        return picked;
     }
 
     void ShowToast(const std::wstring &message, bool success) override
@@ -2669,13 +2484,8 @@ class SettingsWindowImpl : public HostServices
     {
         (void)fromHost;
         const auto &pages = Pages();
-        if (index >= pages.size())
+        if (index >= pages.size() || index == current_)
             return;
-        if (index == current_)
-        {
-            sidebarScroll_->ScrollIntoView(sidebar_->SelectedBounds());
-            return;
-        }
         current_ = index;
         highlight_->Stop();
         window_->GetScene()->ClearPopups(true);
@@ -2689,8 +2499,6 @@ class SettingsWindowImpl : public HostServices
         contentScroll_->SetScrollOffset(0.0f);
         window_->FocusVisual(nullptr);
         window_->Relayout();
-        // 搜索和外部入口可以直接跳到侧栏可视区域以外的页面。
-        sidebarScroll_->ScrollIntoView(sidebar_->SelectedBounds());
         window_->RefreshHover();
     }
 
@@ -2834,6 +2642,15 @@ class SettingsWindowImpl : public HostServices
         window_->Invalidate();
     }
 
+    // The design is drawn at `zoom: 1.1`: the window renders at 1.1x the monitor DPI, so the CSS
+    // px of the design are the layout units throughout.
+    void ApplyDpi(UINT monitorDpi)
+    {
+        const float dpi = static_cast<float>(monitorDpi ? monitorDpi : 96) * kPageZoom;
+        window_->SetDpiOverride(dpi);
+        SetLayoutScale(dpi / 96.0f);
+    }
+
     void SetLightTheme(bool light)
     {
         if (light == CurrentPalette().light && themed_)
@@ -2841,8 +2658,8 @@ class SettingsWindowImpl : public HostServices
         themed_ = true;
         SetCurrentPalette(light);
         window_->SetBackgroundColor(CurrentPalette().chromeBg);
-        sidebarScroll_->SetAppearance(WebKitScrollbar(0.0f));
-        contentScroll_->SetAppearance(WebKitScrollbar(kScrollbarWidth));
+        sidebar_->Scroll()->SetAppearance(OverlayScrollbar());
+        contentScroll_->SetAppearance(OverlayScrollbar());
         window_->Invalidate();
     }
 
@@ -2871,9 +2688,6 @@ class SettingsWindowImpl : public HostServices
         switch (message)
         {
         case WM_ERASEBKGND:
-            // Until Direct2D has drawn a frame, fill with the theme's window color: the
-            // class brush is white, and that is what a dark window would flash first.
-            // Afterwards Direct2D covers every pixel and erasing would only flicker.
             // macOS：msimeui 的宿主视图在第一帧之前就用窗口背景色（SetBackgroundColor）填充，
             // 没有 GDI 擦除这一步。
             result = 1;
@@ -2941,7 +2755,6 @@ class SettingsWindowImpl : public HostServices
             // without having to tab through the page that happens to be open.
             if (wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) && sidebar_)
             {
-                sidebarScroll_->ScrollIntoView(sidebar_->Search()->GetBounds());
                 sidebar_->Search()->Focus();
                 result = 0;
                 return true;
@@ -2954,7 +2767,7 @@ class SettingsWindowImpl : public HostServices
             result = window_->DispatchImportedMessage(message, wParam, lParam);
             return true;
         case WM_DPICHANGED: {
-            SetLayoutScale(static_cast<float>(HIWORD(wParam)) / 96.0f);
+            ApplyDpi(HIWORD(wParam));
             // Border widths depend on the device pixel size and every page cached its
             // measurements with the old one: rebuild the pages.
             RebuildPages();
@@ -3112,7 +2925,6 @@ class SettingsWindowImpl : public HostServices
     std::unique_ptr<msimeui::Window> window_;
     std::shared_ptr<TitleBar> titleBar_;
     std::shared_ptr<Sidebar> sidebar_;
-    std::shared_ptr<msimeui::ScrollViewer> sidebarScroll_;
     std::shared_ptr<msimeui::Container> pageHost_;
     std::shared_ptr<msimeui::ScrollViewer> contentScroll_;
     std::shared_ptr<SearchHighlight> highlight_;
@@ -3183,6 +2995,11 @@ void SettingsWindow::SetLaunchAnimation(bool enabled)
 void SettingsWindow::ShowPage(const std::string &pageId)
 {
     impl_->ShowPage(pageId);
+}
+
+void SettingsWindow::ShowToast(const std::wstring &message, bool success)
+{
+    impl_->ShowToast(message, success);
 }
 
 void SettingsWindow::ResetTransientState()

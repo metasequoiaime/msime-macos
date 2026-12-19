@@ -281,6 +281,13 @@ class ScrollViewer : public Visual
         float wheelStep = 72.0f;
         // Wheel scrolling glides there over this time; 0 jumps.
         double smoothScrollMs = 0.0;
+        // Overlay-style bar: the thumb only shows while the user scrolls (wheel or drag) or the
+        // pointer is on the track, and fades out `autoHideDelayMs` after that ends.
+        bool autoHide = false;
+        double autoHideDelayMs = 1000.0;
+        double autoHideFadeMs = 150.0;
+        // Thumb width while the track is hovered or the thumb dragged; 0 keeps thumbWidth.
+        float thumbHoverWidth = 0.0f;
     };
 
     explicit ScrollViewer(std::shared_ptr<Visual> content);
@@ -318,6 +325,9 @@ class ScrollViewer : public Visual
     RectF GetScrollbarThumbRect() const;
     bool HasVerticalScrollbar() const;
     void UpdateContentLayout();
+    // autoHide: marks user scrolling, and the thumb's opacity at `now` (1 when not auto-hiding).
+    void NoteUserScroll();
+    float AutoHideOpacity(double now);
 
     std::shared_ptr<Visual> content_;
     Appearance appearance_{};
@@ -333,6 +343,8 @@ class ScrollViewer : public Visual
     bool scrollbarDragging_ = false;
     // Where along the thumb the pointer holds it while dragging.
     float scrollbarGrip_ = 0.0f;
+    // autoHide: when the user last scrolled; negative while never.
+    double lastUserScrollMs_ = -1.0e9;
 };
 
 class Grid : public Visual
@@ -438,9 +450,15 @@ class ShadowCache
     // nothing could be drawn (no device context behind `target`).
     bool Render(QuartzRenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes, size_t count,
                 float scale = 1.0f, float opacity = 1.0f);
+    // The same shadow painted in `color` instead of black (CSS `box-shadow` with a light
+    // color, e.g. a glow); the passes' alpha still scales it.
+    bool Render(QuartzRenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes, size_t count,
+                const QUARTZ_COLOR_F &color, float scale = 1.0f, float opacity = 1.0f);
     void Reset();
 
   private:
+    bool RenderImpl(QuartzRenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes,
+                    size_t count, const QUARTZ_COLOR_F *color, float scale, float opacity);
     // What the bitmap can be drawn on: the Quartz device behind a device context (a
     // drawing surface hands out a new context every frame), else the render target itself.
     msimeui::apple::AppleRef<IUnknown> owner_;
@@ -452,6 +470,7 @@ class ShadowCache
     float opacity_ = 0.0f;
     float dpiX_ = 0.0f;
     float dpiY_ = 0.0f;
+    QUARTZ_COLOR_F color_ = {};
     std::vector<ShadowPass> passes_;
 };
 
@@ -459,15 +478,24 @@ class ShadowCache
 // (image pixels, like the numbers of `border-image-slice`) and drawn into borders `width` wide
 // (DIPs, like `border-image-width`): corners scale from slice to width, edges stretch along
 // their length, the middle stretches both ways and is drawn only with `fill`.
+// 同 CSS border-image-repeat。Stretch 拉伸填满；Repeat 按源图原尺寸平铺、末尾截断；
+// Round 平铺并等比缩放到整数块，边缘不截断；Space 按源图原尺寸平铺，剩余空间均分成块间空隙
+// （放不下两块时退回 Stretch）。
+enum class NineSliceRepeat
+{
+    Stretch,
+    Repeat,
+    Round,
+    Space,
+};
+
 struct NineSlice
 {
     Thickness slice;
     Thickness width;
     bool fill = true;
-    // 同 CSS border-image-repeat：repeatX 让上、中、下三段沿横向平铺（按源图原尺寸），
-    // repeatY 让左、中、右三段沿纵向平铺；false 为拉伸。四角永远不平铺。
-    bool repeatX = false;
-    bool repeatY = false;
+    NineSliceRepeat repeatX = NineSliceRepeat::Stretch;
+    NineSliceRepeat repeatY = NineSliceRepeat::Stretch;
 };
 
 // Draws `bitmap` nine-sliced into `destination` (DIPs). Bitmap sizes are read in DIPs at 96 DPI,

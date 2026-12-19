@@ -257,8 +257,6 @@ std::string BuildCurrentCandidatePage()
         GetConfiguredWubiCodeHint(), IsUiLessMode(), IsCandidateSubPageActive(), radical_mode, translation_page};
 
     // 组页时读一次徽标配置，循环内不再逐条查
-    const bool show_fixed_badge = GetConfiguredCandidateFixedBadge();
-    const std::string fixed_badge_style = GetConfiguredCandidateFixedBadgeStyle();
     // AI 联想候选的来源徽标随配置切换（🤖 / 🐳），同样每次组页解析一次。
     const std::string ai_badge = AiSuggestionBadge(GetConfiguredCandidateAiBadgeStyle());
     const bool show_sentence_source_badge = GetConfiguredAssocSentenceSourceBadge();
@@ -356,7 +354,6 @@ std::string BuildCurrentCandidatePage()
                 view.badge = collocation_badge;
         }
         view.fixed_position = item.fixed_position > 0;
-        ApplyFixedPositionBadge(view, show_fixed_badge, fixed_badge_style);
         std::string raw_translation;
         bool dictionary_translation = false;
         EnglishIme::TranslationQuery translation_query;
@@ -600,6 +597,8 @@ FanyImeIpc::EnglishPlacement CurrentEnglishPlacement(const std::vector<WordItem>
     // 每页候选数没有英文时也要给：混输 emoji 的首个靠它放到首页末位。
     placement.page_size = static_cast<size_t>(EnglishSlotMaximum()) + 1;
     placement.first_page_count = static_cast<size_t>(GetConfiguredEnglishMixedInputFirstPageCount());
+    placement.ai_position =
+        AiAssistant::ParseCandidatePosition(GetConfiguredAiAssistant().candidate_position);
     // 没有英文候选就用不上，省掉一次用户库查询。
     if (!g_inputSession || std::none_of(items.begin(), items.end(), [](const WordItem &item) {
             return item.source == CandidateSource::EnglishDictionary;

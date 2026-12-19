@@ -2,6 +2,7 @@
 
 #include "engine/core/word_item.h"
 #include "engine/local_modes/date_time_query.h"
+#include "ai/ai_candidate_position.h"
 #include "ordinary_slot_placement_policy.h"
 
 #include <algorithm>
@@ -121,6 +122,7 @@ struct EnglishPlacement
     std::string input;
     size_t page_size = 0;
     size_t first_page_count = 1;
+    AiAssistant::CandidatePosition ai_position = AiAssistant::CandidatePosition::Second;
 };
 
 inline bool IsExactEnglishMatch(const WordItem &item, const EnglishPlacement &placement)
@@ -233,6 +235,8 @@ inline void NormalizeMixedCandidateOrder(std::vector<WordItem> &items, size_t lo
         }
     }
 
+    const bool ai_at_page_end =
+        ai_candidate && english_placement.ai_position == AiAssistant::CandidatePosition::PageEnd;
     items = std::move(local_candidates);
     // 同一底词的繁体写法（variant_rank > 0 的项跟在第一写法后面）是一组，任何插入都不落在组中间：
     // 落点在组里时挪到这一组之后。
@@ -260,8 +264,9 @@ inline void NormalizeMixedCandidateOrder(std::vector<WordItem> &items, size_t lo
             std::rotate(english_candidates.begin(), exact, exact + 1);
     }
 
-    // 没有云候选时 AI 紧跟在英文后面，它和英文前面的候选一样不该被额外的英文挤出首页。
-    const bool ai_follows_english = !cloud_candidate && ai_candidate;
+    // second 下没有云候选时 AI 紧跟在英文后面，它和英文前面的候选一样不该被额外的英文挤出首页；page_end 的 AI
+    // 留到最后再放。
+    const bool ai_follows_english = !cloud_candidate && ai_candidate && !ai_at_page_end;
     size_t slot = IndexAfterLocalCandidates(items, local_prefix_slots);
     if (!date_time_candidates.empty())
     {
@@ -273,7 +278,7 @@ inline void NormalizeMixedCandidateOrder(std::vector<WordItem> &items, size_t lo
     if (cloud_candidate)
     {
         insert_at(slot++, std::move(*cloud_candidate));
-        if (ai_candidate)
+        if (ai_candidate && !ai_at_page_end)
             insert_at(slot++, std::move(*ai_candidate));
     }
     std::optional<size_t> english_index;
@@ -283,7 +288,7 @@ inline void NormalizeMixedCandidateOrder(std::vector<WordItem> &items, size_t lo
         insert_at(slot++, std::move(english_candidates.front()));
         english_candidates.erase(english_candidates.begin());
     }
-    if (!cloud_candidate && ai_candidate)
+    if (ai_follows_english)
         insert_at(slot++, std::move(*ai_candidate));
 
     // 首个 emoji 是查询里最匹配的，占首页末位；每页不足两个时没有可让的位置，和其余 emoji 一起排末尾。
@@ -380,6 +385,13 @@ inline void NormalizeMixedCandidateOrder(std::vector<WordItem> &items, size_t lo
         insert_at(static_cast<size_t>(candidate.fixed_position - 1), std::move(candidate));
 
     PlaceInOrdinarySlots(items, std::move(last_placed_group), page_size);
+    if (ai_at_page_end)
+    {
+        PlaceAtFirstPageEnd(items, std::move(*ai_candidate), page_size, [&](const WordItem &item) {
+            return item.source == CandidateSource::CloudSuggestion || item.source == CandidateSource::DateTime ||
+                   IsExactEnglishMatch(item, english_placement);
+        });
+    }
     // 其余符号在首个符号之后追加：首个符号没有普通位置可占、排到末尾时，再归一化取到的首个符号还是它。
     for (auto &candidate : symbol_candidates)
         items.push_back(std::move(candidate));

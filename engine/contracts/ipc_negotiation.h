@@ -31,9 +31,35 @@ constexpr std::uint32_t CaretStateIndicator = 1u << 5;
 constexpr std::uint32_t TrilingualCycle = 1u << 6;
 constexpr std::uint32_t InputStateShortcuts = 1u << 7;
 constexpr std::uint32_t TemporaryJapaneseLongVowel = 1u << 8;
+// Optional: the client handles the CancelComposition worker opcode (drop the current composition
+// without committing, as Esc does). The Server only clears its own composition for a shortcut it
+// caught itself -- the DR Dict preedit lookup -- when the client advertised this bit, so an older
+// DLL that would ignore the opcode never ends up holding a composition the Server already forgot.
+constexpr std::uint32_t ServerCompositionCancel = 1u << 9;
+// Optional: the client reports its focused TSF document with the Main
+// FocusFieldState event. The Server uses a positive report as the editability
+// and field identity of that client's input target (voice input), instead of
+// relying only on UI Automation. A client must not send the event unless the
+// Server acknowledged this bit: an older Server drops the connection on it.
+constexpr std::uint32_t FocusFieldAttestation = 1u << 10;
+// Optional: plain voice insert packets carry IDs acknowledged by the TSF edit session.
+constexpr std::uint32_t VoiceInsertReceipt = 1u << 11;
+constexpr std::uint32_t JapaneseCandidateKeys = 1u << 13;
+constexpr std::uint32_t JapaneseScriptKeys = 1u << 14;
 constexpr std::uint32_t JapaneseModeShortcut = 1u << 15;
+constexpr std::uint32_t ReverseTemporaryInput = 1u << 16;
+constexpr std::uint32_t JapaneseStandaloneMarks = 1u << 17;
 constexpr std::uint32_t JapaneseKanaLayout = 1u << 18;
 constexpr std::uint32_t JapaneseUnitEditing = 1u << 19;
+// Optional: the client assembles CommitLongText reply frames
+// (long_commit_text.h). Without it a commit text longer than one reply is
+// answered with OutofRange, because an older DLL treats an unknown reply type
+// as a transport fault.
+constexpr std::uint32_t LongCommitText = 1u << 20;
+// Optional: the client understands FanyImeReplyType::NormalVerbatim and keeps
+// user-authored candidate text (quick phrases) out of character-width
+// conversion. Without it the Server keeps sending Normal.
+constexpr std::uint32_t VerbatimCandidate = 1u << 21;
 constexpr bool IsJapaneseModeShortcut(std::uint32_t key, std::uint32_t modifiers)
 {
     return key == 'R' && (modifiers & 7u) == 3u;

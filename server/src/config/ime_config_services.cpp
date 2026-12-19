@@ -1,6 +1,7 @@
 // 在线服务配置：语音输入（识别与润色的提供商、凭证槽位、热键）、AI 助手、翻译服务（腾讯 TMT、自定义翻译、小牛翻译）
 // 和这些服务共用的网络代理。
 #include "config/ime_config_internal.h"
+#include "ai/ai_candidate_position.h"
 #include <algorithm>
 #include <cctype>
 #include <mutex>
@@ -607,6 +608,8 @@ static bool ApplyAiAssistantString(const std::string &key, const std::string &va
     }
     if (key == "thinking" && !VoiceInput::IsValidThinkingLevel(value))
         return false;
+    if (key == "candidate_position" && !AiAssistant::IsValidCandidatePositionSetting(value))
+        return false;
     if (key == "json_mode" && !ChatCompletions::IsValidJsonMode(value))
         return false;
     if (key == "provider")
@@ -717,6 +720,8 @@ static bool ApplyAiAssistantString(const std::string &key, const std::string &va
         target = &g_ai_assistant.thinking;
     else if (key == "json_mode")
         target = &g_ai_assistant.json_mode;
+    else if (key == "candidate_position")
+        target = &g_ai_assistant.candidate_position;
     else if (key == "prompt_custom_1")
         target = &g_ai_assistant.prompt_custom_1;
     else if (key == "prompt_custom_2")

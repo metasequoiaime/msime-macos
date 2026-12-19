@@ -614,6 +614,8 @@ class CandidateList : public Visual
         std::wstring translation;
         // Runs not listed here use the translation color.
         std::vector<TextRun> translationRuns;
+        // Pinned by the user.
+        bool pinned = false;
     };
 
     enum class Orientation
@@ -697,6 +699,10 @@ class CandidateList : public Visual
         QUARTZ_COLOR_F selectedBarColor = Quartz::ColorF(0x6B69D6);
         QUARTZ_COLOR_F labelColor = Quartz::ColorF(0xE9E8E8, 0.616f);
         QUARTZ_COLOR_F textColor = Quartz::ColorF(0xE9E8E8);
+        // Text color of pinned items. Annotation and translation keep their own. Alpha 0 = textColor.
+        QUARTZ_COLOR_F pinnedTextColor = Quartz::ColorF(0, 0.0f);
+        // Same, for the selected row. Alpha 0 = rowTextSelected, then pinnedTextColor.
+        QUARTZ_COLOR_F rowPinnedTextSelected = Quartz::ColorF(0, 0.0f);
         QUARTZ_COLOR_F annotationColor = Quartz::ColorF(0xE9E8E8);
         // Alpha 0 derives the translation color from the annotation color
         // (including the selected-row override) at 62% opacity, like the

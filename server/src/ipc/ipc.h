@@ -134,6 +134,8 @@ bool ClientNegotiatedTemporaryJapanese(uint64_t client_id);
 bool ClientNegotiatedJapaneseUnitEditing(uint64_t client_id);
 bool ClientNegotiatedJapaneseKanaLayout(uint64_t client_id);
 bool ClientNegotiatedJapaneseModeShortcut(uint64_t client_id);
+// Whether the client understands NormalVerbatim candidate replies and keeps quick phrases out of width conversion.
+bool ClientNegotiatedVerbatimCandidate(uint64_t client_id);
 struct PipeClientActivation
 {
     uint64_t client_id = 0;

@@ -351,7 +351,7 @@ BOOL CTextEditor::MoveSelectionUpDown(BOOL bUp)
     {
         pt.y = rc.top - ((rc.bottom - rc.top) / 2);
         // rc is scrolled; the first line is the one above which nothing is left.
-        const FLOAT scrollPixels = _layout.GetVerticalScroll() * static_cast<FLOAT>(GetDpiForWindow(_hwnd)) / 96.0f;
+        const FLOAT scrollPixels = _layout.GetVerticalScroll() * RenderDpi() / 96.0f;
         if (pt.y + static_cast<LONG>(scrollPixels) < 0)
             return FALSE;
     }
@@ -617,7 +617,7 @@ void CTextEditor::UpdateLayout()
         return;
     }
 
-    const FLOAT dpi = static_cast<FLOAT>(GetDpiForWindow(_hwnd));
+    const FLOAT dpi = RenderDpi();
     const LONG width = max(_rcHost.right - _rcHost.left, LONG{1});
     const LONG height = max(_rcHost.bottom - _rcHost.top, LONG{1});
     const auto layout = [&](LONG gutter) {

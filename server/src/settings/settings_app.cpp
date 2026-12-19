@@ -17,6 +17,7 @@
 #include "settings/native/native_settings_pages.h"
 #include "settings/native/native_settings_traditional.h"
 #include "platform/mac/main_thread.h"
+#include "platform/mac/screen_coords.h"
 #include "platform/mac/aux_channel.h"
 #include "settings/user_data_backup.h"
 #include "settings/sync_merge.h"
@@ -395,6 +396,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
                  {"layouts", skin.layouts},
                  {"themes", skin.themes},
                  {"decorationTopDip", skin.decorationTopDip},
+                 {"decorationLayouts", skin.decorationLayouts},
                  {"compatible", CandidateSkinCatalog::Supports(skin, skin_layout, skin_theme)}});
         }
     }
@@ -526,8 +528,10 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"sentence_neural_desktop", GetConfiguredAssocSentenceNeuralDesktop()},
             {"sentence_neural_desktop_model_status", [] {
                  const auto status = neural_model::GetModelStatus();
-                 return nlohmann::json{
-                     {"state", status.state}, {"progress", status.progress}, {"error", status.error}};
+                 return nlohmann::json{{"state", status.state},
+                                       {"progress", status.progress},
+                                       {"error", status.error},
+                                       {"updateAvailable", status.update_available}};
              }()},
             {"sentence_neural_desktop_model_url", neural_model::SourceUrl()},
             {"sentence_neural_keyboard", GetConfiguredAssocSentenceNeuralKeyboard()},
@@ -613,8 +617,6 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"candidate_skin", GetConfiguredCandidateSkin()},
             {"candidate_window_preedit_style", GetConfiguredCandidateWindowPreeditStyle()},
             {"candidate_window_preedit_shuangpin_quanpin", GetConfiguredCandidateWindowPreeditShuangpinQuanpin()},
-            {"candidate_fixed_badge", GetConfiguredCandidateFixedBadge()},
-            {"candidate_fixed_badge_style", GetConfiguredCandidateFixedBadgeStyle()},
             {"candidate_ai_badge_style", GetConfiguredCandidateAiBadgeStyle()},
             {"tsf_preedit_style", GetConfiguredTsfPreeditStyle()},
             {"tsf_preedit_shuangpin_quanpin", GetConfiguredTsfPreeditShuangpinQuanpin()},
@@ -700,6 +702,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"models", ai.models},
             {"providers", ProviderEntriesJson(ai)},
             {"candidate_limit", ai.candidate_limit},
+            {"candidate_position", ai.candidate_position},
             {"thinking", ai.thinking},
             {"json_mode", ai.json_mode},
             {"prompt", ai.prompt},
@@ -944,10 +947,6 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredCandidateWindowPreeditStyle(json::value_to<std::string>(data.at("value")));
     if (path == "appearance.candidate_window_preedit_shuangpin_quanpin")
         return SetConfiguredCandidateWindowPreeditShuangpinQuanpin(json::value_to<bool>(data.at("value")));
-    if (path == "appearance.candidate_fixed_badge")
-        return SetConfiguredCandidateFixedBadge(json::value_to<bool>(data.at("value")));
-    if (path == "appearance.candidate_fixed_badge_style")
-        return SetConfiguredCandidateFixedBadgeStyle(json::value_to<std::string>(data.at("value")));
     if (path == "appearance.candidate_ai_badge_style")
         return SetConfiguredCandidateAiBadgeStyle(json::value_to<std::string>(data.at("value")));
     if (path == "appearance.page_size")
@@ -2509,13 +2508,23 @@ int main(int argc, char **argv)
     };
     settings_mac::InitializeApplication(app_callbacks);
 
-    const int width = 900;
-    const int height = 710;
-    // CW_USEDEFAULT：宿主居中于主屏（参考实现按 SM_CXSCREEN / SM_CYSCREEN 居中）。
+    // 设计稿 .window 的 859×693（保持比例不变）；macOS 上不再套用 Windows 4K 150% 的 1.1 倍
+    // 页面缩放，直接按 1:1 点布局，居中在鼠标所在屏幕的工作区里，并不小于 600×400 的可拖动最小尺寸。
+    double cursorX = 0.0;
+    double cursorY = 0.0;
+    if (!msime::mac::CursorPosition(cursorX, cursorY))
+    {
+        cursorX = 0.0;
+        cursorY = 0.0;
+    }
+    const msime::mac::ScreenRect work = msime::mac::WorkAreaForPoint(cursorX, cursorY);
+    const int width = static_cast<int>(std::min(std::max(859.0, 600.0), std::max(work.width, 1.0)));
+    const int height = static_cast<int>(std::min(std::max(693.0, 400.0), std::max(work.height, 1.0)));
+    const int x = static_cast<int>(work.x) + static_cast<int>((work.width - width) * 0.5);
+    const int y = static_cast<int>(work.y) + static_cast<int>((work.height - height) * 0.5);
     HWND hwnd = msimeui::mac::CreateHostWindow(0, kWindowTitle,
                                                WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
-                                               CW_USEDEFAULT, CW_USEDEFAULT, width, height, nullptr, WindowProc,
-                                               nullptr);
+                                               x, y, width, height, nullptr, WindowProc, nullptr);
     if (!hwnd)
         return 1;
     g_settings_hwnd = hwnd;

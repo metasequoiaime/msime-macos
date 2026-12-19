@@ -738,7 +738,11 @@ void CandidateList::Render(DeviceResources &deviceResources)
                                         ? appearance_.rowLabelSelected
                                         : appearance_.labelColor;
         QUARTZ_COLOR_F textColor =
-            highlighted && appearance_.rowTextSelected.a > 0.001f ? appearance_.rowTextSelected : appearance_.textColor;
+            item.pinned && appearance_.pinnedTextColor.a > 0.001f ? appearance_.pinnedTextColor : appearance_.textColor;
+        if (highlighted && item.pinned && appearance_.rowPinnedTextSelected.a > 0.001f)
+            textColor = appearance_.rowPinnedTextSelected;
+        else if (highlighted && appearance_.rowTextSelected.a > 0.001f)
+            textColor = appearance_.rowTextSelected;
         QUARTZ_COLOR_F annotationColor = highlighted && appearance_.rowTextSelected.a > 0.001f
                                              ? appearance_.rowTextSelected
                                              : appearance_.annotationColor;

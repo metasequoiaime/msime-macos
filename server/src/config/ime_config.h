@@ -120,6 +120,8 @@ struct AiAssistantConfig
                                               {"ollama", ""},
                                               {"custom", ""}};
     int candidate_limit = 3;
+    // AI 联想候选在首页的位置。page_end 放在首页最后一个普通候选的位置（首页末格是表情时紧挨表情前面），首页没有空位时排到第二页；second 紧跟首选，有云候选时排在云候选后面，没有云候选但有英文候选时排在英文后面。默认 page_end。
+    std::string candidate_position = "page_end";
     // DeepSeek reasoning effort: disabled | low | high | max. Other providers ignore it.
     std::string thinking = "disabled";
     // response_format 策略：auto | force | off，见 ChatCompletions::JsonMode。AI 联想与候选词
@@ -851,11 +853,6 @@ bool GetConfiguredCandidateWindowFixedHeight();
 bool SetConfiguredCandidateWindowFixedHeight(bool enabled);
 double GetConfiguredCandidateWindowFixedHeightRatio();
 bool SetConfiguredCandidateWindowFixedHeightRatio(double ratio);
-// 固定排位候选词徽标：总开关 + 样式枚举（"paperclip" | "pushpin" | "dot"）。
-bool GetConfiguredCandidateFixedBadge();
-bool SetConfiguredCandidateFixedBadge(bool enabled);
-const std::string &GetConfiguredCandidateFixedBadgeStyle();
-bool SetConfiguredCandidateFixedBadgeStyle(const std::string &style);
 // AI 联想候选词的来源徽标样式（"robot" | "whale"），出厂 "robot"（🤖）。
 const std::string &GetConfiguredCandidateAiBadgeStyle();
 bool SetConfiguredCandidateAiBadgeStyle(const std::string &style);

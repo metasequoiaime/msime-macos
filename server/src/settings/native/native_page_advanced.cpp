@@ -45,21 +45,33 @@ std::wstring Trim(std::wstring text)
 
 std::shared_ptr<Label> Description(std::wstring text)
 {
-    return MakeDescription(std::move(text));
+    return MakeFadedCaption(std::move(text));
 }
 
+// <Button color="primary"> / <Button variant="outline">, medium.
 CssButton::Style DefaultImeButtonStyle(bool primary)
 {
-    // .default-ime-button: min-width 92px, padding 7px 14px, 13px, radius 6px.
     CssButton::Style style;
     style.look = primary ? CssButton::Look::Accent : CssButton::Look::Secondary;
-    style.minWidth = 92.0f;
-    style.paddingX = 14.0f;
-    style.paddingY = 7.0f;
-    style.fontSize = 13.0f;
+    style.minWidth = 0.0f;
     style.transitionMs = 150.0;
-    style.pressShift = true;
     return style;
+}
+
+// <Card>: children 8px apart (the card itself comes from PageBuilder::AddSection).
+std::shared_ptr<Column> CardColumn()
+{
+    return std::make_shared<Column>(8.0f);
+}
+
+// <View gap={1}>: the card title over its captions, 4px apart.
+std::shared_ptr<Column> TitleBlock(std::wstring title, std::initializer_list<std::wstring> captions)
+{
+    auto column = std::make_shared<Column>(4.0f);
+    column->Add(MakeTitle(std::move(title)));
+    for (const auto &caption : captions)
+        column->Add(MakeFadedCaption(caption));
+    return column;
 }
 
 // `.default-ime-status[data-kind]`
@@ -75,12 +87,16 @@ void SetStatus(Label &label, const std::wstring &message, const char *kind)
 }
 
 // `label.network-proxy-server`: 12px/500 caption over the input, gap 7px, max 360px.
-std::shared_ptr<Column> FieldWithCaption(const std::wstring &caption, const std::shared_ptr<StyledInput> &input)
+std::shared_ptr<Column> FieldWithCaption(const std::wstring &caption, const std::shared_ptr<StyledInput> &input,
+                                         bool capWidth = true)
 {
-    auto column = std::make_shared<Column>(7.0f);
-    column->Add(MakeLabel(caption, DocStyle(12.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Secondary));
+    TextStyle style = CaptionStyle();
+    style.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
+    auto column = std::make_shared<Column>(6.0f);
+    column->Add(MakeLabel(caption, style, TextRole::Muted));
     column->Add(input);
-    column->SetMaxWidth(360.0f);
+    if (capWidth)
+        column->SetMaxWidth(360.0f);
     return column;
 }
 
@@ -178,13 +194,13 @@ VisualPtr BuildAdvancedPage(PageContext &context)
 
     // 默认输入法
     {
-        auto left = std::make_shared<Column>(0.0f);
+        auto left = std::make_shared<Column>(4.0f);
         left->Add(MakeTitle(L"默认输入法"));
         left->Add(
             Description(L"设为默认后，水杉会加入系统设置「键盘 → 输入法」列表并被选为当前输入法。"
                         L"不会改动语言顺序和界面语言"));
         state->defaultStatus = Description(L"正在检查…");
-        state->defaultStatus->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
+        state->defaultStatus->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
         left->Add(state->defaultStatus);
         state->setDefault = std::make_shared<CssButton>(L"设为默认", DefaultImeButtonStyle(true));
         state->setDefault->SetDisabled(true);
@@ -193,9 +209,10 @@ VisualPtr BuildAdvancedPage(PageContext &context)
         actions->Add(state->setDefault);
         actions->Add(system);
         auto row = std::make_shared<Row>(20.0f);
+        row->SetAlign(Row::Align::Center);
         row->Add(left, 1.0f);
         row->Add(actions);
-        page.AddSection(row)->SetMargin({0.0f, 0.0f, 0.0f, 24.0f});
+        page.AddSection(row);
 
         std::weak_ptr<AdvancedState> weak = state;
         const auto post = [model, weak](const std::string &action) {
@@ -243,12 +260,9 @@ VisualPtr BuildAdvancedPage(PageContext &context)
 
     // 网络代理
     {
-        auto column = std::make_shared<Column>(0.0f);
-        column->Add(MakeTitle(L"网络代理"));
-        column->Add(
-            Description(L"云输入、语法模型下载、AI 联想、翻译和语音识别等联网功能共用这里的设置，修改后立即生效"));
+        auto column = CardColumn();
+        column->Add(TitleBlock(L"网络代理", {L"云输入、语法模型下载、AI 联想、翻译和语音识别等联网功能共用"}));
         auto options = std::make_shared<Column>(0.0f);
-        options->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
         const std::pair<const char *, const wchar_t *> modes[] = {
             {"system", L"跟随系统代理设置"}, {"none", L"不使用代理（直连）"}, {"custom", L"使用自定义 HTTP 代理"}};
         for (size_t i = 0; i < std::size(modes); ++i)
@@ -256,7 +270,7 @@ VisualPtr BuildAdvancedPage(PageContext &context)
             if (i > 0)
                 options->Add(std::make_shared<Divider>(Divider::Kind::Option));
             auto radio = state->proxyModes.Add(modes[i].second, modes[i].first);
-            radio->SetInnerPadding({4.0f, 8.0f, 4.0f, 8.0f});
+            radio->SetInnerPadding(RadioOption::kListRowPadding);
             radio->SetHorizontalAlignment(msimeui::HorizontalAlignment::Leading);
             options->Add(radio);
         }
@@ -264,10 +278,9 @@ VisualPtr BuildAdvancedPage(PageContext &context)
         column->Add(options);
         state->proxyServer = std::make_shared<StyledInput>(L"127.0.0.1:7890", 12.0f);
         auto field = FieldWithCaption(L"代理地址", state->proxyServer);
-        field->SetMargin({0.0f, 12.0f, 0.0f, 0.0f});
+        field->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
         column->Add(field);
         state->proxyStatus = Description(kProxyHint);
-        state->proxyStatus->SetMargin({0.0f, 8.0f, 0.0f, 0.0f});
         column->Add(state->proxyStatus);
         page.AddSection(column);
 

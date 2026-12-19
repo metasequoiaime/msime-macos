@@ -139,7 +139,7 @@ void ConfigureSettingsWindow(HWND hwnd, int minWidth, int minHeight)
     window.hasShadow = YES;
     window.excludedFromWindowsMenu = NO;
     // DWMWCP_ROUND
-    msimeui::mac::SetHostCornerRadius(hwnd, 10.0f);
+    msimeui::mac::SetHostCornerRadius(hwnd, 8.8f);
 }
 
 void SetWindowDarkAppearance(HWND hwnd, bool dark)

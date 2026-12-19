@@ -123,7 +123,7 @@ struct Line
 };
 } // namespace
 
-class TextLayout final : public FormatMethods<msimeui::apple::com::ComObject<CoreTextLayout1, CoreTextFormat1>>
+class TextLayout final : public FormatMethods<msimeui::apple::com::ComObject<CoreTextLayout4, CoreTextFormat1>>
 {
   public:
     TextLayout(const FormatProps &format, const WCHAR *string, UINT32 length, FLOAT maxWidth, FLOAT maxHeight)
@@ -372,6 +372,35 @@ class TextLayout final : public FormatMethods<msimeui::apple::com::ComObject<Cor
             return E_INVALIDARG;
         *enabled = Query(pos, range, [](const CharAttr &x, const CharAttr &y) { return x.pairKerning == y.pairKerning; })
                        .pairKerning;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetFontAxisValues(const CORETEXT_FONT_AXIS_VALUE *values, UINT32 count,
+                                                CORETEXT_TEXT_RANGE range) override
+    {
+        if (!values && count > 0)
+            return E_INVALIDARG;
+        for (UINT32 i = 0; i < count; ++i)
+        {
+            if (values[i].axisTag != CORETEXT_FONT_AXIS_TAG_WEIGHT)
+                continue;
+            const float weight = std::clamp(values[i].value, 1.0f, 999.0f);
+            const HRESULT hr = Apply(range, [&](CharAttr &a) { a.weight = static_cast<CORETEXT_FONT_WEIGHT>(weight); });
+            if (FAILED(hr))
+                return hr;
+        }
+        return S_OK;
+    }
+    UINT32 STDMETHODCALLTYPE GetFontAxisValueCount(UINT32) override
+    {
+        return 1;
+    }
+    HRESULT STDMETHODCALLTYPE GetFontAxisValues(UINT32 pos, CORETEXT_FONT_AXIS_VALUE *values, UINT32 count,
+                                                CORETEXT_TEXT_RANGE *range) override
+    {
+        if (!values || count < 1)
+            return E_INVALIDARG;
+        const CharAttr &a = Query(pos, range, [](const CharAttr &, const CharAttr &) { return true; });
+        values[0] = {CORETEXT_FONT_AXIS_TAG_WEIGHT, static_cast<float>(a.weight)};
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetCharacterSpacing(FLOAT leading, FLOAT trailing, FLOAT minimumAdvance,

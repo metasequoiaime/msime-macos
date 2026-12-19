@@ -387,6 +387,7 @@ class TextService final : public CompositionEngine::Host
     HRESULT _HandleDirectPunctuation(UINT code, WCHAR wch, std::uint64_t requestId, const std::wstring &prefetchedText);
     HRESULT _HandleDeferredApplicationText(WCHAR wch);
     HRESULT _HandleSmartPunctuation(WCHAR wch, KEYSTROKE_FUNCTION function);
+    std::wstring _ApplyCharacterWidthForCommit(const std::wstring &text) const;
 
     // ---------------- 组合（Composition.cpp / EndComposition.cpp / StartComposition.cpp）----------------
     void _StartComposition();

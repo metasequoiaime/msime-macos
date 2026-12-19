@@ -286,3 +286,12 @@
 - `apple_device` 使用 Speech 框架并要求设备端识别，禁用在线润色，识别语言选自动时跟随系统区域。录音会话固定使用启动时的配置。语音控制测试使用模拟采集和识别器，不会请求麦克风权限。Windows 版 sherpa-onnx 模型安装与流式识别仍待移植。
 - 在 CMake 初始化编译器前设置最低系统版本。Zstandard 1.5.7 从校验过的源码编译，避免较新 Homebrew 静态库提高最低系统要求。`scripts/package-arm64.sh` 仅构建 Apple Silicon 版，校验主程序、设置程序和注册工具均为 arm64。三个标有 `UNVERIFIED-DEMO-ONLY` 的皮肤仅在源码中保留。
 - Release 构建通过 57 项 CTest，包含真实云候选请求。打包检查使用临时中文数据目录，第二次启动验证自定义配置标记和测试表仍存在。未在 macOS 13 实机或注册后的多应用 IMK 焦点切换场景验证。安装、自动更新、公证和兼容层清理的状态以根目录 README 为准。
+
+## 对照 Windows f27b27d9 的设置界面改版与 f27b27d9 / 7eaf8e74 / 9d0b3c71 对齐
+
+- 设置窗口按 `ui/docs/settings-design-reference.html` 重做：页面 1.1 倍渲染（标题栏保持真实像素）、1px 窗口描边与圆角、分组侧栏与 lucide 图标、Reshaped 控件（开关 / 单选 / 复选 / 下拉 / 按钮 / 输入框 / 数字步进 / 展开器 / 卡片 / 表格 / 分页 / 弹窗）、浮层自动隐藏滚动条与悬停加宽、按颜色着色的阴影、搜索框与悬停提示。设计稿的 macOS 模式下标题栏使用左侧红绿灯与 77px 处的 `Settings` 标题；默认窗口尺寸 945×762 point。
+- 设计稿对应的 `ui` 改动已移植：`ScrollViewer` autoHide / thumbHoverWidth、`ShadowCache` 着色渲染、`MeasureInLayout` 的 max-width 约束与负外边距夹零、`TextBox` / `TextEditor` 的渲染 DPI、九宫格 round/space 平铺、候选固定词改用文字色而不是旧徽标；新增 `CoreTextLayout4` 的 `wght` 可变字重轴接口。
+- 设置页面的旧版式页面（皮肤、外观、词库、实用功能、快捷键、帮助、整句与云候选、翻译与英文候选、搜索/侧栏、控件与窗口壳）全部更新到新设计稿版本；CSS 设置页里缺少的 Windows 功能（DR Dict 词典联动、Windows 程序图标 / 游戏兼容伪装名、sherpa-onnx 本地语音模型管理）在 macOS 保持不显示或换成本机实现（macOS 设备端语音识别）。默认 logo、设置页 ico、面板图标随参考实现改为新版水杉图标。
+- 功能对齐：侧栏 19 页分组顺序与图标；词库页支持 Rime / LibIME 多选导入与三版五笔分别导出；快捷短语表补权重列与编辑对齐；统计页按首次可见查询、配置监听改用 weak_ptr；外观页移除固定候选徽标旧开关、候选字号上限对齐到 72、翻译字体列表更新修复；整句与云候选页新增 AI 候选位置（`page_start`/`second` 的 `candidate_position`）配置与候选重排；神经整句模型升级到 v2，旧 model-v1 继续可用并提示更新，支持后台下载完成后的「立即安装」；密钥可留空的自定义接口（`ProviderRequiresToken`）与凭据测试对齐；皮肤页支持排布 / 明暗 / 预览与内置皮肤卡片；全半角转换作用于键盘提交（语音 / 外部插入不转），快捷短语通过 `NormalVerbatim` 回复保持原文；日语契约补 `〜` 固定标点映射。
+- 引擎移植了 9d0b3c71 的逐键性能优化（整句词格增量解码、搭配打分记忆化、直接辅助码列复用），并同步了 `character_width.h`、`long_commit_text.h`、`ipc_negotiation.h`、`windows_ipc.h` 等契约头。
+- 仍未移植（Windows 专有）：`sherpa-onnx` 本地 ASR 模型下载 / 推理、DR Dict 词典联动、游戏兼容名称；`model_path_cache.cpp` 的逐键模型路径缓存未接入，Mac 版 sherpa 模型也未纳入。

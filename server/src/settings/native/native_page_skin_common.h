@@ -35,6 +35,9 @@ bool IsBuiltinSkin(const std::string &id);
 
 // External skin entry of appearance.external_candidate_skins, or null.
 const Json *FindExternalSkin(const SettingsModel &model, const std::string &id);
+// The external skin draws its [candidate_window.decoration] image in this layout: top_inset_dip
+// is positive and decoration.layouts is empty or lists the layout (same rule as the candidate window).
+bool HasDecorationInLayout(const Json *external, bool horizontal);
 // Base of a skin id: the id itself for a built-in skin, the manifest's base otherwise (a built-in
 // skin or canvas; shared bases arrive already mapped to fluent).
 std::string SkinBase(const SettingsModel &model, const std::string &id);
@@ -218,6 +221,9 @@ class Band : public msimeui::Container
 {
   public:
     explicit Band(VisualPtr child, Thickness padding = {});
+    // The band's own padding, e.g. a preview stage that leaves less room above and below a
+    // toolbar than around a candidate window.
+    void SetBandPadding(Thickness padding);
     void SetBackground(std::function<QUARTZ_COLOR_F()> background);
     void SetTopRule(std::function<QUARTZ_COLOR_F()> color);
     void SetBottomRule(std::function<QUARTZ_COLOR_F()> color);
@@ -249,6 +255,9 @@ class PillButton : public msimeui::Visual
   public:
     explicit PillButton(std::wstring text, float height = 24.0f);
     void SetText(std::wstring text);
+    // The chosen option of a pill row: accent fill and accent text instead of the outline.
+    void SetActive(bool active);
+    bool IsActive() const;
     void SetOnClick(std::function<void()> handler);
 
     SizeF Measure(const SizeF &availableSize) override;
@@ -263,9 +272,50 @@ class PillButton : public msimeui::Visual
   private:
     std::wstring text_;
     float height_ = 24.0f;
+    bool active_ = false;
     bool hovered_ = false;
     bool pressed_ = false;
     std::function<void()> onClick_;
+};
+
+// A skin card: the whole card is one button, so the title, the description and the preview
+// all select the skin. A plain panel would report the deepest child under the cursor
+// instead: labels take the hover and the cursor, and the candidate list inside a preview is
+// focusable, so it would take the press as well. The card answers for its whole surface.
+// Not focusable and not clickable while the skin cannot be used in the current layout and
+// theme, the same state the old per-card switch was disabled in.
+class PickCard : public FlushCard
+{
+  public:
+    PickCard() = default;
+
+    void SetOnActivate(std::function<void()> handler);
+    void SetActive(bool active);
+    void SetSelectable(bool selectable);
+    bool IsActive() const;
+    bool IsSelectable() const;
+    // Whether the focus ring is drawn: the card holds the keyboard focus and takes keys.
+    bool ShowsFocus() const;
+
+    msimeui::Visual *FindVisualAt(const PointF &point) override;
+    msimeui::Visual *FindFocusableAt(const PointF &point) override;
+    bool IsFocusable() const override;
+    void OnFocusChanged(bool focused) override;
+    bool OnMouseDown(const POINT &point, WPARAM keyState) override;
+    bool OnMouseUp(const POINT &point, WPARAM keyState) override;
+    void OnMouseEnter() override;
+    void OnMouseLeave() override;
+    bool OnKeyDown(WPARAM key, LPARAM lParam) override;
+    HCURSOR GetCursor() const override;
+    void Render(msimeui::DeviceResources &dr) override;
+
+  private:
+    std::function<void()> onActivate_;
+    bool active_ = false;
+    bool selectable_ = true;
+    bool hovered_ = false;
+    bool pressed_ = false;
+    bool focused_ = false;
 };
 
 // `.screenkb-open-button` / `.handwriting-open-button`: accent fill, 13px text,

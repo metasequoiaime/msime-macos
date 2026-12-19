@@ -22,7 +22,7 @@
 namespace ime_config_detail
 {
 constexpr int kCandidateFontSizeMin = 12;
-constexpr int kCandidateFontSizeMax = 32;
+constexpr int kCandidateFontSizeMax = 72;
 // 候选译文字号；0 表示自动（候选字号的 78%）。译文本来就比正文小，下限放宽到 8。
 constexpr int kCandidateTranslationFontSizeMin = 8;
 constexpr double kFloatingToolbarScaleMin = 0.75;
@@ -282,8 +282,6 @@ extern bool g_candidate_window_fixed_height;
 extern double g_candidate_window_fixed_height_ratio;
 extern std::string g_candidate_skin;
 extern std::string g_candidate_window_preedit_style;
-extern bool g_candidate_fixed_badge;
-extern std::string g_candidate_fixed_badge_style;
 extern std::string g_candidate_ai_badge_style;
 extern std::string g_settings_window_linger;
 extern bool g_settings_launch_animation;
@@ -326,7 +324,6 @@ void RefreshEffectiveTsfPreeditStyle();
 bool LoadShuangpinSchema(const std::string &schema);
 VoiceInputConfig SnapshotVoiceInput();
 bool IsValidCandidateSkinId(const std::string &skin);
-bool IsValidCandidateFixedBadgeStyle(const std::string &style);
 bool IsValidCandidateAiBadgeStyle(const std::string &style);
 bool IsValidSettingsWindowLinger(const std::string &linger);
 bool IsValidTranslationTargetLanguage(const std::string &language);

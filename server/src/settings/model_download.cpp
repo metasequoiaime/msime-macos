@@ -98,6 +98,11 @@ void ModelDownloader::InstallPart(bool imported)
         Fail("模型落位失败");
         return;
     }
+    if (spec_.superseded_file != nullptr)
+    {
+        std::error_code remove_error;
+        std::filesystem::remove(Directory() / spec_.superseded_file, remove_error);
+    }
     std::ofstream notice(Directory() / "NOTICE.md", std::ios::binary | std::ios::trunc);
     if (notice)
     {

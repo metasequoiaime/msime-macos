@@ -428,40 +428,6 @@ bool SetConfiguredCandidateWindowPreeditShuangpinQuanpin(bool enabled)
     return true;
 }
 
-bool GetConfiguredCandidateFixedBadge()
-{
-    return g_candidate_fixed_badge;
-}
-
-bool SetConfiguredCandidateFixedBadge(bool enabled)
-{
-    if (!WriteConfiguredValue("appearance", "candidate_fixed_badge", enabled ? "true" : "false"))
-    {
-        return false;
-    }
-    g_candidate_fixed_badge = enabled;
-    return true;
-}
-
-const std::string &GetConfiguredCandidateFixedBadgeStyle()
-{
-    return g_candidate_fixed_badge_style;
-}
-
-bool SetConfiguredCandidateFixedBadgeStyle(const std::string &style)
-{
-    if (!IsValidCandidateFixedBadgeStyle(style))
-    {
-        return false;
-    }
-    if (!WriteConfiguredValue("appearance", "candidate_fixed_badge_style", EscapeTomlBasicString(style)))
-    {
-        return false;
-    }
-    g_candidate_fixed_badge_style = style;
-    return true;
-}
-
 const std::string &GetConfiguredCandidateAiBadgeStyle()
 {
     return g_candidate_ai_badge_style;

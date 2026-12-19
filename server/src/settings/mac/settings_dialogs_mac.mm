@@ -90,6 +90,36 @@ std::filesystem::path PromptOpenFile(HWND owner, const std::wstring &title, cons
     }
 }
 
+std::vector<std::filesystem::path> PromptOpenFiles(HWND owner, const std::wstring &title,
+                                                   const std::vector<std::string> &extensions)
+{
+    std::vector<std::filesystem::path> paths;
+    @autoreleasepool
+    {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.canChooseFiles = YES;
+        panel.canChooseDirectories = NO;
+        panel.allowsMultipleSelection = YES;
+        if (!title.empty())
+            panel.message = ToNSString(title);
+        if (!extensions.empty())
+            panel.allowedContentTypes = ContentTypes(extensions);
+        [NSApp activateIgnoringOtherApps:YES];
+        const NSModalResponse response = [panel runModal];
+        RestoreOwner(owner);
+        if (response == NSModalResponseOK)
+        {
+            for (NSURL *url in panel.URLs)
+            {
+                const std::filesystem::path path = PathOf(url);
+                if (!path.empty())
+                    paths.push_back(path);
+            }
+        }
+    }
+    return paths;
+}
+
 std::filesystem::path PromptSaveFile(HWND owner, const std::wstring &title, const std::wstring &default_name,
                                      const std::vector<std::string> &extensions)
 {

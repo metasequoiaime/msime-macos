@@ -16,6 +16,8 @@ void ApplyColors(const CandidateSkinCatalog::CandidateColors &colors, CandSkinTo
     apply(colors.selectedBar, tokens.selectedBar);
     apply(colors.selectedText, tokens.rowTextSelected);
     apply(colors.selectedNumber, tokens.rowLabelSelected);
+    apply(colors.pinnedText, tokens.pinnedText);
+    apply(colors.selectedPinnedText, tokens.rowPinnedTextSelected);
     // 换了翻译色就不再用下层（基底）的词性/分隔符配色：普通行回到与翻译同色，选中行跟随 selected_translation。
     if (!colors.translation.empty())
     {
@@ -58,6 +60,7 @@ void ApplyGeometry(const CandidateSkinCatalog::CandidateGeometry &geometry, floa
             out = CandidateSkinCatalog::ResolveLength(*value, fontSize);
     };
     length(geometry.padding, tokens.containerPad);
+    length(geometry.minWidthDip, tokens.minWidthDip);
     length(geometry.itemGap, tokens.itemGap);
     length(geometry.itemExtraHeight, tokens.itemExtraHeight);
     if (geometry.numberInset)

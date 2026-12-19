@@ -30,6 +30,8 @@ struct CandSkinTokens
     float radius = 6.0f;
     float borderWidth = 1.5f;
     float containerPad = 5.0f;
+    // 当前排布的最小宽度（0 为不限）；与 [candidate_window] 的 min_width_dip 取大值。
+    float minWidthDip = 0.0f;
     bool showSelectedBar = true;
     // 高亮圆角；outerItemRadius > 0 时，落在卡片四角上的那几个角改用它（跟卡片同圆角）。
     float itemRadius = 4.0f;
@@ -58,6 +60,9 @@ struct CandSkinTokens
     // 选中行的文字与序号色；alpha 0 保持普通颜色（只铺选中条的皮肤）。
     QUARTZ_COLOR_F rowTextSelected = Quartz::ColorF(0, 0.0f);
     QUARTZ_COLOR_F rowLabelSelected = Quartz::ColorF(0, 0.0f);
+    // 固定候选字色，alpha 0 就是没写，没写时用什么见 CandidateColors。
+    QUARTZ_COLOR_F pinnedText = Quartz::ColorF(0, 0.0f);
+    QUARTZ_COLOR_F rowPinnedTextSelected = Quartz::ColorF(0, 0.0f);
     QUARTZ_COLOR_F menuFill = Quartz::ColorF(0x2D2D2D);
     QUARTZ_COLOR_F menuBorder = Quartz::ColorF(0x9B9B9B, 0x2E / 255.0f);
     QUARTZ_COLOR_F menuText = Quartz::ColorF(0xE9E8E8);

@@ -243,7 +243,8 @@ void DrawLayeredMistShadow(QuartzRenderTarget *target, const RectF &bounds, floa
 // One gaussian-blurred rounded-rect pass shared by the built-in and explicit-pass card
 // shadows; stdDeviation/alpha/offset are already-scaled absolute values.
 bool DrawGaussianShadowPass(QuartzRenderTarget *target, QuartzDeviceContext *dc, const RectF &bounds, float radius,
-                            float stdDeviation, float alpha, float offsetX, float offsetY)
+                            float stdDeviation, float alpha, float offsetX, float offsetY,
+                            const QUARTZ_COLOR_F *color = nullptr)
 {
     const float pad = stdDeviation * 3.0f + 4.0f;
     const QUARTZ_SIZE_F bitmapSize = {bounds.width + pad * 2.0f, bounds.height + pad * 2.0f};
@@ -261,7 +262,9 @@ bool DrawGaussianShadowPass(QuartzRenderTarget *target, QuartzDeviceContext *dc,
     compatible->BeginDraw();
     compatible->Clear(Quartz::ColorF(0, 0.0f));
     AppleRef<QuartzSolidColorBrush> fill;
-    if (FAILED(compatible->CreateSolidColorBrush(Quartz::ColorF(0, 0, 0, alpha), fill.GetAddressOf())))
+    const QUARTZ_COLOR_F brushColor =
+        color ? Quartz::ColorF(color->r, color->g, color->b, alpha * color->a) : Quartz::ColorF(0, 0, 0, alpha);
+    if (FAILED(compatible->CreateSolidColorBrush(brushColor, fill.GetAddressOf())))
     {
         compatible->EndDraw();
         return false;
@@ -650,7 +653,13 @@ SizeF Visual::MeasureInLayout(const SizeF &availableSize)
         return measuredOuterSize_;
     }
 
-    const SizeF innerAvailable = DeflateSize(availableSize, margin_);
+    SizeF innerAvailable = DeflateSize(availableSize, margin_);
+    // max-width 也约束子元素的排版空间：否则面板按整行宽度分配了 grow 子项，
+    // 自身宽度却在下面被夹小，排出来的子项会越过自己的右边界。
+    if (maxWidth_ >= 0.0f)
+    {
+        innerAvailable.width = std::min(innerAvailable.width, std::max(maxWidth_, minWidth_));
+    }
     desiredSize_ = Measure(innerAvailable);
     if (HasExplicitWidth())
     {
@@ -666,8 +675,10 @@ SizeF Visual::MeasureInLayout(const SizeF &availableSize)
     desiredSize_.width = std::min(desiredSize_.width, innerAvailable.width);
     desiredSize_.height = std::min(desiredSize_.height, innerAvailable.height);
 
-    measuredOuterSize_ = {desiredSize_.width + margin_.left + margin_.right,
-                          desiredSize_.height + margin_.top + margin_.bottom};
+    // 负外边距可以把元素挪出自己的格子，但占位不小于 0（同 WPF 的 DesiredSize），
+    // 否则父容器会排出负高度，后面的兄弟元素跟着被拉到前面元素的上方。
+    measuredOuterSize_ = {(std::max)(0.0f, desiredSize_.width + margin_.left + margin_.right),
+                          (std::max)(0.0f, desiredSize_.height + margin_.top + margin_.bottom)};
     lastMeasureAvailableSize_ = availableSize;
     measureDirty_ = false;
     hasMeasureCache_ = true;
@@ -1354,6 +1365,12 @@ void ScrollViewer::Render(DeviceResources &deviceResources)
         return;
     }
 
+    const float opacity = AutoHideOpacity(window_ ? window_->GetFrameTime() : NowMs());
+    if (opacity <= 0.0f)
+    {
+        return;
+    }
+
     const RectF trackRect = GetScrollbarTrackRect();
     const RectF thumbRect = GetScrollbarThumbRect();
     const Theme &theme = ThemeManager::GetCurrent();
@@ -1361,8 +1378,10 @@ void ScrollViewer::Render(DeviceResources &deviceResources)
         return color.a > 0.0f ? color : fallback;
     };
     const bool hot = scrollbarDragging_ || (appearance_.hoverThumbOnly ? thumbHovered_ : scrollbarHovered_);
-    QuartzSolidColorBrush *thumbBrush = deviceResources.GetSolidColorBrush(
-        hot ? pick(appearance_.thumbHoverColor, theme.thumbActive) : pick(appearance_.thumbColor, theme.thumb));
+    QUARTZ_COLOR_F thumbColor =
+        hot ? pick(appearance_.thumbHoverColor, theme.thumbActive) : pick(appearance_.thumbColor, theme.thumb);
+    thumbColor.a *= opacity;
+    QuartzSolidColorBrush *thumbBrush = deviceResources.GetSolidColorBrush(thumbColor);
     if (!thumbBrush)
     {
         return;
@@ -1504,6 +1523,7 @@ bool ScrollViewer::OnMouseMove(const POINT &point, WPARAM keyState)
         return hovered;
     }
 
+    NoteUserScroll();
     ApplyScrollOffset(DragThumb(GetVerticalExtent(), GetVerticalTrack(), scrollbarGrip_, dipPoint.y));
     return true;
 }
@@ -1529,6 +1549,7 @@ bool ScrollViewer::OnMouseWheel(const POINT &point, short delta, WPARAM keyState
         return true;
     }
     const float step = WheelScrollDelta(delta, notch);
+    NoteUserScroll();
     if (appearance_.smoothScrollMs <= 0.0)
     {
         ApplyScrollOffset(scrollOffsetY_ + step);
@@ -1616,8 +1637,48 @@ RectF ScrollViewer::GetScrollbarThumbRect() const
 {
     const RectF trackRect = GetScrollbarTrackRect();
     const ThumbSpan thumb = ThumbAt(GetVerticalExtent(), GetVerticalTrack(), scrollOffsetY_);
-    const float x = trackRect.x + trackRect.width - appearance_.thumbRightInset - appearance_.thumbWidth;
-    return {x, thumb.start, appearance_.thumbWidth, thumb.length};
+    const bool wide = appearance_.thumbHoverWidth > 0.0f && (scrollbarHovered_ || scrollbarDragging_);
+    const float width = wide ? appearance_.thumbHoverWidth : appearance_.thumbWidth;
+    const float x = trackRect.x + trackRect.width - appearance_.thumbRightInset - width;
+    return {x, thumb.start, width, thumb.length};
+}
+
+void ScrollViewer::NoteUserScroll()
+{
+    if (!appearance_.autoHide)
+    {
+        return;
+    }
+    lastUserScrollMs_ = NowMs();
+    RefreshViewport();
+}
+
+float ScrollViewer::AutoHideOpacity(double now)
+{
+    if (!appearance_.autoHide)
+    {
+        return 1.0f;
+    }
+    if (scrollbarDragging_ || scrollbarHovered_ || scrollAnimating_)
+    {
+        lastUserScrollMs_ = std::max(lastUserScrollMs_, now);
+    }
+    const double elapsed = now - lastUserScrollMs_;
+    const double fadeEnd = appearance_.autoHideDelayMs + appearance_.autoHideFadeMs;
+    if (elapsed >= fadeEnd)
+    {
+        return 0.0f;
+    }
+    // Keep drawing until the fade is over.
+    if (window_)
+    {
+        window_->RequestAnimationFrame();
+    }
+    if (elapsed <= appearance_.autoHideDelayMs || appearance_.autoHideFadeMs <= 0.0)
+    {
+        return 1.0f;
+    }
+    return static_cast<float>(1.0 - (elapsed - appearance_.autoHideDelayMs) / appearance_.autoHideFadeMs);
 }
 
 bool ScrollViewer::HasVerticalScrollbar() const
@@ -2349,8 +2410,10 @@ void DrawNineSlice(QuartzRenderTarget *target, QuartzBitmap *bitmap, const RectF
     const float sourceBottom[3] = {st, srcH - sb, srcH};
     // DrawBitmap with a source rectangle still samples across its edges when it scales, which
     // bleeds the neighbouring part into every seam. An image brush clamped to the part does not.
+    // 整张九宫格共用一个 brush，每块只改源矩形、平铺方式和变换，不在逐块循环里反复创建。
     AppleRef<QuartzDeviceContext> context;
     target->QueryInterface(IID_PPV_ARGS(context.GetAddressOf()));
+    AppleRef<QuartzImageBrush> brush;
     for (int row = 0; row < 3; ++row)
     {
         for (int col = 0; col < 3; ++col)
@@ -2370,31 +2433,93 @@ void DrawNineSlice(QuartzRenderTarget *target, QuartzBitmap *bitmap, const RectF
             const QUARTZ_RECT_F part = Quartz::RectF(dx[col], dy[row], dx[col + 1], dy[row + 1]);
             // CSS border-image-repeat：横向平铺只作用于中列（上、中、下三段），
             // 纵向平铺只作用于中行（左、中、右三段），四角始终拉伸。
-            const bool tileX = nineSlice.repeatX && col == 1;
-            const bool tileY = nineSlice.repeatY && row == 1;
-            AppleRef<QuartzImageBrush> brush;
+            const NineSliceRepeat modeX = nineSlice.repeatX != NineSliceRepeat::Stretch && col == 1
+                                              ? nineSlice.repeatX
+                                              : NineSliceRepeat::Stretch;
+            const NineSliceRepeat modeY = nineSlice.repeatY != NineSliceRepeat::Stretch && row == 1
+                                              ? nineSlice.repeatY
+                                              : NineSliceRepeat::Stretch;
+            struct Tiling
+            {
+                int count = 1;
+                float scale = 1.0f;
+                bool spaced = false;
+                float gap = 0.0f;
+            };
+            const auto planAxis = [](NineSliceRepeat mode, float partSize, float sourceSize) {
+                Tiling tiling;
+                tiling.scale = partSize / sourceSize;
+                if (mode == NineSliceRepeat::Repeat)
+                {
+                    tiling.scale = 1.0f;
+                }
+                else if (mode == NineSliceRepeat::Round)
+                {
+                    tiling.count = (std::max)(1, static_cast<int>(std::lround(partSize / sourceSize)));
+                    tiling.scale = partSize / (static_cast<float>(tiling.count) * sourceSize);
+                }
+                else if (mode == NineSliceRepeat::Space)
+                {
+                    const int count = static_cast<int>(std::floor(partSize / sourceSize + 1e-4f));
+                    if (count >= 2)
+                    {
+                        tiling.count = count;
+                        tiling.scale = 1.0f;
+                        tiling.spaced = true;
+                        tiling.gap = (std::max)(0.0f, (partSize - static_cast<float>(count) * sourceSize) /
+                                                          static_cast<float>(count - 1));
+                    }
+                }
+                return tiling;
+            };
+            const float srcWidth = source.right - source.left;
+            const float srcHeight = source.bottom - source.top;
+            const Tiling tilingX = planAxis(modeX, part.right - part.left, srcWidth);
+            const Tiling tilingY = planAxis(modeY, part.bottom - part.top, srcHeight);
+            const auto extendMode = [](NineSliceRepeat mode, const Tiling &tiling) {
+                return !tiling.spaced && (mode == NineSliceRepeat::Repeat || mode == NineSliceRepeat::Round)
+                           ? QUARTZ_EXTEND_MODE_WRAP
+                           : QUARTZ_EXTEND_MODE_CLAMP;
+            };
+            const QUARTZ_EXTEND_MODE extendX = extendMode(modeX, tilingX);
+            const QUARTZ_EXTEND_MODE extendY = extendMode(modeY, tilingY);
             if (context)
             {
-                // An image brush puts the top-left of its source rectangle at the brush origin.
-                // Tiled axes keep the source at its native size (scale 1) and wrap past its edge.
-                const float scaleX = tileX ? 1.0f : (part.right - part.left) / (source.right - source.left);
-                const float scaleY = tileY ? 1.0f : (part.bottom - part.top) / (source.bottom - source.top);
-                const QUARTZ_MATRIX_3X2_F transform =
-                    Quartz::Matrix3x2F::Scale(scaleX, scaleY) * Quartz::Matrix3x2F::Translation(part.left, part.top);
-                context->CreateImageBrush(
-                    bitmap,
-                    Quartz::ImageBrushProperties(source, tileX ? QUARTZ_EXTEND_MODE_WRAP : QUARTZ_EXTEND_MODE_CLAMP,
-                                               tileY ? QUARTZ_EXTEND_MODE_WRAP : QUARTZ_EXTEND_MODE_CLAMP,
-                                               QUARTZ_INTERPOLATION_MODE_LINEAR),
-                    Quartz::BrushProperties(opacity, transform), brush.GetAddressOf());
+                if (brush)
+                {
+                    brush->SetSourceRectangle(&source);
+                    brush->SetExtendModeX(extendX);
+                    brush->SetExtendModeY(extendY);
+                }
+                else
+                {
+                    context->CreateImageBrush(
+                        bitmap,
+                        Quartz::ImageBrushProperties(source, extendX, extendY, QUARTZ_INTERPOLATION_MODE_LINEAR),
+                        Quartz::BrushProperties(opacity), brush.GetAddressOf());
+                }
             }
-            if (brush)
-            {
-                context->FillRectangle(part, brush.Get());
-            }
-            else
+            if (!brush)
             {
                 target->DrawBitmap(bitmap, part, opacity, QUARTZ_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+                continue;
+            }
+            const int columns = tilingX.spaced ? tilingX.count : 1;
+            const int rows = tilingY.spaced ? tilingY.count : 1;
+            const float tileWidth = srcWidth * tilingX.scale;
+            const float tileHeight = srcHeight * tilingY.scale;
+            for (int tileRow = 0; tileRow < rows; ++tileRow)
+            {
+                const float y = part.top + static_cast<float>(tileRow) * (tileHeight + tilingY.gap);
+                const float bottom = tilingY.spaced ? (std::min)(y + tileHeight, part.bottom) : part.bottom;
+                for (int tileCol = 0; tileCol < columns; ++tileCol)
+                {
+                    const float x = part.left + static_cast<float>(tileCol) * (tileWidth + tilingX.gap);
+                    const float right = tilingX.spaced ? (std::min)(x + tileWidth, part.right) : part.right;
+                    brush->SetTransform(Quartz::Matrix3x2F::Scale(tilingX.scale, tilingY.scale) *
+                                        Quartz::Matrix3x2F::Translation(x, y));
+                    context->FillRectangle(Quartz::RectF(x, y, right, bottom), brush.Get());
+                }
             }
         }
     }
@@ -2533,6 +2658,18 @@ AppleRef<IUnknown> ShadowBitmapOwner(QuartzRenderTarget *target)
 bool ShadowCache::Render(QuartzRenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes,
                          size_t count, float scale, float opacity)
 {
+    return RenderImpl(target, bounds, radius, passes, count, nullptr, scale, opacity);
+}
+
+bool ShadowCache::Render(QuartzRenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes,
+                         size_t count, const QUARTZ_COLOR_F &color, float scale, float opacity)
+{
+    return RenderImpl(target, bounds, radius, passes, count, &color, scale, opacity);
+}
+
+bool ShadowCache::RenderImpl(QuartzRenderTarget *target, const RectF &bounds, float radius, const ShadowPass *passes,
+                             size_t count, const QUARTZ_COLOR_F *color, float scale, float opacity)
+{
     if (!target || bounds.width <= 0.0f || bounds.height <= 0.0f || count == 0)
     {
         return false;
@@ -2561,9 +2698,11 @@ bool ShadowCache::Render(QuartzRenderTarget *target, const RectF &bounds, float 
     const SizeF blurred = {std::min(bounds.width, sliceable), std::min(bounds.height, sliceable)};
 
     const AppleRef<IUnknown> owner = ShadowBitmapOwner(target);
+    const QUARTZ_COLOR_F keyColor = color ? *color : Quartz::ColorF(0, 0, 0, 1.0f);
     const bool hit = bitmap_ && owner_ == owner && IsSameSize(size_, blurred) && radius_ == radius && scale_ == scale &&
-                     opacity_ == opacity && dpiX_ == dpiX && dpiY_ == dpiY && passes_.size() == count &&
-                     std::equal(passes_.begin(), passes_.end(), passes);
+                     opacity_ == opacity && dpiX_ == dpiX && dpiY_ == dpiY && color_.r == keyColor.r &&
+                     color_.g == keyColor.g && color_.b == keyColor.b && color_.a == keyColor.a &&
+                     passes_.size() == count && std::equal(passes_.begin(), passes_.end(), passes);
     if (!hit)
     {
         Reset();
@@ -2586,7 +2725,8 @@ bool ShadowCache::Render(QuartzRenderTarget *target, const RectF &bounds, float 
         for (size_t i = 0; i < count; ++i)
         {
             if (DrawGaussianShadowPass(composed.Get(), composedDc.Get(), local, radius, passes[i].sigma * s,
-                                       passes[i].alpha * opacity, passes[i].offsetX * s, passes[i].offsetY * s))
+                                       passes[i].alpha * opacity, passes[i].offsetX * s, passes[i].offsetY * s,
+                                       color ? &keyColor : nullptr))
             {
                 drew = true;
             }
@@ -2605,6 +2745,7 @@ bool ShadowCache::Render(QuartzRenderTarget *target, const RectF &bounds, float 
         opacity_ = opacity;
         dpiX_ = dpiX;
         dpiY_ = dpiY;
+        color_ = keyColor;
         passes_.assign(passes, passes + count);
     }
 

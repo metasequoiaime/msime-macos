@@ -18,6 +18,9 @@ namespace settings_mac
 {
 // 「打开」。extensions 不带点（{"txt", "yaml"}），为空表示不限类型。取消时返回空路径。
 std::filesystem::path PromptOpenFile(HWND owner, const std::wstring &title, const std::vector<std::string> &extensions);
+// 可多选的「打开」；取消时返回空列表。
+std::vector<std::filesystem::path> PromptOpenFiles(HWND owner, const std::wstring &title,
+                                                   const std::vector<std::string> &extensions);
 // 「另存为」。default_name 是建议的文件名；extensions 的第一个是默认扩展名。存在时系统会先问是否覆盖。
 std::filesystem::path PromptSaveFile(HWND owner, const std::wstring &title, const std::wstring &default_name,
                                      const std::vector<std::string> &extensions);

@@ -6,8 +6,8 @@ namespace
 {
 TextStyle HelpParagraphStyle()
 {
-    // .help-simple-document p: 13px, line-height 1.8, --text-secondary
-    return DocStyle(13.0f, CORETEXT_FONT_WEIGHT_NORMAL, 1.8f, true);
+    // 设计稿 T_：body-2、neutral-faded、line-height 1.8。
+    return DocStyle(kFontBody, kWeightRegular, 1.8f, true);
 }
 
 } // namespace
@@ -18,9 +18,9 @@ VisualPtr BuildHelpPage(PageContext &context)
     page.SetTitleRole(TextRole::Secondary);
     SettingsModel *model = &context.model;
     const auto openUrl = [model](const std::string &url) { model->Post("openExternalUrl", Json(url)); };
-    const auto secondary = []() { return CurrentPalette().textSecondary; };
+    const auto secondary = []() { return CurrentPalette().fgNeutralFaded; };
 
-    // .help-document.help-simple-document: padding 24px 28px 26px.
+    // 设计稿：Card(padding 16) 里再套 paddingInline 8、paddingBlock 4。
     {
         auto doc = std::make_shared<Column>(0.0f);
         const auto paragraph = [&](std::vector<RichParagraph::Run> runs, float marginTop) {
@@ -54,8 +54,8 @@ VisualPtr BuildHelpPage(PageContext &context)
                  L"整双码进行筛选。",
                  L"在「整句与云候选」页设置整句模型、云候选和 AI 联想。需要使用网络代理时，请前往「高级」页。",
                  L"在「翻译与英文候选」页设置候选词翻译和英文上屏后自动补空格。"});
-        auto card = std::make_shared<PaddedSection>(doc, Thickness{28.0f, 24.0f, 28.0f, 26.0f});
-        page.AddRaw(card, 24.0f);
+        auto card = std::make_shared<PaddedSection>(doc, Thickness{24.0f, 20.0f, 24.0f, 20.0f});
+        page.AddRaw(card, kPageGap);
     }
 
     return page.Build();

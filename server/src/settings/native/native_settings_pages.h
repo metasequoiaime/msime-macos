@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Page builders of the Direct2D settings window, one per sidebar entry. They were ported
@@ -19,6 +20,14 @@
 // and the model's message listeners.
 namespace native_settings
 {
+// 选文件对话框的结果。paths 与 unresolved 都为空表示用户取消了。
+struct PickedFiles
+{
+    std::vector<std::wstring> paths;
+    // 选中了但取不到文件系统路径的项：调用方要把它们算进失败，不能让它们悄悄从批次里消失。
+    size_t unresolved = 0;
+};
+
 // Services the window offers to pages.
 class HostServices
 {
@@ -26,6 +35,12 @@ class HostServices
     virtual ~HostServices() = default;
     virtual HWND Hwnd() const = 0;
     virtual msimeui::Window *Window() const = 0;
+    // 设置页唯一的选文件入口：词库导入要一次选多个。
+    // 默认实现就是「取消」，测试宿主不必为了编译而实现一个永远用不上的对话框。
+    virtual PickedFiles PickFiles(const std::wstring &title, const wchar_t *filterName, const wchar_t *filterPattern)
+    {
+        return {};
+    }
     // `.dict-toast`: bottom-center of the content area, hides after a few seconds.
     virtual void ShowToast(const std::wstring &message, bool success = true) = 0;
     // `confirmDialog()`: modal with a cancel and a danger button.
@@ -116,20 +131,19 @@ using PageFactory = VisualPtr (*)(PageContext &context);
 
 struct PageInfo
 {
-    const char *id;       // data-target of the sidebar item
-    const wchar_t *title; // sidebar label
-    const wchar_t *icon;  // assets/sidebar/<icon>
+    const char *id;        // page id, also what --about / --voice and NavigateTo name
+    const wchar_t *title;  // sidebar label
+    std::string_view icon; // sidebar icon markup (native_settings_icons.h)
+    const wchar_t *group;  // sidebar group heading the page sits under
     PageFactory build;
 };
 
-// Sidebar order, as in partials/sidebar.html except that 输入 now comes before 外观. The
-// first entry is the page the window opens on.
+// Sidebar order and grouping of the design reference (输入 / 个性化 / 工具 / 数据 / 支持 / 其他).
+// The first entry is the page the window opens on.
 const std::vector<PageInfo> &Pages();
 
 VisualPtr BuildAppearancePage(PageContext &context);
 VisualPtr BuildInputPage(PageContext &context);
-VisualPtr BuildTranslationPage(PageContext &context);
-void AddSentenceSection(PageBuilder &page, PageContext &context);
 VisualPtr BuildHelpcodePage(PageContext &context);
 VisualPtr BuildShortcutPage(PageContext &context);
 VisualPtr BuildDictionaryPage(PageContext &context);
@@ -138,7 +152,11 @@ VisualPtr BuildVoicePage(PageContext &context);
 VisualPtr BuildScreenKeyboardPage(PageContext &context);
 VisualPtr BuildHandwritingPage(PageContext &context);
 VisualPtr BuildToolsPage(PageContext &context);
+// 「整句与云候选」页：整句模型与云候选分区（AddSentenceSection）在前，AI 联想在后。
 VisualPtr BuildAiPage(PageContext &context);
+VisualPtr BuildTranslationPage(PageContext &context);
+// 整句模型（Trigram、神经网络、octagram……）与云候选分区，挂在 page 末尾。
+void AddSentenceSection(PageBuilder &page, PageContext &context);
 VisualPtr BuildFloatingToolbarPage(PageContext &context);
 VisualPtr BuildStatsPage(PageContext &context);
 VisualPtr BuildAdvancedPage(PageContext &context);

@@ -75,7 +75,8 @@ candidate_translation_phonetics = false
 # 英文候选的译文是否显示词性、只显示第一条释义；与上面中文候选那两项分开设
 english_candidate_translation_show_pos = true
 english_candidate_translation_single_sense = false
-# 英文候选（英文候选模式与中文里混输的英文）显示音标（english.db 的 en_ipa），不依赖 english_candidate_translations
+# 英文候选（英文候选模式与中文里混输的英文）显示音标（english.db 的 en_ipa），不依赖 english_candidate_translations；
+# 词典里的音标与释义由停靠在候选窗旁的 DR Dict 弹窗显示，见 [dr_dict].english_popup
 english_candidate_phonetics = false
 # 中文输入状态下输入恰好等于 emoji 关键词时显示 emoji 候选（排在候选项列表最后，不做前缀匹配）
 emoji_mixed_input = false
@@ -209,6 +210,9 @@ proxy_server = ""
 [frequency_adjustment]
 # disabled / pin / halve / linear / promote
 mode = "promote"
+# 五笔候选的调频方式，取值同上，默认关闭（保持码表固定码序）；触发频次与线性步长两边共用
+wubi_mode = "disabled"
+japanese_mode = "promote"
 # 每选中几次执行一次调频，范围 1~10
 trigger_count = 1
 # 线性调频每次前移数量，范围 1~10
@@ -219,8 +223,8 @@ linear_step = 1
 # 用户数据同步
 #
 # 把配置、用户词条和统计备份到 WebDAV 或 S3 兼容存储。默认关闭：开启后会把个人数据
-# 上传到用户自己指定的位置，不是官方服务器。凭据永远不参与同步，远端那份是别的机器的
-# 钥匙串密文，传上去既解不开也多一份泄露面。
+# 上传到用户自己指定的位置，不是官方服务器。凭据永远不参与同步，远端那份是别的账户的
+# DPAPI 密文，传上去既解不开也多一份泄露面。
 # backend：off 不启用 / webdav / s3
 # 远端按设备分目录（devices/<设备标识>/），多台机器各写各的，不会互相覆盖。
 [sync]
@@ -236,7 +240,7 @@ include_models = false
 # 不用先在网盘里建文件夹：数据写在它下面的 msime 目录里，第一次上传时自动创建。
 webdav_url = ""
 webdav_username = ""
-# 密码加密后存在这里（密钥在登录钥匙串里），设置页写入时自动加密。
+# 密码用 DPAPI 加密后存在这里，设置页写入时自动加密。
 webdav_password = ""
 # S3 兼容（AWS S3、MinIO、Cloudflare R2、Backblaze B2、阿里云 OSS 等）
 s3_endpoint = ""
@@ -283,13 +287,13 @@ english_font = "Segoe UI"
 default_font = "Microsoft YaHei"
 # 主字体缺字时依次使用这些补充字体，最后回落到系统字体；[] 表示仅使用系统回落。
 fallback_fonts = ["Noto Sans SC", "Microsoft YaHei"]
-# 字体大小（px），可选：12–32
+# 字体大小（px），可选：12–72
 font_size = 16
-# 候选窗口顶部预编辑字号（px），可选：12–32
+# 候选窗口顶部预编辑字号（px），可选：12–72
 candidate_window_preedit_font_size = 16
 # 候选译文（含音标）的字体，"" 表示跟随 english_font；仅在开启候选词翻译时生效
 translation_font = ""
-# 候选译文字号（px），0 表示自动（候选字号的 78%），可选：0 或 8–32；仅在开启候选词翻译时生效
+# 候选译文字号（px），0 表示自动（候选字号的 78%），可选：0 或 8–72；仅在开启候选词翻译时生效
 translation_font_size = 0
 # 候选文字颜色，"auto" 跟随主题，或 #RRGGBB
 cand_text_color = "auto"
@@ -307,10 +311,15 @@ candidate_window_follow_cursor = true
 candidate_window_layout = "vertical"
 # 横向排列时强制单行：候选窗口最宽可到当前屏幕宽度，放不下才换行；关闭时最宽为屏幕一半
 candidate_window_single_line = false
-# 横排固定宽度、竖排固定高度。比例为光标所在屏幕工作区的 1/8 到 3/4，放不下的候选移到下一页。
+# 横向排列时固定宽度：候选窗口宽度始终为屏幕宽度的 candidate_window_fixed_width_ratio，
+# 一行放不下的候选移到下一页，page_size 变为每页候选数量上限
 candidate_window_fixed_width = false
+# 固定宽度占当前屏幕宽度的比例，可选：0.125–0.75
 candidate_window_fixed_width_ratio = 0.25
+# 纵向排列时固定高度：候选窗口高度始终为屏幕高度的 candidate_window_fixed_height_ratio，
+# 候选少时下方留空，放不下的候选移到下一页，page_size 变为每页候选数量上限
 candidate_window_fixed_height = false
+# 固定高度占当前屏幕高度的比例，可选：0.125–0.75
 candidate_window_fixed_height_ratio = 0.375
 # 候选窗口与悬浮工具栏皮肤，可选："fluent", "wechat", "wechat_scroll", "graphite", "willow_green", "autumn_osmanthus", "microsoft"，或外部皮肤的 id
 candidate_skin = "fluent"
@@ -320,10 +329,6 @@ candidate_skin = "fluent"
 candidate_window_preedit_style = "pinyin"
 # 双拼方案下候选窗预编辑显示转换后的全拼分词（ni'hao），关闭时显示双拼原串
 candidate_window_preedit_shuangpin_quanpin = false
-# 固定排位候选词是否显示徽标
-candidate_fixed_badge = true
-# 固定排位候选词徽标样式，可选："paperclip", "pushpin", "dot"
-candidate_fixed_badge_style = "paperclip"
 # AI 联想候选词的来源徽标样式，可选："robot"（🤖）, "whale"（🐳）
 candidate_ai_badge_style = "robot"
 # TSF 行内预编辑样式，可选："raw", "pinyin", "empty"
@@ -409,10 +414,13 @@ shuangpin_preedit_mode = "shuangpin"
 # 或 "custom/<文件名>"（数据目录 shuangpin\custom\<文件名>.toml 中的自定义方案，写法见 docs/custom-shuangpin.example.toml）
 # shuangpin_schema = "xiaohe"
 shuangpin_schema = "xiaohe"
-# 五笔方案，当前仅支持 "wubi86"；98 版待词库发布后另开任务接线
+# 五笔码表版本，可选："wubi86"（86 五笔）、"wubi98"（98 五笔）、"wubixsj"（新世纪五笔）
 wubi_schema = "wubi86"
 # 五笔拼音混输：同一串字母同时给五笔码表和全拼，五笔候选在前、拼音候选按权重追加在后
 wubi_mixed_pinyin = false
+# 混输时在拼音打出的候选后显示该词的五笔全码（如「中 khk」），边打拼音边看五笔怎么敲
+# 只作用于候选窗显示，不改排序、不改上屏；五笔码表命中的候选行本身不重复显示码
+wubi_code_hint = false
 # 五笔 z 键角色，可选："off", "wildcard"：
 #   off      -> z 不进码（默认）
 #   wildcard -> z 匹配码表中该位置的任意一个字母（含首位）
@@ -432,7 +440,8 @@ japanese_edit_by_kana = true
 escape_keeps_selected_word = false
 # 回车上屏英文时把该英文单词写入英文词库，下次可作为候选
 enter_learns_english_word = true
-# 英文候选模式下用空格、数字键或鼠标选词后自动补一个空格，回车和标点上屏不补
+# 英文候选模式（Ctrl+Shift+E）下用空格、数字键或鼠标上屏英文候选后自动补一个空格；
+# 回车与标点上屏不补，数字开头或以撇号结尾的词也不补
 english_commit_with_space = true
 # 上屏文字和光标前后的文字之间，汉字挨着英文字母或数字时自动补一个半角空格；已有空格或标点的地方不补（默认关闭）
 chinese_ascii_spacing = false
@@ -521,6 +530,17 @@ quanpin_helpcode = true
 quanpin_helpcode_schema = "ziranma"
 # 是否在候选窗口中显示全拼辅助码
 show_qp_helpcode_in_candidate_window = true
+# 翻页键触发辅助码：翻过页（不在第一页）之后接着敲的字母不再当拼音，而是末尾辅助码，相当于在输入末尾补了
+# 末尾辅助码的引导键（如 ulpb 翻页后敲 x 就是 ulpb|x），一码重排、两码筛选。按翻页键分组各一个开关，只在
+# 对应的翻页键本身开着（上面的 paging_*）时生效。与末尾、句中、直接辅助码的触发方式独立，可以同时开着：
+# 双拼要开着双拼辅助码或直接辅助码，前面是一个个完整音节（直接触发时末尾已有的单码会挪进来当第一码，万象式
+# 直接辅助码下各音节的辅码会先删掉）；全拼要开着全拼辅助码，每一节都是完整拼音。退格删掉这个辅码时回到翻页
+# 时的输入和那一页
+paging_helpcode_minus_equal = false
+paging_helpcode_comma_period = false
+paging_helpcode_brackets = false
+paging_helpcode_tab = false
+paging_helpcode_page_up_down = false
 
 #
 # Quanpin
@@ -592,7 +612,8 @@ hotkey_ctrl_f9 = true
 hotkey_ctrl_win = false
 hotkey_rctrl_ralt = false
 hotkey_hold_space_lock = true
-# ASR 服务: doubao | openai | siliconflow | groq
+# ASR 服务: apple_device | doubao | openai | siliconflow | groq
+# apple_device 使用 macOS 设备端语音识别，无需 Token，不回退到在线服务，也不执行在线润色。
 # openai / siliconflow / groq 均走 OpenAI 兼容的 /v1/audio/transcriptions。
 asr_provider = "doubao"
 # 豆包鉴权方式: api_key | legacy
@@ -688,7 +709,7 @@ quick_phrase_frequency = true # 快捷短语参与调频：常越过它选别的
 # 颜文字（general.kaomoji_mixed_input）、符号（general.symbol_mixed_input）、快捷短语（quick_phrase_candidates）、
 # 日期时间（date_time_candidates）都不再混进候选，各自的开关值保留
 mixed_candidates = true
-date_time_candidates = false # 全拼/双拼下输入 rq / riqi / date、sj / shijian / time、xq / xingqi / week 时，把当前日期、时间、星期混进候选
+date_time_candidates = false # 全拼/双拼下输入 rq / riqi / date、sj / shijian / time、xq / xingqi / week / day 时，把当前日期、时间、星期混进候选；输入 rqsj / sjrq / riqishijian / shijianriqi / datetime 时，混进日期加时间
 date_time_menu = true # 日期时间混入候选时，在第三位放一个「📅日期」入口，选中后候选框换成全部日期格式（与 Shift+T 模式相同）
 radical_mode = true # Shift+U 进入 U 模式（部件拆字反查）：输入部件拼音连写，候选出汉字并反显注音
 date_time_mode = true # Shift+T 进入日期与时间快捷输入模式（全拼/双拼/五笔）
@@ -697,10 +718,9 @@ kaomoji_mode = true # Shift+M 进入颜文字快捷输入模式（支持全拼/�
 symbol_mode = true # Shift+S 进入符号快捷输入模式：输入分组码（xl 希腊字母、sx 数学、szq 带圈数字、jt 箭头）或符号名（alpha、infinity）
 jianpin_mode = true # Shift+J 进入超级简拼模式（仅双拼生效；全拼直接输入声母即为简拼，无需该模式）
 y_mode = true # Shift+Y 进入临时英文模式（中文状态下直接打英文，上屏后回到中文）
-r_mode = true # Shift+R 进入临时日语模式（中文状态下使用罗马字输入日语，上屏后回到中文）
-v_mode = true # V 模式：V 后接数字转中文（V123 → 一百二十三，V123.45 → 壹佰贰拾叁元肆角伍分）或计算算式（V1+2*3 → 7）；双拼和五笔用大写 V，全拼大小写均可
+r_mode = true # Shift+R 在中文与日语之间临时切换，日语模式下使用全拼输入中文
+v_mode = true # V 模式：V 后接数字转中文（V123、V123.45）或计算算式（V1+2*3、V2^10，支持 + - * / % ^ 和括号）；字母选候选（a 是第一个），￥ 上屏金额大写，回车直接上屏结果；双拼和五笔用大写 V，全拼大小写均可
 
-#
 # AI Assistant
 # AI 辅助
 #
@@ -752,6 +772,8 @@ model_openrouter = ""
 model_jev = ""
 model_ollama = ""
 candidate_limit = 3
+# AI 联想候选在首页的位置。page_end 放在首页最后一个普通候选的位置（首页末格是表情时紧挨表情前面），首页没有空位时排到第二页；second 紧跟首选，有云候选时排在云候选后面，没有云候选但有英文候选时排在英文后面。
+candidate_position = "page_end"
 # DeepSeek 思考强度: disabled | low | high | max，仅 DeepSeek 生效。开启后联想明显变慢。
 thinking = "disabled"
 # 请求里是否带 response_format={"type":"json_object"}，AI 联想与候选词翻译共用。

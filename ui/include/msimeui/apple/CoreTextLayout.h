@@ -18,6 +18,13 @@ enum CORETEXT_FACTORY_TYPE : UINT32
     CORETEXT_FACTORY_TYPE_SHARED = 0,
     CORETEXT_FACTORY_TYPE_ISOLATED = 1,
 };
+struct CORETEXT_FONT_AXIS_VALUE
+{
+    UINT32 axisTag;
+    FLOAT value;
+};
+constexpr UINT32 CORETEXT_FONT_AXIS_TAG_WEIGHT = 0x74676877u; // 'wght'
+
 enum CORETEXT_FONT_WEIGHT : UINT32
 {
     CORETEXT_FONT_WEIGHT_THIN = 100,
@@ -266,6 +273,7 @@ MSIME_COM_IID(CoreTextFormat)
 MSIME_COM_IID(CoreTextFormat1)
 MSIME_COM_IID(CoreTextLayout)
 MSIME_COM_IID(CoreTextLayout1)
+MSIME_COM_IID(CoreTextLayout4)
 MSIME_COM_IID(CoreTextInlineObject)
 MSIME_COM_IID(CoreTextPixelSnapping)
 MSIME_COM_IID(CoreTextRenderer)
@@ -484,6 +492,19 @@ struct CoreTextLayout1 : public CoreTextLayout
     virtual HRESULT STDMETHODCALLTYPE GetCharacterSpacing(UINT32 currentPosition, FLOAT *leadingSpacing,
                                                           FLOAT *trailingSpacing, FLOAT *minimumAdvanceWidth,
                                                           CORETEXT_TEXT_RANGE *textRange = nullptr) = 0;
+};
+
+struct CoreTextLayout4 : public CoreTextLayout1
+{
+    using MsimeParent = CoreTextLayout1;
+    virtual HRESULT STDMETHODCALLTYPE SetFontAxisValues(const CORETEXT_FONT_AXIS_VALUE *fontAxisValues,
+                                                        UINT32 fontAxisValueCount,
+                                                        CORETEXT_TEXT_RANGE textRange) = 0;
+    virtual UINT32 STDMETHODCALLTYPE GetFontAxisValueCount(UINT32 currentPosition) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetFontAxisValues(UINT32 currentPosition,
+                                                        CORETEXT_FONT_AXIS_VALUE *fontAxisValues,
+                                                        UINT32 fontAxisValueCount,
+                                                        CORETEXT_TEXT_RANGE *textRange = nullptr) = 0;
 };
 
 struct CoreTextPixelSnapping : public IUnknown

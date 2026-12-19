@@ -11,6 +11,7 @@
 // 组合文本的改动在一次处理结束时才推给宿主（_FlushMarkedText），中间态不闪烁。
 
 #include "text_service.h"
+#include "engine/contracts/character_width.h"
 
 #include <algorithm>
 #include <cwctype>
@@ -294,6 +295,13 @@ void TextService::_ClearCreatingWordState()
     _pendingCreateWordPreedit.clear();
 }
 
+std::wstring TextService::_ApplyCharacterWidthForCommit(const std::wstring &text) const
+{
+    if (!_engine.GetDoubleSingleByteMode())
+        return text;
+    return FanyImeCharacterWidth::ToFullWidth(text);
+}
+
 HRESULT TextService::_HandleToogleIMEMode()
 {
     std::wstring commitString = _wordForCreatingWord;
@@ -313,6 +321,7 @@ HRESULT TextService::_HandleToogleIMEMode()
 
     if (!commitString.empty())
     {
+        commitString = _ApplyCharacterWidthForCommit(commitString);
         const HRESULT hr = _AddCharAndFinalize(commitString);
         if (SUCCEEDED(hr))
         {
@@ -397,6 +406,7 @@ HRESULT TextService::_HandleCommitCandidateAndContinue(const std::wstring &paylo
     }
     const std::wstring buffer = _engine.GetKeystrokeBuffer();
 
+    commitText = _ApplyCharacterWidthForCommit(commitText);
     if (!_composing)
     {
         if (commitText.empty())
@@ -410,6 +420,7 @@ HRESULT TextService::_HandleCommitCandidateAndContinue(const std::wstring &paylo
 
     const std::size_t consume = (std::min)(consumed, buffer.size());
     const std::wstring remainder = buffer.substr(consume);
+    const std::wstring remainderText = _ApplyCharacterWidthForCommit(remainder);
 
     if (!commitText.empty())
     {
@@ -668,7 +679,7 @@ HRESULT TextService::_HandleCompositionFinalize(BOOL isCandidateList)
         const std::wstring candidate = _engine.GetKeystrokeBuffer();
         if (!candidate.empty())
         {
-            const HRESULT hr = _AddCharAndFinalize(candidate);
+            const HRESULT hr = _AddCharAndFinalize(_ApplyCharacterWidthForCommit(candidate));
             if (FAILED(hr))
             {
                 return hr;
@@ -792,7 +803,8 @@ HRESULT TextService::_HandleCompositionBackspace(std::uint64_t requestId)
             }
         }
         if (reply.msgType != FanyImeReplyType::TransportUnavailable &&
-            (retreatCaret == 0 || reply.msgType != FanyImeReplyType::Normal))
+            (retreatCaret == 0 || (reply.msgType != FanyImeReplyType::Normal &&
+                                   reply.msgType != FanyImeReplyType::NormalVerbatim)))
         {
             requestId = FANY_IME_NO_REQUEST_ID;
         }
@@ -966,7 +978,7 @@ HRESULT TextService::_HandleCompositionPunctuation(UINT code, WCHAR wch, std::ui
             {
                 punctuationStr = reply.text;
             }
-            else if (reply.msgType != FanyImeReplyType::Normal)
+            else if (reply.msgType != FanyImeReplyType::Normal && reply.msgType != FanyImeReplyType::NormalVerbatim)
             {
                 return S_OK;
             }
@@ -1033,8 +1045,10 @@ HRESULT TextService::_HandleCompositionPunctuation(UINT code, WCHAR wch, std::ui
     }
 
     const bool hasActiveComposition = _composing;
-    const std::wstring punctuationCommitText =
+    std::wstring punctuationCommitText =
         hasActiveComposition ? BuildPunctuationCommitText(_wordForCreatingWord, punctuationStr) : punctuationStr;
+    // 全角输入：键盘提交的文字（含补出的标点）转全角；语音与外部插入不经过这里。
+    punctuationCommitText = _ApplyCharacterWidthForCommit(punctuationCommitText);
     _wordForCreatingWord.clear();
     _pendingCreateWordPreedit.clear();
 
@@ -1102,7 +1116,7 @@ HRESULT TextService::_HandleCandidateFinalize(std::uint64_t requestId, const std
 {
     HRESULT hr = S_OK;
     const size_t keystrokeBufLen = _engine.GetVirtualKeyLength();
-    const std::wstring &pendingCommitCandidate = prefetchedText;
+    const std::wstring pendingCommitCandidate = _ApplyCharacterWidthForCommit(prefetchedText);
 
     if (keystrokeBufLen)
     {
@@ -1134,18 +1148,20 @@ HRESULT TextService::_HandleCandidateFinalize(std::uint64_t requestId, const std
         {
             return hr;
         }
-        else if (reply.msgType == FanyImeReplyType::Normal)
+        else if (reply.msgType == FanyImeReplyType::Normal || reply.msgType == FanyImeReplyType::NormalVerbatim)
         {
             _wordForCreatingWord.clear();
             _pendingCreateWordPreedit.clear();
-            if (reply.text.find(L'\n') != std::wstring::npos)
+            const std::wstring commitText =
+                reply.msgType == FanyImeReplyType::NormalVerbatim ? reply.text : _ApplyCharacterWidthForCommit(reply.text);
+            if (commitText.find(L'\n') != std::wstring::npos)
             {
-                return _CommitMultilineCandidate(reply.text);
+                return _CommitMultilineCandidate(commitText);
             }
-            hr = _InsertTextToComposition(reply.text);
+            hr = _InsertTextToComposition(commitText);
             if (FAILED(hr))
             {
-                hr = _AddComposingAndChar(reply.text);
+                hr = _AddComposingAndChar(commitText);
             }
             if (FAILED(hr))
             {
@@ -2040,7 +2056,8 @@ HRESULT TextService::_ExecuteSmartPunctuationAction(WCHAR wch, KEYSTROKE_FUNCTIO
     const bool smartEnabled = Global::SmartPunctuationEnabled.load(std::memory_order_relaxed);
     if (function == FUNCTION_SMART_PUNCTUATION_CONVERT)
     {
-        const auto insertPlainSpace = [&]() -> HRESULT { return _AddCharAndFinalize(L" "); };
+        const std::wstring plainSpace = _ApplyCharacterWidthForCommit(L" ");
+        const auto insertPlainSpace = [&]() -> HRESULT { return _AddCharAndFinalize(plainSpace); };
         if (!smartEnabled || state.kind != SmartPunctuationAction::Kind::ChineseCommitted || state.chineseLeft == 0)
         {
             return insertPlainSpace();
@@ -2103,6 +2120,7 @@ HRESULT TextService::_ExecuteSmartPunctuationAction(WCHAR wch, KEYSTROKE_FUNCTIO
         {
             return E_FAIL;
         }
+        chinese = _ApplyCharacterWidthForCommit(chinese);
         const HRESULT insertHr = _AddCharAndFinalize(chinese);
         if (SUCCEEDED(insertHr))
         {

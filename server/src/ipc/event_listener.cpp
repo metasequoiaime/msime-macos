@@ -867,7 +867,8 @@ bool SendCurrentDataToClient(uint64_t client_id, uint64_t activation_epoch, uint
     }
     if (sent &&
         (msg_type == Global::DataFromServerMsgType::Normal ||
-         msg_type == Global::DataFromServerMsgType::CommitExactText) &&
+         msg_type == Global::DataFromServerMsgType::CommitExactText ||
+         msg_type == Global::DataFromServerMsgType::NormalVerbatim) &&
         IsPipeActivationCurrent(client_id, activation_epoch))
     {
         ClearState();
