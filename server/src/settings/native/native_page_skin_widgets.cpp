@@ -4,6 +4,9 @@
 #include "msimeui/Fonts.h"
 #include "msimeui/Window.h"
 
+#include "window/floating_toolbar_icons.h"
+#include "window/floating_toolbar_metrics.h"
+
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -56,16 +59,21 @@ bool PushRoundedClipLayer(msimeui::DeviceResources &dr, const RectF &rect, float
 
 struct ToolbarIcon
 {
-    wchar_t codepoint;
-    const wchar_t *fallback;
+    std::string_view svg;
     int item; // index into Options::items, -1 always shown
 };
 
-// ftb/default.html after the preview strips #en, #fullwidth and #puncEn.
+// The macOS toolbar design's SVG icons (../msime-design/assets/fluent-icons) in the order
+// of ftb/default.html after the preview strips #en, #fullwidth and #puncEn.
 const ToolbarIcon kToolbarIcons[] = {
-    {0xE982, L"中", -1}, {0xEC46, L"半", 0}, {0xF111, L"。", 1}, {0xE88D, L"简", 2},
-    {0xE76E, L"表", 3},  {0xE765, L"键", 4}, {0xEE56, L"手", 5}, {0xE713, L"设", 6},
+    {toolbar_icons::kStatusCn, -1},  {toolbar_icons::kWidthHalf, 0}, {toolbar_icons::kPunctCn, 1},
+    {toolbar_icons::kScriptSimp, 2}, {toolbar_icons::kEmoji, 3},     {toolbar_icons::kKeyboard, 4},
+    {toolbar_icons::kHandwriting, 5}, {toolbar_icons::kSettings, 6},
 };
+
+// The design draws the SVG at 16px in an 18px button slot.
+constexpr float kToolbarIconSizeFactor =
+    floating_toolbar_metrics::kIconSize / floating_toolbar_metrics::kButtonSize;
 
 // The skin's button keys for kToolbarIcons, in the same order, with the state each icon shows:
 // Chinese input, half width, Chinese punctuation, simplified.
@@ -122,19 +130,22 @@ SizeF ToolbarPreview::ImageExtent() const
 
 float ToolbarPreview::BarWidth() const
 {
-    const float s = options_.scale;
-    const float icon = options_.iconSize * s;
+    const float s = options_.scale * options_.iconSize / floating_toolbar_metrics::kBaseIconSizeSetting;
     int count = 0;
     for (const auto &entry : kToolbarIcons)
         count += entry.item < 0 || options_.items[entry.item] ? 1 : 0;
-    const float b = CssBorder(1.4f);
-    return b + 8.0f * s + 2.5f * s + 6.0f * s + 4.0f * s + 1.2f * s + 6.0f * s + count * icon +
-           std::max(count - 1, 0) * 6.0f * s + 4.0f * s + b;
+    const float width = 2.0f * floating_toolbar_metrics::kBorderWidth + floating_toolbar_metrics::kPaddingLeft +
+                        floating_toolbar_metrics::kHandleWidth + floating_toolbar_metrics::kDividerMarginLeft +
+                        floating_toolbar_metrics::kDividerWidth + floating_toolbar_metrics::kDividerMarginRight +
+                        count * floating_toolbar_metrics::kButtonSize +
+                        std::max(count - 1, 0) * floating_toolbar_metrics::kButtonGap +
+                        floating_toolbar_metrics::kPaddingRight;
+    return width * s;
 }
 
 float ToolbarPreview::ImageScale() const
 {
-    return options_.scale * options_.iconSize / 24.0f;
+    return options_.scale * options_.iconSize / floating_toolbar_metrics::kBaseIconSizeSetting;
 }
 
 SizeF ToolbarPreview::Measure(const SizeF &availableSize)
@@ -146,7 +157,8 @@ SizeF ToolbarPreview::Measure(const SizeF &availableSize)
         return {options_.centered ? availableSize.width : std::min(extent.width * s, availableSize.width),
                 extent.height * s};
     }
-    const float height = 35.0f * options_.scale;
+    const float height = floating_toolbar_metrics::kBarHeight *
+                         (options_.scale * options_.iconSize / floating_toolbar_metrics::kBaseIconSizeSetting);
     return {options_.centered ? availableSize.width : std::min(BarWidth(), availableSize.width), height};
 }
 
@@ -165,9 +177,10 @@ void ToolbarPreview::Render(msimeui::DeviceResources &dr)
         RenderImage(dr);
         return;
     }
-    const float s = options_.scale;
+    const float s = options_.scale * options_.iconSize / floating_toolbar_metrics::kBaseIconSizeSetting;
+    const float border = floating_toolbar_metrics::kBorderWidth * s;
     const float width = BarWidth();
-    const float height = 35.0f * s;
+    const float height = floating_toolbar_metrics::kBarHeight * s;
     const float x = options_.centered ? std::round(bounds_.x + (bounds_.width - width) * 0.5f) : bounds_.x;
     const RectF bar = {x, bounds_.y, width, height};
     const float radius = look_.radius * s;
@@ -182,41 +195,32 @@ void ToolbarPreview::Render(msimeui::DeviceResources &dr)
         }
     }
     FillRounded(dr, bar, radius, look_.bg);
-    StrokeRounded(dr, bar, radius, look_.border, 1.4f);
+    StrokeRounded(dr, bar, radius, look_.border, border);
 
-    const float b = CssBorder(1.4f);
-    float cx = bar.x + b + 8.0f * s;
+    float cx = bar.x + border + floating_toolbar_metrics::kPaddingLeft * s;
     const float cy = bar.y + height * 0.5f;
-    FillRounded(dr, {cx, cy - 7.0f * s, 2.5f * s, 14.0f * s}, 2.0f * s, look_.handle);
-    cx += 2.5f * s + 6.0f * s + 4.0f * s;
-    FillRect(dr, {cx, bar.y + b, 1.2f * s, height - b * 2.0f}, look_.divider);
-    cx += 1.2f * s + 6.0f * s;
+    const float handleWidth = floating_toolbar_metrics::kHandleWidth * s;
+    const float handleHeight = floating_toolbar_metrics::kHandleHeight * s;
+    FillRounded(dr, {cx, cy - handleHeight * 0.5f, handleWidth, handleHeight},
+                floating_toolbar_metrics::kHandleRadius * s, look_.handle);
+    cx += handleWidth + floating_toolbar_metrics::kDividerMarginLeft * s;
+    const float dividerWidth = floating_toolbar_metrics::kDividerWidth * s;
+    FillRect(dr, {cx, bar.y + border, dividerWidth, height - border * 2.0f}, look_.divider);
+    cx += dividerWidth + floating_toolbar_metrics::kDividerMarginRight * s;
 
-    const float icon = options_.iconSize * s;
+    const float button = floating_toolbar_metrics::kButtonSize * s;
+    const float gap = floating_toolbar_metrics::kButtonGap * s;
+    const float visual = floating_toolbar_metrics::kIconSize * s;
     bool first = true;
     for (const auto &entry : kToolbarIcons)
     {
         if (entry.item >= 0 && !options_.items[entry.item])
             continue;
         if (!first)
-            cx += 6.0f * s;
+            cx += gap;
         first = false;
-        const RectF box = {cx, cy - icon * 0.5f, icon, icon};
-        const msimeui::IconGlyph glyph = msimeui::ResolveIconGlyph(entry.codepoint);
-        TextStyle style;
-        style.lineHeight = 1.0f;
-        if (glyph.family)
-        {
-            style.family = glyph.family;
-            style.size = options_.iconSize * 0.82f * s;
-            DrawCentered(dr, std::wstring(1, glyph.codepoint), style, box, look_.icon);
-        }
-        else
-        {
-            style.size = options_.iconSize * 0.8f * s;
-            DrawCentered(dr, entry.fallback, style, box, look_.icon);
-        }
-        cx += icon;
+        DrawIcon(dr, entry.svg, {cx + (button - visual) * 0.5f, cy - visual * 0.5f, visual, visual}, look_.icon);
+        cx += button;
     }
 }
 
@@ -268,19 +272,11 @@ void ToolbarPreview::RenderImage(msimeui::DeviceResources &dr)
             continue;
         }
         const float shorter = std::min(box.width, box.height);
-        const msimeui::IconGlyph glyph = msimeui::ResolveIconGlyph(entry.codepoint);
-        TextStyle style;
-        style.lineHeight = 1.0f;
-        style.size = slot.iconSizeDip > 0.0 ? static_cast<float>(slot.iconSizeDip) * s : shorter * 0.82f;
-        if (glyph.family)
-        {
-            style.family = glyph.family;
-            DrawCentered(dr, std::wstring(1, glyph.codepoint), style, box, look_.icon);
-        }
-        else
-        {
-            DrawCentered(dr, entry.fallback, style, box, look_.icon);
-        }
+        const float visual =
+            slot.iconSizeDip > 0.0 ? static_cast<float>(slot.iconSizeDip) * s : shorter * kToolbarIconSizeFactor;
+        DrawIcon(dr, entry.svg,
+                 {box.x + (box.width - visual) * 0.5f, box.y + (box.height - visual) * 0.5f, visual, visual},
+                 look_.icon);
     }
 }
 // ---------------------------------------------------------------------------------

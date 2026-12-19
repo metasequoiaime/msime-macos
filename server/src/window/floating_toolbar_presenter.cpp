@@ -12,7 +12,9 @@
 #include "utils/common_utils.h"
 #include "utils/window_utils.h"
 #include "window/small_windows.h"
+#include "window/floating_toolbar_icons.h"
 #include "window/floating_toolbar_image_layout.h"
+#include "window/floating_toolbar_metrics.h"
 #include "window/floating_toolbar_skin.h"
 
 #include "msimeui/Controls.h"
@@ -26,6 +28,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include "msimeui/apple/QuartzGraphics.h"
 #include "msimeui/apple/CoreTextLayout.h"
 #include <filesystem>
@@ -33,6 +36,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "msimeui/apple/AppleRef.h"
@@ -55,7 +59,7 @@ constexpr float kShadowPadLeft = 16.0f;
 constexpr float kShadowPadTop = 14.0f;
 constexpr float kShadowPadRight = 32.0f;
 constexpr float kShadowPadBottom = 34.0f;
-constexpr float kToolbarStrokeWidth = 1.4f;
+constexpr float kToolbarStrokeWidth = floating_toolbar_metrics::kBorderWidth;
 // D2D centres the stroke on the card edge, so half of it lies outside the card.
 // Without the shadow margin the host still needs that half plus its antialiased
 // fringe, or the window edge clips the border.
@@ -63,37 +67,101 @@ constexpr float kNoShadowPad = 1.0f;
 static_assert(kNoShadowPad >= kToolbarStrokeWidth * 0.5f);
 constexpr float kToolbarGlyphFontSizeFactor = 0.82f;
 constexpr float kToolbarUnderlinedTextFontSizeFactor = 0.58f;
+// The design draws the SVG at 16px in an 18px button slot.
+constexpr float kToolbarIconSizeFactor =
+    floating_toolbar_metrics::kIconSize / floating_toolbar_metrics::kButtonSize;
 // 工具栏 HWND 上的动图帧定时器。宿主自己的定时器编号见 ime_windows_internal.h（2–14），这里避开它们。
 constexpr UINT_PTR kToolbarAnimationTimerId = 0x0A12;
-// Every toolbar icon carries a text fallback: "Segoe Fluent Icons" ships with
-// Windows 11 only, and the Windows 10 build of "Segoe MDL2 Assets" may predate
-// some of the IME-specific codepoints below. DirectWrite substitutes a font
-// silently rather than failing, so without this the button renders as a blank
-// box (issue #232).
-struct ToolbarIcon
-{
-    wchar_t codepoint;
-    const wchar_t *fallbackText;
-};
+constexpr std::string_view kIconJa = toolbar_icons::kStatusJa;
+constexpr std::string_view kIconCn = toolbar_icons::kStatusCn;
+constexpr std::string_view kIconEn = toolbar_icons::kStatusEn;
+constexpr std::string_view kIconHalfWidth = toolbar_icons::kWidthHalf;
+constexpr std::string_view kIconFullWidth = toolbar_icons::kWidthFull;
+constexpr std::string_view kIconPuncEn = toolbar_icons::kPunctEn;
+constexpr std::string_view kIconPuncCn = toolbar_icons::kPunctCn;
+constexpr std::string_view kIconSimplified = toolbar_icons::kScriptSimp;
+constexpr std::string_view kIconTraditional = toolbar_icons::kScriptTrad;
+constexpr std::string_view kIconEmoji = toolbar_icons::kEmoji;
+constexpr std::string_view kIconKeyboard = toolbar_icons::kKeyboard;
+constexpr std::string_view kIconHandwriting = toolbar_icons::kHandwriting;
+constexpr std::string_view kIconSettings = toolbar_icons::kSettings;
 
-constexpr ToolbarIcon kIconJa = {0xE7DE, L"日"};
-constexpr ToolbarIcon kIconCn = {0xE982, L"中"};
-constexpr ToolbarIcon kIconEn = {0xE983, L"英"};
-constexpr ToolbarIcon kIconHalfWidth = {0xEC46, L"半"};
-constexpr ToolbarIcon kIconFullWidth = {0xF138, L"全"};
-constexpr ToolbarIcon kIconPuncEn = {0xF110, L","};
-constexpr ToolbarIcon kIconPuncCn = {0xF111, L"。"};
-constexpr ToolbarIcon kIconSimplified = {0xE88D, L"简"};
-constexpr ToolbarIcon kIconTraditional = {0xE88C, L"繁"};
-constexpr ToolbarIcon kIconEmoji = {0xE76E, L"表"};
-constexpr ToolbarIcon kIconKeyboard = {0xE765, L"键"};
-constexpr ToolbarIcon kIconHandwriting = {0xEE56, L"手"};
-constexpr ToolbarIcon kIconSettings = {0xE713, L"设"};
+std::string CssHex(const QUARTZ_COLOR_F &color)
+{
+    char buffer[8] = {};
+    const auto channel = [](float value) {
+        return static_cast<int>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+    };
+    std::snprintf(buffer, sizeof(buffer), "#%02x%02x%02x", channel(color.r), channel(color.g), channel(color.b));
+    return buffer;
+}
+
+std::string TintToolbarSvg(std::string_view markup, const QUARTZ_COLOR_F &color)
+{
+    const std::string hex = CssHex(color);
+    std::string tinted(markup);
+    for (size_t pos = 0; (pos = tinted.find("currentColor", pos)) != std::string::npos;)
+    {
+        tinted.replace(pos, 12, hex);
+        pos += hex.size();
+    }
+    if (color.a < 1.0f)
+    {
+        char opacity[32] = {};
+        std::snprintf(opacity, sizeof(opacity), " opacity=\"%.3f\"", color.a);
+        const size_t svg = tinted.find("<svg");
+        if (svg != std::string::npos)
+        {
+            tinted.insert(svg + 4, opacity);
+        }
+    }
+    return tinted;
+}
+
+void DrawToolbarSvg(msimeui::DeviceResources &deviceResources, std::string_view markup, const RectF &box,
+                    const QUARTZ_COLOR_F &color)
+{
+    QuartzRenderTarget *target = deviceResources.GetRenderTarget();
+    if (!target || markup.empty() || box.width <= 0.0f || box.height <= 0.0f)
+    {
+        return;
+    }
+    float dpiX = 96.0f;
+    float dpiY = 96.0f;
+    target->GetDpi(&dpiX, &dpiY);
+    const float scale = dpiX > 0.0f ? dpiX / 96.0f : 1.0f;
+    QUARTZ_MATRIX_3X2_F transform;
+    target->GetTransform(&transform);
+    RectF dest = box;
+    if (transform._11 == 1.0f && transform._22 == 1.0f && transform._12 == 0.0f && transform._21 == 0.0f)
+    {
+        const float width = std::max(std::round(box.width * scale), 1.0f) / scale;
+        const float height = std::max(std::round(box.height * scale), 1.0f) / scale;
+        const float x = box.x + (box.width - width) * 0.5f + transform._31;
+        const float y = box.y + (box.height - height) * 0.5f + transform._32;
+        dest = {std::round(x * scale) / scale - transform._31, std::round(y * scale) / scale - transform._32, width,
+                height};
+    }
+    // Every icon is a compile-time constant, so its address identifies it; a handful of
+    // colors per icon (theme, hover, disabled) keeps this small.
+    static std::map<std::pair<const char *, std::string>, std::string> cache;
+    const auto key = std::make_pair(markup.data(), CssHex(color) + std::to_string(color.a));
+    auto entry = cache.find(key);
+    if (entry == cache.end())
+    {
+        entry = cache.emplace(key, TintToolbarSvg(markup, color)).first;
+    }
+    if (QuartzBitmap *bitmap = deviceResources.GetSvgBitmap(entry->second, msimeui::SizeF{dest.width, dest.height}))
+    {
+        target->DrawBitmap(bitmap, Quartz::RectF(dest.x, dest.y, dest.x + dest.width, dest.y + dest.height));
+    }
+}
 
 float ToolbarUserScale()
 {
     const float scale = static_cast<float>(GetConfiguredFloatingToolbarScale());
-    const float fontFactor = static_cast<float>(GetConfiguredFloatingToolbarFontSize()) / 24.0f;
+    const float fontFactor = static_cast<float>(GetConfiguredFloatingToolbarFontSize()) /
+                             floating_toolbar_metrics::kBaseIconSizeSetting;
     const float combined = (scale > 0.0f ? scale : 1.0f) * (fontFactor > 0.0f ? fontFactor : 1.0f);
     return combined > 0.05f ? combined : 1.0f;
 }
@@ -103,18 +171,20 @@ class ToolbarIconButton : public msimeui::Visual
   public:
     using ClickHandler = std::function<void()>;
 
-    ToolbarIconButton(wchar_t glyph, std::wstring glyphFamily, std::wstring text, float width, float height)
-        : glyph_(glyph), glyphFamily_(std::move(glyphFamily)), text_(std::move(text)), width_(width), height_(height),
-          size_((std::min)(width, height)), glyphSize_(size_ * kToolbarGlyphFontSizeFactor)
+    ToolbarIconButton(std::string_view iconSvg, std::wstring text, float width, float height)
+        : iconSvg_(iconSvg), text_(std::move(text)), width_(width), height_(height),
+          size_((std::min)(width, height)), glyphSize_(size_ * kToolbarGlyphFontSizeFactor),
+          iconSize_(size_ * kToolbarIconSizeFactor)
     {
         SetWidth(width_);
         SetHeight(height_);
     }
 
-    // 皮肤单独指定的图标字号，不跟按钮框走。
+    // 皮肤单独指定的图标尺寸（图片模式下按皮肤声明的大小），不跟按钮框走。
     void SetGlyphSize(float size)
     {
         glyphSize_ = size;
+        iconSize_ = size;
         InvalidateVisual();
     }
 
@@ -199,6 +269,14 @@ class ToolbarIconButton : public msimeui::Visual
         }
         FillHover(deviceResources, target);
 
+        if (!iconSvg_.empty())
+        {
+            const RectF iconBox = {bounds_.x + (bounds_.width - iconSize_) * 0.5f,
+                                   bounds_.y + (bounds_.height - iconSize_) * 0.5f, iconSize_, iconSize_};
+            DrawToolbarSvg(deviceResources, iconSvg_, iconBox, glyphColor_);
+            return;
+        }
+
         CoreTextFactory *factory = deviceResources.GetCoreTextFactory();
         QuartzSolidColorBrush *brush = deviceResources.GetSolidColorBrush(glyphColor_);
         if (!factory || !brush)
@@ -206,24 +284,21 @@ class ToolbarIconButton : public msimeui::Visual
             return;
         }
 
-        const bool useGlyph = glyph_ != 0 && !glyphFamily_.empty();
-        const std::wstring family = useGlyph ? glyphFamily_ : std::wstring(msimeui::UiFontFamily());
         // 带下划线的 "En" 比图标字形小一号，比例跟着图标字号走。
         const float fontSize =
             underline_ ? glyphSize_ * (kToolbarUnderlinedTextFontSizeFactor / kToolbarGlyphFontSizeFactor) : glyphSize_;
         CoreTextFormat *format =
-            deviceResources.GetTextFormat(family, fontSize, CORETEXT_FONT_WEIGHT_NORMAL, CORETEXT_TEXT_ALIGNMENT_CENTER,
-                                          CORETEXT_PARAGRAPH_ALIGNMENT_CENTER, CORETEXT_WORD_WRAPPING_NO_WRAP);
+            deviceResources.GetTextFormat(msimeui::UiFontFamily(), fontSize, CORETEXT_FONT_WEIGHT_NORMAL,
+                                          CORETEXT_TEXT_ALIGNMENT_CENTER, CORETEXT_PARAGRAPH_ALIGNMENT_CENTER,
+                                          CORETEXT_WORD_WRAPPING_NO_WRAP);
         if (!format)
         {
             return;
         }
 
-        wchar_t glyphText[2] = {glyph_, L'\0'};
-        const wchar_t *drawText = useGlyph ? glyphText : text_.c_str();
-        const UINT32 length = useGlyph ? 1u : static_cast<UINT32>(text_.size());
         msimeui::apple::AppleRef<CoreTextLayout> layout;
-        if (FAILED(factory->CreateTextLayout(drawText, length, format, bounds_.width, bounds_.height, &layout)))
+        if (FAILED(factory->CreateTextLayout(text_.c_str(), static_cast<UINT32>(text_.size()), format, bounds_.width,
+                                             bounds_.height, &layout)))
         {
             return;
         }
@@ -305,14 +380,14 @@ class ToolbarIconButton : public msimeui::Visual
         }
     }
 
-    wchar_t glyph_ = 0;
-    std::wstring glyphFamily_;
+    std::string_view iconSvg_;
     std::wstring text_;
     float width_ = 24.0f;
     float height_ = 24.0f;
     // 按钮框的短边；悬停底色的圆角与下划线粗细按它算。
     float size_ = 24.0f;
     float glyphSize_ = 24.0f * kToolbarGlyphFontSizeFactor;
+    float iconSize_ = 24.0f * kToolbarIconSizeFactor;
     bool underline_ = false;
     bool hovered_ = false;
     bool pressed_ = false;
@@ -354,7 +429,7 @@ class ToolbarDragHandle : public msimeui::Visual
         }
         const float x = bounds_.x + (bounds_.width - barWidth_) * 0.5f;
         const float y = bounds_.y + (bounds_.height - barHeight_) * 0.5f;
-        const float radius = std::max(1.0f, barWidth_ * 0.8f);
+        const float radius = std::max(0.5f, barWidth_ * 0.5f);
         const auto rounded = Quartz::RoundedRect(Quartz::RectF(x, y, x + barWidth_, y + barHeight_), radius, radius);
         target->FillRoundedRectangle(rounded, brush);
     }
@@ -427,37 +502,28 @@ struct ToolbarButtonSpec
 {
     std::string key;
     std::string state;
-    // 图标字体里的字形；为 0 时画 text。
-    wchar_t codepoint = 0;
+    // 图标 SVG；为空时画 text。
+    std::string_view iconSvg;
     std::wstring text;
     bool underline = false;
     ToolbarIconButton::ClickHandler click;
 };
 
-ToolbarButtonSpec GlyphSpec(std::string key, std::string state, const ToolbarIcon &icon,
+ToolbarButtonSpec GlyphSpec(std::string key, std::string state, std::string_view icon,
                             ToolbarIconButton::ClickHandler click)
 {
-    return {std::move(key), std::move(state), icon.codepoint, icon.fallbackText, false, std::move(click)};
+    return {std::move(key), std::move(state), icon, {}, false, std::move(click)};
 }
 
 ToolbarButtonSpec TextSpec(std::string key, std::string state, std::wstring text, bool underline,
                            ToolbarIconButton::ClickHandler click)
 {
-    return {std::move(key), std::move(state), 0, std::move(text), underline, std::move(click)};
+    return {std::move(key), std::move(state), {}, std::move(text), underline, std::move(click)};
 }
 
-// 图标字体缺字时退回文字（见 ToolbarIcon）。
 std::shared_ptr<ToolbarIconButton> MakeToolbarButton(const ToolbarButtonSpec &spec, float width, float height)
 {
-    if (spec.codepoint != 0)
-    {
-        const msimeui::IconGlyph resolved = msimeui::ResolveIconGlyph(spec.codepoint);
-        if (resolved.family)
-        {
-            return std::make_shared<ToolbarIconButton>(resolved.codepoint, resolved.family, L"", width, height);
-        }
-    }
-    auto button = std::make_shared<ToolbarIconButton>(0, L"", spec.text, width, height);
+    auto button = std::make_shared<ToolbarIconButton>(spec.iconSvg, spec.text, width, height);
     button->SetUnderline(spec.underline);
     return button;
 }
@@ -566,11 +632,17 @@ void FloatingToolbarPresenter::RebuildScene()
     }
 
     const float s = ToolbarUserScale();
-    const float barHeight = 35.0f * s;
-    const float iconSize = 26.0f * s;
-    const float gap = 5.0f * s;
-    const float padLeft = 8.0f * s;
-    const float padRight = 4.0f * s;
+    const float border = floating_toolbar_metrics::kBorderWidth * s;
+    const float barHeight = floating_toolbar_metrics::kBarHeight * s;
+    const float buttonSize = floating_toolbar_metrics::kButtonSize * s;
+    const float buttonGap = floating_toolbar_metrics::kButtonGap * s;
+    const float padLeft = floating_toolbar_metrics::kPaddingLeft * s;
+    const float padRight = floating_toolbar_metrics::kPaddingRight * s;
+    const float handleWidth = floating_toolbar_metrics::kHandleWidth * s;
+    const float handleHeight = floating_toolbar_metrics::kHandleHeight * s;
+    const float dividerWidth = floating_toolbar_metrics::kDividerWidth * s;
+    const float dividerMarginLeft = floating_toolbar_metrics::kDividerMarginLeft * s;
+    const float dividerMarginRight = floating_toolbar_metrics::kDividerMarginRight * s;
     const float radius = impl_->radius * s;
     const float iconRadius = impl_->iconRadius * s;
 
@@ -725,32 +797,33 @@ void FloatingToolbarPresenter::RebuildScene()
         return;
     }
 
-    auto row = std::make_shared<msimeui::HorizontalStackPanel>(gap);
-    row->SetVerticalContentAlignment(msimeui::VerticalAlignment::Center);
-    row->SetPadding({0.0f, 0.0f, padRight, 0.0f});
+    // Same box model as the design's CSS: border + padding on the left, then the handle, the
+    // divider with its margins, and the button slots separated by the gap.
+    const float handleX = border + padLeft;
+    const float dividerX = handleX + handleWidth + dividerMarginLeft;
+    const float buttonsX = dividerX + dividerWidth + dividerMarginRight;
+    const float buttonsWidth =
+        specs.empty() ? 0.0f : specs.size() * buttonSize + (specs.size() - 1) * buttonGap;
+    const float barWidth = buttonsX + buttonsWidth + padRight + border;
+    auto row = std::make_shared<msimeui::OverlayPanel>();
+    row->SetWidth(barWidth);
     row->SetHeight(barHeight);
 
-    auto handle =
-        std::make_shared<ToolbarDragHandle>(padLeft + 10.0f * s, barHeight, 2.5f * s, 14.0f * s, impl_->handle);
-    auto divider = std::make_shared<ToolbarDivider>(1.2f * s, barHeight, impl_->divider);
-    auto leading = std::make_shared<msimeui::HorizontalStackPanel>(2.0f * s);
-    leading->SetVerticalContentAlignment(msimeui::VerticalAlignment::Center);
-    leading->AddChild(handle);
-    leading->AddChild(divider);
+    auto handle = std::make_shared<ToolbarDragHandle>(handleWidth, barHeight, handleWidth, handleHeight, impl_->handle);
+    row->AddChildAt(handle, handleX, 0.0f);
+    auto divider = std::make_shared<ToolbarDivider>(dividerWidth, barHeight - border * 2.0f, impl_->divider);
+    row->AddChildAt(divider, dividerX, border);
     impl_->dragLimit = divider;
-    auto icons = std::make_shared<msimeui::HorizontalStackPanel>(gap);
-    icons->SetVerticalContentAlignment(msimeui::VerticalAlignment::Center);
 
+    float buttonX = buttonsX;
     for (ToolbarButtonSpec &spec : specs)
     {
-        auto button = MakeToolbarButton(spec, iconSize, iconSize);
+        auto button = MakeToolbarButton(spec, buttonSize, buttonSize);
         button->SetColors(impl_->glyph, impl_->hover, iconRadius);
         button->SetOnClick(std::move(spec.click));
-        icons->AddChild(button);
+        row->AddChildAt(button, buttonX, (barHeight - buttonSize) * 0.5f);
+        buttonX += buttonSize + buttonGap;
     }
-
-    row->AddChild(leading);
-    row->AddChild(icons);
 
     msimeui::Brush brush;
     brush.fill = impl_->fill;
