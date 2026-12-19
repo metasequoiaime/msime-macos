@@ -103,8 +103,6 @@ bool IsCandidateSubPageActive();
 void LatchCandidateUiInteraction();
 // 异步候选（云、AI、英文、混输、重排）能否改动当前列表：子页占着或用户已开始选词时都不行。
 bool CanMergeAsyncCandidates();
-bool IsUiLessMode();
-void ApplyUiLessFromPacket(const FanyImeNamedpipeData &pipe_data);
 void RequestShowCandidateWindow();
 void HideCandidateWindowAndDropItems();
 bool IsQuickPhraseCompositionActive(const std::string &raw);
@@ -196,7 +194,6 @@ void SyncShuangpinPreeditForms();
 
 // event_listener_candidates.cpp
 void EnsureCandidatePageReady();
-std::wstring BuildUiLessCandidatePageW();
 // 当前页可见候选用于查译文的规范键（与 BuildTranslationQuery 一致：简体底词 / 归一化英文），
 // 供 ApplyCandidateTranslations 判断本批译文改动是否落在当前页上；不能拿已做繁简或大小写转换的
 // page_words 直接比对。
@@ -271,10 +268,6 @@ void RebuildDateTimeCandidatePage();
 void HandleToolbarLanguageToggle(bool from_ime_enabled);
 
 // event_listener.cpp
-bool SendUiLessCompositionToClient(uint64_t client_id, uint64_t activation_epoch, uint64_t request_id);
-// UI-less only: tell the candidate owner that its page changed outside a key reply, so the host redraws the list
-// that digits and Space now commit from. A no-op for clients that draw nothing themselves.
-void PushUiLessCandidatesToOwner();
 
 // 拆分前 event_listener.cpp 里的前置声明，定义分布在各个 event_listener*.cpp。
 void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch);

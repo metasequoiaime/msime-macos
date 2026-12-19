@@ -6,7 +6,7 @@ TEST_CASE(ctrl_enter_alone_commits_the_secondary_candidate)
     using FanyImeIpc::IsTranslationCommitKey;
     REQUIRE(IsTranslationCommitKey(0x0D, FanyImeIpc::kModifierControl));
     // The UI-less flag lives outside the modifier mask and must not disarm the shortcut.
-    REQUIRE(IsTranslationCommitKey(0x0D, FanyImeIpc::kModifierControl | FanyImeIpc::kModifierUiLess));
+    REQUIRE(IsTranslationCommitKey(0x0D, FanyImeIpc::kModifierControl | 0x80000000u));
 
     REQUIRE(!IsTranslationCommitKey(0x0D, 0));
     REQUIRE(!IsTranslationCommitKey(0x0D, FanyImeIpc::kModifierControl | FanyImeIpc::kModifierShift));
@@ -23,7 +23,7 @@ TEST_CASE(ctrl_digit_alone_commits_the_numbered_translation)
     {
         REQUIRE(IsTranslationDigitKey(digit, FanyImeIpc::kModifierControl));
         // The UI-less flag lives outside the modifier mask and must not disarm the shortcut.
-        REQUIRE(IsTranslationDigitKey(digit, FanyImeIpc::kModifierControl | FanyImeIpc::kModifierUiLess));
+        REQUIRE(IsTranslationDigitKey(digit, FanyImeIpc::kModifierControl | 0x80000000u));
         // Ctrl+1 names the first candidate, so the position is one-based.
         REQUIRE_EQ(TranslationDigitPosition(digit, FanyImeIpc::kModifierControl), digit - '0');
     }

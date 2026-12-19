@@ -201,25 +201,6 @@ void EnsureCandidatePageReady()
     BuildCurrentCandidatePage();
 }
 
-std::wstring BuildUiLessCandidatePageW()
-{
-    EnsureCandidatePageReady();
-    auto &ui = Global::candidate_ui;
-    if (ui.page_words.empty() && !ui.items.empty())
-    {
-        BuildCurrentCandidatePage();
-    }
-    std::wstring page;
-    for (size_t i = 0; i < ui.page_words.size(); ++i)
-    {
-        if (i != 0)
-        {
-            page += L',';
-        }
-        page += FanyImeIpc::QuickPhraseDisplayText(ui.page_words[i]);
-    }
-    return page;
-}
 
 std::vector<std::string> CurrentPageTranslationKeys()
 {
@@ -255,7 +236,7 @@ std::string BuildCurrentCandidatePage()
     // 提示不在该模式出现（候选来源是 Generated，本来也不走辅助码的整句规则）。
     const bool radical_mode = IsRadicalCandidateListActive();
     const FanyImeIpc::WubiCodeHintContext wubiHints{current_scheme, GetConfiguredWubiMixedPinyin(),
-        GetConfiguredWubiCodeHint(), IsUiLessMode(), IsCandidateSubPageActive(), radical_mode, translation_page};
+        GetConfiguredWubiCodeHint(), false, IsCandidateSubPageActive(), radical_mode, translation_page};
 
     // 组页时读一次徽标配置，循环内不再逐条查
     // AI 联想候选的来源徽标随配置切换（🤖 / 🐳），同样每次组页解析一次。
@@ -268,7 +249,7 @@ std::string BuildCurrentCandidatePage()
     const bool show_english_translation_pos = GetConfiguredEnglishCandidateTranslationShowPos();
     const bool single_english_translation_sense = GetConfiguredEnglishCandidateTranslationSingleSense();
     // 音标：英文候选标它自己（不依赖英文候选翻译开关）；中文候选只在译成英语时标英文译文的音标。
-    const bool phonetics_allowed = !translation_page && !IsUiLessMode() && !IsCandidateSubPageActive();
+    const bool phonetics_allowed = !translation_page && !IsCandidateSubPageActive();
     const bool english_phonetics = phonetics_allowed && GetConfiguredEnglishCandidatePhonetics();
     const bool chinese_phonetics =
         phonetics_allowed && GetConfiguredCandidateTranslationPhonetics() &&
@@ -431,7 +412,7 @@ std::string BuildCurrentCandidatePage()
 void PrepareCandidateTranslationRequest()
 {
     const bool japanese = g_inputSession && g_inputSession->current_scheme_type() == SchemeType::JapaneseRomaji;
-    const bool enabled = AnyCandidateTranslationsEnabled() && !IsUiLessMode() && !japanese;
+    const bool enabled = AnyCandidateTranslationsEnabled() && !japanese;
     auto &ui = Global::candidate_ui;
     if (IsCandidateSubPageActive())
     {
@@ -506,7 +487,7 @@ void PublishBuiltCandidatePage(const std::wstring &candidate_string)
     snapshot->has_previous_page = ui.has_prev_page();
     snapshot->has_next_page =
         ui.has_next_page() || (ui.is_current_page_full() && FanyNamedPipe::CanExpandCandidatesKeepingPagePosition());
-    if (Global::candidate_expand_panel_open.load(std::memory_order_acquire) && !IsUiLessMode())
+    if (Global::candidate_expand_panel_open.load(std::memory_order_acquire))
     {
         // 展开面板只显示文字，徽标、辅助码与译文仍只在首行（当前页）上。
         const size_t start = static_cast<size_t>(ui.current_page_start() + ui.current_page_count());
@@ -529,13 +510,12 @@ void RefreshCandidatePageUi(bool show_window)
     RefreshJevSelection();
     PrepareCandidateTranslationRequest();
     const std::string candidate_string = BuildCurrentCandidatePage();
-    // Host-drawn UI wants plain words (Microsoft IME style), not helpcodes.
-    const std::wstring published = IsUiLessMode() ? BuildUiLessCandidatePageW() : string_to_wstring(candidate_string);
+    const std::wstring published = string_to_wstring(candidate_string);
     ::WriteDataToSharedMemory(published, true);
     PublishBuiltCandidatePage(published);
-    CAND_DIAG_LOGF(L"candidate UI refreshed show={} uiless={} items={} page_words={} selected={} page={} "
+    CAND_DIAG_LOGF(L"candidate UI refreshed show={} items={} page_words={} selected={} page={} "
                    L"serialized_units={}",
-                   show_window, IsUiLessMode(), Global::candidate_ui.items.size(),
+                   show_window, Global::candidate_ui.items.size(),
                    Global::candidate_ui.page_words.size(), Global::candidate_ui.selected_index_in_page,
                    Global::candidate_ui.page_index, candidate_string.size());
     if (show_window)
@@ -1116,7 +1096,6 @@ bool RespellCandidatesForCharacterSetChange()
         RespellCandidateListKeepingHighlight(character_set);
     RefreshCandidatePageUi(false);
     RequestShowCandidateWindow();
-    PushUiLessCandidatesToOwner();
     return true;
 }
 } // namespace FanyNamedPipe

@@ -31,7 +31,6 @@
 #include "english/english_ime.h"
 #include "config/ime_config.h"
 #include "engine/contracts/date_time_input.h"
-#include "engine/contracts/uiless_page.h"
 #include "engine/contracts/v_mode_input.h"
 #include "conversion/chinese_converter.h"
 #include "conversion/traditional_spelling_index.h"
@@ -61,8 +60,6 @@ namespace
 {
 // Sticky UILess for the active Main-pipe client. When set, never raise the
 // candidate HWND — hosts (games) draw via ITfUIElementSink instead.
-bool g_activate_uiless = false;
-bool g_session_uiless = false;
 } // namespace
 
 namespace
@@ -133,54 +130,6 @@ bool CanMergeAsyncCandidates()
     return !IsCandidateSubPageActive() && !Global::candidate_ui.selection_started;
 }
 
-bool IsUiLessMode()
-{
-    return g_activate_uiless || g_session_uiless;
-}
-
-void ApplyUiLessFromPacket(const FanyImeNamedpipeData &pipe_data)
-{
-    const bool wasUiLess = IsUiLessMode();
-    if (pipe_data.event_type == FanyImePipeEventType::ClientActivated)
-    {
-        g_activate_uiless = (pipe_data.keycode != 0);
-        g_session_uiless = g_activate_uiless;
-    }
-    else if (FanyImePipeEventType::IsRouteDeactivation(pipe_data.event_type))
-    {
-        g_activate_uiless = false;
-        g_session_uiless = false;
-    }
-    else if (pipe_data.event_type == FanyImePipeEventType::KeyEvent ||
-             pipe_data.event_type == FanyImePipeEventType::InputStateAction ||
-             pipe_data.event_type == FanyImePipeEventType::ShowCandidateWnd ||
-             pipe_data.event_type == FanyImePipeEventType::MoveCandidateWnd ||
-             pipe_data.event_type == FanyImePipeEventType::HideCandidateWnd)
-    {
-        g_session_uiless = g_activate_uiless || ((pipe_data.modifiers_down & FanyImePipeFlags::UiLess) != 0);
-    }
-
-    if (!wasUiLess && IsUiLessMode())
-    {
-        g_candidate_translation_signature.clear();
-        g_candidate_translation_glosses.clear();
-        EnglishIme::ClearTranslations();
-        // A prior non-UILess session may have left the candidate HWND visible;
-        // hide it immediately when the host takes over drawing.
-        ::is_global_wnd_cand_shown = false;
-        Global::SetCandidateWindowRenderedVisible(false);
-        if (::global_hwnd && IsWindow(::global_hwnd))
-        {
-            PostMessage(::global_hwnd, WM_HIDE_MAIN_WINDOW, 0, 0);
-        }
-        // Same for a caret badge shown just before the host went UILess.
-        if (const HWND caretState = ::global_hwnd_caret_state)
-        {
-            PostMessage(caretState, WM_HIDE_CARET_STATE, 0, 0);
-        }
-    }
-}
-
 // Dedicated English queries (English mode, Y mode) publish a placeholder page
 // while the dictionary lookup is in flight: empty in English mode, the bare
 // typed word in Y mode (see PrepareCandidateList). Painting it collapsed the
@@ -207,9 +156,9 @@ namespace event_listener_detail
 {
 void RequestShowCandidateWindow()
 {
-    if (IsUiLessMode() || !::global_hwnd)
+    if (!::global_hwnd)
     {
-        CAND_DIAG_LOGF(L"show request skipped uiless={} hwnd_present={}", IsUiLessMode(), ::global_hwnd != nullptr);
+        CAND_DIAG_LOGF(L"show request skipped hwnd_missing");
         return;
     }
     if (IsDedicatedEnglishAnswerPending())
@@ -512,7 +461,7 @@ void PostCaretStateBadge(FanyImeUi::CaretStateBadge badge, int x, int y)
     const HWND hwnd = ::global_hwnd_caret_state;
     if (!hwnd || !FanyImeUi::IsUsableCaretAnchor(x, y))
         return;
-    auto *request = new (std::nothrow) CaretStateIndicator::ShowRequest{std::move(badge), POINT{x, y}, IsUiLessMode()};
+    auto *request = new (std::nothrow) CaretStateIndicator::ShowRequest{std::move(badge), POINT{x, y}, false};
     if (request && !PostMessage(hwnd, WM_SHOW_CARET_STATE, 0, reinterpret_cast<LPARAM>(request)))
         delete request;
 }
@@ -885,50 +834,6 @@ bool SendCurrentDataToClient(uint64_t client_id, uint64_t activation_epoch, uint
         ClearState();
     }
     return sent;
-}
-
-namespace
-{
-std::wstring BuildUiLessPagePayload(const std::wstring &preedit)
-{
-    const std::wstring page = BuildUiLessCandidatePageW();
-    ::WriteDataToSharedMemory(page, true);
-    auto &ui = Global::candidate_ui;
-    const int selection = ui.page_words.empty()
-                              ? 0
-                              : std::clamp(ui.selected_index_in_page, 0, static_cast<int>(ui.page_words.size()) - 1);
-    return FanyImeUiLessPage::Format(preedit, page, selection,
-                                     Global::candidate_page_generation.load(std::memory_order_acquire));
-}
-} // namespace
-
-bool SendUiLessCompositionToClient(uint64_t client_id, uint64_t activation_epoch, uint64_t request_id)
-{
-    std::wstring preedit;
-    if (GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Pinyin)
-    {
-        preedit = GetTsfPreedit();
-    }
-    Global::MsgTypeToTsf = Global::DataFromServerMsgType::UiLessComposition;
-    Global::candidate_ui.selected_text = BuildUiLessPagePayload(preedit);
-    return SendCurrentDataToClient(client_id, activation_epoch, request_id);
-}
-
-void PushUiLessCandidatesToOwner()
-{
-    if (!IsUiLessMode())
-    {
-        return;
-    }
-    const FanyImeIpc::CandidateUiOwner owner = SnapshotCandidateUiOwner();
-    if (!owner || !IsPipeActivationCurrent(owner.client_id, owner.activation_epoch))
-    {
-        return;
-    }
-    // Preedit is left empty: the push only replaces the list, composition text belongs to the key path.
-    SendToTsfWorkerThreadClientViaNamedpipe(owner.client_id, owner.activation_epoch,
-                                            Global::DataFromServerMsgTypeToTsfWorkerThread::UiLessCandidatesChanged,
-                                            BuildUiLessPagePayload(L""));
 }
 
 void ClearState()

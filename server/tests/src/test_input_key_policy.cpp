@@ -20,9 +20,9 @@ TEST_CASE(trilingual_cycle_needs_an_explicit_request_not_a_plain_shift)
     // The binary toggle (Win held, fallback, setting not yet delivered) still
     // sends a plain VK_SHIFT; the Server must not turn it into a cycle.
     REQUIRE(!IsCycleRequest(0x10, 0));
-    REQUIRE(!IsCycleRequest(0x10, FanyImeIpc::kModifierUiLess));
+    REQUIRE(!IsCycleRequest(0x10, 0x80000000u));
     REQUIRE(IsCycleRequest(0x10, EncodeCycleRequest(true, false)));
-    REQUIRE(IsCycleRequest(0x10, EncodeCycleRequest(false, false) | FanyImeIpc::kModifierUiLess));
+    REQUIRE(IsCycleRequest(0x10, EncodeCycleRequest(false, false) | 0x80000000u));
     REQUIRE(!IsCycleRequest('A', EncodeCycleRequest(true, false)));
     for (unsigned modifiers = 1; modifiers < 8; ++modifiers)
     {
@@ -49,7 +49,7 @@ TEST_CASE(trilingual_cycle_starts_from_the_requesting_client_state)
 TEST_CASE(pinyin_commit_requires_shift_enter)
 {
     REQUIRE(FanyImeIpc::IsPinyinCommitKey(0x0D, 1));
-    REQUIRE(FanyImeIpc::IsPinyinCommitKey(0x0D, 1 | FanyImeIpc::kModifierUiLess));
+    REQUIRE(FanyImeIpc::IsPinyinCommitKey(0x0D, 1 | 0x80000000u));
     for (unsigned modifiers = 0; modifiers < 8; ++modifiers)
         REQUIRE(FanyImeIpc::IsPinyinCommitKey(0x0D, modifiers) == (modifiers == 1));
     REQUIRE(!FanyImeIpc::IsPinyinCommitKey('A', 1));
@@ -85,7 +85,7 @@ TEST_CASE(word_to_character_uses_only_the_selected_unmodified_key_pair)
     for (unsigned modifiers = 1; modifiers < 8; ++modifiers)
         REQUIRE_EQ(WordToCharacterDirection(0xBB, '=', modifiers, true, true), 0);
     // Host-drawn candidates carry an unrelated UI-less flag.
-    REQUIRE_EQ(WordToCharacterDirection(0xBB, '=', FanyImeIpc::kModifierUiLess, true, true), 1);
+    REQUIRE_EQ(WordToCharacterDirection(0xBB, '=', 0x80000000u, true, true), 1);
     REQUIRE_EQ(WordToCharacterDirection('A', '=', 0, true, true), 0);
 }
 
@@ -95,8 +95,8 @@ TEST_CASE(shifted_paging_symbols_commit_the_ascii_character)
     REQUIRE(IsShiftedPagingSymbolKey(0xBD, '_', FanyImeIpc::kModifierShift));
     REQUIRE(IsShiftedPagingSymbolKey(0xBB, '+', FanyImeIpc::kModifierShift));
     // Host-drawn candidates carry an unrelated UI-less flag.
-    REQUIRE(IsShiftedPagingSymbolKey(0xBD, '_', FanyImeIpc::kModifierShift | FanyImeIpc::kModifierUiLess));
-    REQUIRE(IsShiftedPagingSymbolKey(0xBB, '+', FanyImeIpc::kModifierShift | FanyImeIpc::kModifierUiLess));
+    REQUIRE(IsShiftedPagingSymbolKey(0xBD, '_', FanyImeIpc::kModifierShift | 0x80000000u));
+    REQUIRE(IsShiftedPagingSymbolKey(0xBB, '+', FanyImeIpc::kModifierShift | 0x80000000u));
 
     // Unshifted keys stay paging keys.
     REQUIRE(!IsShiftedPagingSymbolKey(0xBD, '-', 0));
@@ -300,7 +300,7 @@ TEST_CASE(segment_backspace_is_ctrl_only)
     REQUIRE(!IsSegmentBackspaceKey(FanyImeIpc::kVirtualKeyBackspace, 0));
     REQUIRE(!IsSegmentBackspaceKey(FanyImeIpc::kVirtualKeyBackspace, FanyImeIpc::kModifierShift));
     REQUIRE(!IsSegmentBackspaceKey(FanyImeIpc::kVirtualKeyBackspace, FanyImeIpc::kModifierAlt));
-    REQUIRE(!IsSegmentBackspaceKey(FanyImeIpc::kVirtualKeyBackspace, FanyImeIpc::kModifierUiLess));
+    REQUIRE(!IsSegmentBackspaceKey(FanyImeIpc::kVirtualKeyBackspace, 0x80000000u));
     REQUIRE(!IsSegmentBackspaceKey('A', FanyImeIpc::kModifierControl));
 }
 
@@ -317,7 +317,7 @@ TEST_CASE(segment_caret_move_is_ctrl_only)
     }
     REQUIRE(!IsSegmentCaretKey(FanyImeIpc::kVirtualKeyLeft, 0));
     REQUIRE(!IsSegmentCaretKey(FanyImeIpc::kVirtualKeyRight, 0));
-    REQUIRE(!IsSegmentCaretKey(FanyImeIpc::kVirtualKeyLeft, FanyImeIpc::kModifierUiLess));
+    REQUIRE(!IsSegmentCaretKey(FanyImeIpc::kVirtualKeyLeft, 0x80000000u));
     REQUIRE(!IsSegmentCaretKey(FanyImeIpc::kVirtualKeyBackspace, FanyImeIpc::kModifierControl));
     REQUIRE(!IsSegmentCaretKey('A', FanyImeIpc::kModifierControl));
 }

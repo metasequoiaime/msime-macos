@@ -187,7 +187,7 @@ TEST_CASE(ipc_uiless_flag_is_outside_key_modifier_mask)
 {
     REQUIRE_EQ(FanyImePipeFlags::UiLess, 0x80000000u);
     REQUIRE((FanyImePipeFlags::UiLess & FanyImeIpc::kKeyModifierMask) == 0u);
-    REQUIRE((FanyImeIpc::kModifierUiLess & FanyImeIpc::kKeyModifierMask) == 0u);
+    REQUIRE((0x80000000u & FanyImeIpc::kKeyModifierMask) == 0u);
 }
 
 TEST_CASE(ipc_pipe_dacl_admits_only_the_owning_account)

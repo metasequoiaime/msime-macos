@@ -399,7 +399,6 @@ void WorkerThread()
         if (task.has_pipe_data)
         {
             namedpipeData = task.pipe_data;
-            ApplyUiLessFromPacket(namedpipeData);
         }
 
         const TaskClass task_class = ClassifyTask(task.type);
@@ -1037,7 +1036,7 @@ void WorkerThread()
             // 只认屏幕上那一版候选页的当前页：之后又按了键、翻了页或换了一批候选，这份回报就过期了，
             // 新的那一版画出来时界面会再量一次。
             // 回报有两种来源：横排固定宽度一行放不下，或字号太大一页高过窗口上限（任何版式都可能）。
-            if (IsUiLessMode() ||
+            if (
                 task.fitted_generation != Global::candidate_page_generation.load(std::memory_order_acquire))
                 break;
             auto &ui = Global::candidate_ui;

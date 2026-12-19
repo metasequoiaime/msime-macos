@@ -318,7 +318,7 @@ std::optional<std::string> DirectHelpcodeEndTriggerPrefix(UINT keycode, WCHAR wc
 {
     const bool trigger_key = (keycode == VK_OEM_1 && wch == L';') || (keycode == VK_OEM_3 && wch == L'`');
     if (!g_key_direct_end_trigger_request || !trigger_key || g_english_input_mode || g_inputSession == nullptr ||
-        IsUiLessMode() || IsJapaneseInputMode())
+        false || IsJapaneseInputMode())
     {
         return std::nullopt;
     }
@@ -331,7 +331,7 @@ std::optional<std::string> PagingHelpcodeRewrite(UINT keycode, WCHAR wch, const 
 {
     const auto &composition = GlobalIme::composition;
     if (!g_key_paging_helpcode_request || keycode < 'A' || keycode > 'Z' || !g_inputSession ||
-        g_english_input_mode || IsUiLessMode() || IsJapaneseInputMode() || IsCandidateSubPageActive() ||
+        g_english_input_mode || false || IsJapaneseInputMode() || IsCandidateSubPageActive() ||
         raw.empty() || composition.paging_helpcode_armed_raw != raw || composition.caret_position != raw.size() ||
         Global::candidate_ui.page_index <= 0)
         return std::nullopt;
@@ -391,7 +391,7 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
     // R2/R10：光标前缀重算总门控（与 Ctrl+Backspace / Ctrl+方向同一谓词族）。未协商、
     // UILess、专用英文、特殊模式组合一律维持整串转换，光标只是显示层插入点。
     const bool caret_resegmentation = FanyImeIpc::ShouldResegmentCompositionByCaret(
-        client_supports_restore, IsUiLessMode(), g_english_input_mode, IsSpecialModeCompositionActive(raw));
+        client_supports_restore, false, g_english_input_mode, IsSpecialModeCompositionActive(raw));
     // 箭头与 Ctrl+方向路径不改 raw、没有 pending 序列，喂完光标重解一次即可。串尾
     // 也必须显式喂：引擎 caret_ 只在 set_pinyin_sequence 触发的 apply_pending_sequence
     // 里复位，箭头路径绕过它——串尾不喂 nullopt（与 set_caret(size) 在量化边界上等
@@ -414,7 +414,7 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
     // Everything unnegotiated, UILess or unit-less keeps the single-character
     // move below, so both sides agree on when the jump happens.
     const bool segment_caret = FanyImeIpc::IsSegmentCaretKey(keycode, modifiers_down);
-    const bool segment_caret_supported = segment_caret && client_supports_restore && !IsUiLessMode() &&
+    const bool segment_caret_supported = segment_caret && client_supports_restore && !false &&
                                          !g_english_input_mode && !IsSpecialModeCompositionActive(raw);
     if (keycode == VK_LEFT || keycode == VK_RIGHT)
     {
@@ -451,7 +451,7 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
     // know this key produced that state on purpose.
     bool keep_creating_word_after_empty_raw = false;
 
-    if (keycode == VK_BACK && g_key_paging_helpcode_request && client_supports_restore && !IsUiLessMode() &&
+    if (keycode == VK_BACK && g_key_paging_helpcode_request && client_supports_restore && !false &&
         !FanyImeIpc::IsSegmentBackspaceKey(keycode, modifiers_down) && !composition.paging_helpcode_original.empty() &&
         raw == composition.paging_helpcode_rewritten && composition.caret_position == raw.size())
     {
@@ -462,7 +462,7 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
         composition.paging_helpcode_armed_raw = raw;
         composition_restored = true;
     }
-    else if (keycode == VK_BACK && g_key_direct_end_trigger_request && client_supports_restore && !IsUiLessMode() &&
+    else if (keycode == VK_BACK && g_key_direct_end_trigger_request && client_supports_restore && !false &&
         !FanyImeIpc::IsSegmentBackspaceKey(keycode, modifiers_down))
     {
         // 删的是进入末尾辅助码的那个引导键：前面还是当时整理出的样子就恢复整理前的原串（句中辅码重新生效），
@@ -481,7 +481,7 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
         composition_restored = true;
         keep_creating_word_after_empty_raw =
             raw.empty() && FanyImeIpc::ShouldKeepCreatingWordAfterRawEmptied(composition.creating_word.active,
-                                                                             IsUiLessMode(), client_supports_restore,
+                                                                             false, client_supports_restore,
                                                                              composition.selection_history.size());
     }
     else if (keycode == VK_BACK)
@@ -492,10 +492,10 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
         // reply, and everything unnegotiated or unit-less falls back to the
         // ordinary single-character behavior right below.
         const bool segment_backspace = FanyImeIpc::IsSegmentBackspaceKey(keycode, modifiers_down);
-        const bool segment_supported = segment_backspace && client_supports_restore && !IsUiLessMode() &&
+        const bool segment_supported = segment_backspace && client_supports_restore && !false &&
                                        !g_english_input_mode && !IsSpecialModeCompositionActive(raw);
         if (segment_supported && FanyImeIpc::ShouldDropCreatingWordSegment(
-                                     composition.creating_word.active, IsUiLessMode(), client_supports_restore,
+                                     composition.creating_word.active, false, client_supports_restore,
                                      composition.caret_position, composition.selection_history.size()))
         {
             // R3: nothing is left before the caret, so the key removes the last
@@ -520,14 +520,14 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
                 // of them (R3).
                 keep_creating_word_after_empty_raw =
                     raw.empty() && FanyImeIpc::ShouldKeepCreatingWordAfterRawEmptied(
-                                       composition.creating_word.active, IsUiLessMode(), client_supports_restore,
+                                       composition.creating_word.active, false, client_supports_restore,
                                        composition.selection_history.size());
             }
         }
 
         if (!composition_restored &&
             FanyImeIpc::ShouldRetreatCreatingWordSelection(
-                composition.creating_word.active, IsUiLessMode(), client_supports_restore, raw.size(),
+                composition.creating_word.active, false, client_supports_restore, raw.size(),
                 composition.selection_history.size(), composition.last_selection_raw_edited()))
         {
             // This Backspace must not also delete the character: the retraction
@@ -559,7 +559,7 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
             // rather than discarding everything the user picked.
             keep_creating_word_after_empty_raw =
                 raw.empty() && FanyImeIpc::ShouldKeepCreatingWordAfterRawEmptied(
-                                   composition.creating_word.active, IsUiLessMode(), client_supports_restore,
+                                   composition.creating_word.active, false, client_supports_restore,
                                    composition.selection_history.size());
         }
     }
@@ -712,7 +712,7 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
 bool AppendLiteralToComposition(WCHAR literal, uint64_t client_id, uint64_t activation_epoch, uint64_t request_id)
 {
     const std::string raw = g_inputSession->get_pinyin_sequence_with_cases();
-    if (raw.empty() || GlobalIme::composition.caret_position < raw.size() || g_english_input_mode || IsUiLessMode() ||
+    if (raw.empty() || GlobalIme::composition.caret_position < raw.size() || g_english_input_mode || false ||
         IsJapaneseInputMode() || IsSpecialModeCompositionActive(raw) || IsCandidateSubPageActive() ||
         !ClientNegotiatedCompositionRestore(client_id))
     {
@@ -897,7 +897,7 @@ void HandleTranslationCommitKey(uint64_t client_id, uint64_t activation_epoch, u
     // 而且这条回复既不上屏也不给 wch 补标点。
     Global::MsgTypeToTsf = Global::DataFromServerMsgType::NavigationIgnored;
     const bool japanese = g_inputSession && g_inputSession->current_scheme_type() == SchemeType::JapaneseRomaji;
-    if (IsCandidateSubPageActive() || IsUiLessMode() || japanese || !AnyCandidateTranslationsEnabled() ||
+    if (IsCandidateSubPageActive() || false || japanese || !AnyCandidateTranslationsEnabled() ||
         Global::candidate_ui.items.empty())
     {
         SendCurrentDataToClient(client_id, activation_epoch, request_id);
@@ -1239,7 +1239,7 @@ static void HandleJapaneseKanaEdit(uint64_t client_id, uint64_t activation_epoch
             g_inputSession->set_pinyin_sequence_with_cases(raw);
             g_inputSession->recompute_candidates();
         }
-        if ((!edited || caret < raw.size()) && !IsUiLessMode())
+        if ((!edited || caret < raw.size()) && !false)
         {
             g_inputSession->set_caret(caret < raw.size() ? std::optional<size_t>(caret) : std::nullopt);
             g_inputSession->recompute_candidates();
@@ -1397,7 +1397,7 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     // 把光标换回引擎坐标之前判断：此刻光标和 raw_input_with_cases 都还是含 R 前缀的显示坐标，串尾的含义一致。
     const bool horizontal_arrow_key =
         horizontal_arrow_request && (Global::Keycode == VK_LEFT || Global::Keycode == VK_RIGHT) &&
-        (Global::ModifiersDown & 0b00000111u) == 0 && !IsUiLessMode() && ClientNegotiatedCompositionRestore(client_id);
+        (Global::ModifiersDown & 0b00000111u) == 0 && !false && ClientNegotiatedCompositionRestore(client_id);
     bool arrow_moves_selection = false;
     if (horizontal_arrow_key)
     {
@@ -1526,7 +1526,7 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     }
 
     if (FanyImeIpc::HasEscapeCreatingWordShape(Global::Keycode, GlobalIme::composition.creating_word.active,
-                                               IsUiLessMode(), ClientNegotiatedCompositionRestore(client_id)))
+                                               false, ClientNegotiatedCompositionRestore(client_id)))
     {
         HandleCreatingWordEscape(client_id, activation_epoch, request_id, input_before_key);
         return;
@@ -1714,7 +1714,7 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     {
         retreat_backspace_shape_before_key =
             Global::Keycode == VK_BACK &&
-            FanyImeIpc::HasRetreatBackspaceShape(GlobalIme::composition.creating_word.active, IsUiLessMode(),
+            FanyImeIpc::HasRetreatBackspaceShape(GlobalIme::composition.creating_word.active, false,
                                                  client_supports_restore);
         ScopedKeyStage engine_edit{client_id, activation_epoch, request_id, L"handle-engine"};
         ApplyCompositionEditKey(Global::Keycode, Global::Wch, Global::ModifiersDown, client_supports_restore,
@@ -1844,7 +1844,7 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         push_auto_commit.Stop();
         // UILess 与 pinyin 预编辑样式会为字母键等一帧回复（上限 50ms）：给它们一帧免得空等；
         // raw 样式不读回复，塞一帧反而变成死帧。
-        if (IsUiLessMode() || GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Pinyin)
+        if (GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Pinyin)
         {
             SendCurrentDataToClient(client_id, activation_epoch, request_id);
         }
@@ -1916,11 +1916,7 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         push_top_commit.Stop();
         // UILess 与 pinyin 预编辑样式会为字母键等一帧回复（上限 50ms）。这里绝不能回 Normal
         // （SendCurrentDataToClient 会 ClearState，把刚重建的组合再清掉），只能回渲染帧。
-        if (IsUiLessMode())
-        {
-            SendUiLessCompositionToClient(client_id, activation_epoch, request_id);
-        }
-        else if (GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Pinyin)
+        if (GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Pinyin)
         {
             Global::MsgTypeToTsf = Global::DataFromServerMsgType::Preedit;
             Global::candidate_ui.selected_text = GetTsfPreedit();
@@ -1966,14 +1962,14 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     // (a plain deletion behind the edit lock, or a no-op).
     const bool retreat_backspace_shape_after_key =
         Global::Keycode == VK_BACK && FanyImeIpc::HasRetreatBackspaceShape(GlobalIme::composition.creating_word.active,
-                                                                           IsUiLessMode(), client_supports_restore);
+                                                                           false, client_supports_restore);
 
     //
     // 普通的拼音字符，发送 preedit 到 TSF 端
     //
     // The client deferred its edit. Even when the spelling is incomplete or paging failed,
     // return the ordinary edit through the same buffer restoration protocol.
-    if (g_key_paging_helpcode_request && client_supports_restore && !IsUiLessMode() &&
+    if (g_key_paging_helpcode_request && client_supports_restore && !false &&
         (letter_key || Global::Keycode == VK_BACK))
     {
         Global::MsgTypeToTsf = Global::DataFromServerMsgType::CompositionRestored;
@@ -1988,44 +1984,17 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
                                                is_manual_pinyin_separator, is_microsoft_shuangpin_ing_key,
                                                is_japanese_long_vowel, is_date_time_input_key || is_v_mode_input_key))
     {
-        if (IsUiLessMode())
+        if (GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Pinyin)
         {
-            ScopedKeyStage prepare_reply_uiless{client_id, activation_epoch, request_id, L"handle-candidates"};
-            PrepareCandidateList(client_id, activation_epoch);
-            prepare_reply_uiless.Stop();
-            SendUiLessCompositionToClient(client_id, activation_epoch, request_id);
-        }
-        else
-        {
-            if (GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Pinyin)
-            {
-                std::wstring preedit = GetTsfPreedit();
-                Global::MsgTypeToTsf = Global::DataFromServerMsgType::Preedit;
-                Global::candidate_ui.selected_text = preedit;
-                SendCurrentDataToClient(client_id, activation_epoch, request_id);
-            }
+            std::wstring preedit = GetTsfPreedit();
+            Global::MsgTypeToTsf = Global::DataFromServerMsgType::Preedit;
+            Global::candidate_ui.selected_text = preedit;
+            SendCurrentDataToClient(client_id, activation_epoch, request_id);
         }
     }
     else if (Global::Keycode == VK_BACK || Global::Keycode == VK_DELETE || composition_restored)
     {
-        if (IsUiLessMode())
-        {
-            if (g_inputSession->get_pinyin_sequence().empty())
-            {
-                ClearState();
-                Global::MsgTypeToTsf = Global::DataFromServerMsgType::UiLessComposition;
-                Global::candidate_ui.selected_text = L"\t";
-                SendCurrentDataToClient(client_id, activation_epoch, request_id);
-            }
-            else
-            {
-                ScopedKeyStage prepare_backspace_uiless{client_id, activation_epoch, request_id, L"handle-candidates"};
-                PrepareCandidateList(client_id, activation_epoch);
-                prepare_backspace_uiless.Stop();
-                SendUiLessCompositionToClient(client_id, activation_epoch, request_id);
-            }
-        }
-        else if (FanyImeIpc::ShouldAnswerRetreatBackspace(composition_restored, retreat_backspace_shape_before_key,
+        if (FanyImeIpc::ShouldAnswerRetreatBackspace(composition_restored, retreat_backspace_shape_before_key,
                                                           retreat_backspace_shape_after_key))
         {
             // Unlike an ordinary deletion, the retraction and the unit caret
@@ -2068,15 +2037,6 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
             }
         }
     }
-    else if (IsUiLessMode() && is_composition_edit_key && Global::Keycode != VK_LEFT && Global::Keycode != VK_RIGHT &&
-             Global::Keycode != VK_BACK)
-    {
-        ScopedKeyStage prepare_edit_uiless{client_id, activation_epoch, request_id, L"handle-candidates"};
-        PrepareCandidateList(client_id, activation_epoch);
-        prepare_edit_uiless.Stop();
-        SendUiLessCompositionToClient(client_id, activation_epoch, request_id);
-    }
-
     //
     // 在以下情况下，TSF 端会请求候选字符串
     //  - 空格，会上屏第一个候选项
@@ -2096,14 +2056,6 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     }
     else if ((Global::Keycode == VK_LEFT || Global::Keycode == VK_RIGHT) && !arrow_moves_selection)
     {
-        if (IsUiLessMode())
-        {
-            ScopedKeyStage prepare_arrow_uiless{client_id, activation_epoch, request_id, L"handle-candidates"};
-            PrepareCandidateList(client_id, activation_epoch);
-            prepare_arrow_uiless.Stop();
-            SendUiLessCompositionToClient(client_id, activation_epoch, request_id);
-        }
-        else
         {
             // R2/R4：前缀重算生效时光标移动会改变候选内容——前缀为空则收起候选窗，
             // 其余（含移回串尾）一律从引擎重读重建页面。移回串尾时引擎已按整串重算，
@@ -2113,7 +2065,7 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
             const std::string caret_raw = g_inputSession->get_pinyin_sequence_with_cases();
             const std::size_t prefix_end = g_inputSession->prefix_end();
             const bool caret_resegmentation = FanyImeIpc::ShouldResegmentCompositionByCaret(
-                client_supports_restore, IsUiLessMode(), g_english_input_mode,
+                client_supports_restore, false, g_english_input_mode,
                 IsSpecialModeCompositionActive(caret_raw));
             switch (FanyImeIpc::ResolveCaretArrowCandidatePublish(caret_resegmentation, prefix_end, caret_raw.size()))
             {
@@ -2246,28 +2198,6 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
             }
         }
 
-        if (IsUiLessMode())
-        {
-            if (refresh)
-            {
-                ScopedKeyStage refresh_nav_uiless{client_id, activation_epoch, request_id, L"handle-candidates"};
-                RefreshCandidatePageUi(false);
-            }
-            else
-            {
-                ScopedKeyStage ensure_nav_uiless{client_id, activation_epoch, request_id, L"handle-candidates"};
-                EnsureCandidatePageReady();
-            }
-            // Prefer selection index in page for host-drawn lists.
-            if (!ui.page_words.empty())
-            {
-                ui.selected_index_in_page =
-                    std::clamp(ui.selected_index_in_page, 0, static_cast<int>(ui.page_words.size()) - 1);
-            }
-            SendUiLessCompositionToClient(client_id, activation_epoch, request_id);
-        }
-        else
-        {
             Global::MsgTypeToTsf = result;
             SendCurrentDataToClient(client_id, activation_epoch, request_id);
             if (refresh)
@@ -2275,7 +2205,6 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
                 ScopedKeyStage refresh_nav{client_id, activation_epoch, request_id, L"handle-candidates"};
                 RefreshCandidatePageUi(true);
             }
-        }
     }
 }
 } // namespace FanyNamedPipe

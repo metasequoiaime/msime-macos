@@ -44,7 +44,6 @@ inline constexpr uint32_t kVirtualKeyNumpad9 = 0x69;
 inline constexpr uint32_t kModifierShift = 0b00000001u;
 inline constexpr uint32_t kModifierControl = 0b00000010u;
 inline constexpr uint32_t kModifierAlt = 0b00000100u;
-inline constexpr uint32_t kModifierUiLess = 0x80000000u;
 inline constexpr uint32_t kEnglishModeToggleModifiers = kModifierShift | kModifierControl;
 inline constexpr uint32_t kKeyModifierMask = kModifierShift | kModifierControl | kModifierAlt;
 

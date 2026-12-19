@@ -143,11 +143,10 @@ bool ResolveCandidateItem(int one_based_index, WordItem &item)
 // the IPC worker thread only.
 void WaitForCandidateRenderSync(UINT keycode)
 {
-    const bool uiless = IsUiLessMode();
-    const auto renderLagsPublished = [uiless]() {
+    const auto renderLagsPublished = []() {
         return FanyImeIpc::ShouldWaitForCandidateRender(
             Global::rendered_candidate_page_generation.load(std::memory_order_acquire),
-            Global::candidate_page_generation.load(std::memory_order_acquire), uiless,
+            Global::candidate_page_generation.load(std::memory_order_acquire), false,
             Global::candidate_window_rendered_visible.load(std::memory_order_acquire));
     };
     if (!renderLagsPublished())

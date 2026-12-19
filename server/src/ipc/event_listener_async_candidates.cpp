@@ -131,7 +131,6 @@ void ApplyCloudCandidate(const std::string &candidate, const std::string &pinyin
     Global::candidate_ui.select_first_on_page();
     Global::candidate_ui.clear_page();
     RefreshCandidatePageUi(true);
-    PushUiLessCandidatesToOwner();
 }
 
 bool RequeryCandidatesPreservingOnline(const FanyImeIpc::CandidateUiOwner &owner)
@@ -164,7 +163,6 @@ bool RequeryCandidatesPreservingOnline(const FanyImeIpc::CandidateUiOwner &owner
 
     PrepareCandidateList(owner.client_id, owner.activation_epoch);
     RequestShowCandidateWindow();
-    PushUiLessCandidatesToOwner();
     return true;
 }
 
@@ -223,8 +221,7 @@ void ApplyAiCandidate(const std::string &candidate, const std::string &identity,
         g_jev_identity = identity;
         g_jev_generation = generation;
         RefreshCandidatePageUi(true);
-        PushUiLessCandidatesToOwner();
-        return;
+            return;
     }
     // 与云候选一致：同一底词或同一种写法已经显示时，不删、不重插、不重置页码、不让引擎再缓存一次；
     // 缓存命中后再次应用时才不会把翻页打乱。
@@ -255,7 +252,6 @@ void ApplyAiCandidate(const std::string &candidate, const std::string &identity,
     Global::candidate_ui.select_first_on_page();
     Global::candidate_ui.clear_page();
     RefreshCandidatePageUi(true);
-    PushUiLessCandidatesToOwner();
 }
 
 // 专用英文（英文状态、Shift+Y）的整页英文候选。中文里混进来的英文走 ApplyMixedCandidates。
@@ -322,7 +318,6 @@ void ApplyEnglishCandidates(std::vector<WordItem> candidates, const std::string 
     Global::candidate_ui.clear_page();
     g_dedicated_english_answer_pending = false;
     RefreshCandidatePageUi(true);
-    PushUiLessCandidatesToOwner();
 }
 
 void ApplyCandidatePhonetics(std::vector<EnglishIme::Phonetic> phonetics)
@@ -339,7 +334,7 @@ void ApplyCandidatePhonetics(std::vector<EnglishIme::Phonetic> phonetics)
         g_candidate_phonetics[std::move(phonetic.term)] = std::move(phonetic.ipa);
     }
     // 只请求过当前页缺的词，查到了就重组这一页把音标画上；一个都没有时画面不会变。
-    if (!found_any || g_inputSession == nullptr || Global::candidate_ui.items.empty() || IsUiLessMode() ||
+    if (!found_any || g_inputSession == nullptr || Global::candidate_ui.items.empty() ||
         IsCandidateSubPageActive())
         return;
     // macOS：参考实现走 RefreshCandidatePageUiAsync，这里异步来源统一用 RefreshCandidatePageUi(true)。
@@ -348,7 +343,7 @@ void ApplyCandidatePhonetics(std::vector<EnglishIme::Phonetic> phonetics)
 
 void ApplyCandidateTranslations(std::vector<EnglishIme::TranslationResult> results, uint64_t generation, bool merge)
 {
-    if (!EnglishIme::IsTranslationCurrent(generation) || !AnyCandidateTranslationsEnabled() || IsUiLessMode() ||
+    if (!EnglishIme::IsTranslationCurrent(generation) || !AnyCandidateTranslationsEnabled() ||
         g_candidate_translation_signature.empty() || IsCandidateSubPageActive() ||
         (g_inputSession && g_inputSession->current_scheme_type() == SchemeType::JapaneseRomaji))
         return;
@@ -474,7 +469,7 @@ void ApplyMixedCandidates(MixedCandidates::Result result, const std::string &inp
     {
         // 「📅日期」入口有自己的开关。UILess 宿主自己画候选，日期页是这边刷新候选窗换出来的，
         // 宿主那边看不到，入口点了也没反应，所以那里也不放。
-        if (IsUiLessMode() || !GetConfiguredDateTimeMenuEnabled())
+        if (!GetConfiguredDateTimeMenuEnabled())
             result.date_time.erase(std::remove_if(result.date_time.begin(), result.date_time.end(),
                                                   [](const WordItem &item) {
                                                       return metasequoia::local_modes::is_date_time_menu_item(item);
@@ -534,6 +529,5 @@ void ApplyMixedCandidates(MixedCandidates::Result result, const std::string &inp
     Global::candidate_ui.select_first_on_page();
     Global::candidate_ui.clear_page();
     RefreshCandidatePageUi(true);
-    PushUiLessCandidatesToOwner();
 }
 } // namespace FanyNamedPipe

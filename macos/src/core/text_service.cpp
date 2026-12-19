@@ -885,9 +885,6 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
         // 参考实现弹 MessageBox 询问；macOS 版的更新提示由 IMK 层处理（没有界面时什么都不做）。
         TIP_LOG(L"update installer ready: {}", payload);
         break;
-    case FanyImeWorkerReplyType::UiLessCandidatesChanged:
-        // macOS 没有自绘候选的宿主（UI-less）。
-        break;
     case FanyImeWorkerReplyType::SwitchToEnglish:
     case FanyImeWorkerReplyType::SwitchToChinese:
     case FanyImeWorkerReplyType::SwitchToPuncEn:
