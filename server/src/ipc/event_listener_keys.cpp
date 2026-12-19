@@ -1668,8 +1668,12 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
                 // 造词途中按标点收尾时，前面各段也要都是首位才算命中（同 ProcessSelectionKey）。
                 const auto &creating_word = GlobalIme::composition.creating_word;
                 const bool prior_segments_first = !creating_word.active || creating_word.all_segments_first;
-                MsimeStats::RecordCandidateSelection(prior_segments_first && ui.page_index == 0 &&
-                                                     committed_index_in_page == 0);
+                const bool original_row_first =
+                    !ui.items.empty() && FanyImeIpc::IsOriginalInputCandidate(ui.items.front());
+                MsimeStats::RecordCandidateSelection(
+                    prior_segments_first &&
+                    FanyImeIpc::IsFirstPageFirstBehindOriginalRow(original_row_first, ui.page_index,
+                                                                  committed_index_in_page));
             }
             SendCurrentDataToClient(client_id, activation_epoch, request_id);
         }

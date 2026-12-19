@@ -684,6 +684,8 @@ void ApplyCandidateFixedPositions(std::vector<WordItem> &items, bool includeMiss
             items.push_back(std::move(item));
 }
 
+FanyImeIpc::OriginalInputState CurrentOriginalInputState();
+
 bool ExpandCandidatesKeepingPagePosition()
 {
     auto &ui = Global::candidate_ui;
@@ -695,6 +697,8 @@ bool ExpandCandidatesKeepingPagePosition()
     ApplyCandidateFixedPositions(expanded, true);
     PlaceQuickPhrases(expanded, g_inputSession->get_pinyin_sequence_with_cases());
     expanded = WithTraditionalVariants(std::move(expanded));
+    expanded = FanyImeIpc::WithOriginalInputCandidate(
+        std::move(expanded), g_inputSession->get_pinyin_sequence_with_cases(), CurrentOriginalInputState());
     return FanyImeIpc::SetExpandedCandidatesKeepingPagePosition(ui, std::move(expanded),
                                                                 CurrentEnglishPlacement(ui.items));
 }
@@ -822,6 +826,19 @@ class CandidateBuildTimer
     std::chrono::steady_clock::time_point last_ = start_;
 };
 
+FanyImeIpc::OriginalInputState CurrentOriginalInputState()
+{
+    const std::string input = g_inputSession->get_pinyin_sequence_with_cases();
+    FanyImeIpc::OriginalInputState state;
+    state.scheme = g_inputSession->current_scheme_type();
+    state.english_input_mode = g_english_input_mode;
+    state.special_mode_active = IsSpecialModeCompositionActive(input) || g_r_mode_triggered;
+    state.creating_word_active = GlobalIme::composition.creating_word.active;
+    state.caret_at_end = g_inputSession->prefix_end() == input.size();
+    state.candidate_sub_page_active = IsCandidateSubPageActive();
+    return state;
+}
+
 void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
 {
     CandidateBuildTimer segment;
@@ -920,13 +937,17 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
         PlaceQuickPhrases(items, current_input);
         fixedPosMs = segment.Split();
         // 异步候选还没回来，字母词也要先在默认位置上；混输开关全关时这里就是它的最终位置。
-        const size_t page_size = CurrentEnglishPlacement(items).page_size;
+        const auto original_state = CurrentOriginalInputState();
+        const bool original_offered = FanyImeIpc::ShouldOfferOriginalInput(current_input, original_state);
+        const size_t page_size = FanyImeIpc::OrdinaryPageSizeBehindOriginalInput(
+            CurrentEnglishPlacement(items).page_size, original_offered);
         items = FanyImeIpc::ArrangeQueriedCandidates(
             std::move(items), g_inputSession->get_pinyin_sequence().size() == 1,
             [&](std::vector<WordItem> queried) {
                 return WithTraditionalVariantsFor(std::move(queried), character_set);
             },
             page_size);
+        items = FanyImeIpc::WithOriginalInputCandidate(std::move(items), current_input, original_state);
         spelled_by_character_set = true;
     }
 

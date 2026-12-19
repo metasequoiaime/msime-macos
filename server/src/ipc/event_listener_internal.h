@@ -256,7 +256,7 @@ void EnqueueLearnQuickPhraseOrderTask(const std::string &code, const std::string
 // 混输英文槽位的调频。selected_index 为空：选中了占槽位的英文（english_index），按名次前移；
 // 否则越过了英文选了 selected_index 处的候选，英文后退一位。
 void EnqueueLearnEnglishSlotTask(const std::string &code, int english_index, std::optional<int> selected_index,
-                                 uint64_t client_id, uint64_t activation_epoch);
+                                 int max_slot, uint64_t client_id, uint64_t activation_epoch);
 // 日期时间格式的调频：选中了 format_id（WordItem::pinyin）那种格式。
 void EnqueueLearnDateTimeOrderTask(const std::string &format_id, uint64_t client_id, uint64_t activation_epoch);
 

@@ -494,14 +494,12 @@ void ApplyMixedCandidates(MixedCandidates::Result result, const std::string &inp
             changed = true;
             user_dictionary::apply_fixed_positions(user_dictionary::default_user_db_path(), EnglishRankingContextKey(),
                                                    english, false);
-            const size_t insert_index = std::min<size_t>(1, items.size());
-            items.insert(items.begin() + static_cast<std::ptrdiff_t>(insert_index), std::move(english.front()));
-            // items 已按写法展开过，固定位置要作用在每组一项的列表上。
-            ReorderCandidatesAsOneItemPerWord(items, [](std::vector<WordItem> &collapsed) {
-                ApplyCandidateFixedPositions(collapsed, false);
-            });
-            for (size_t index = 1; index < english.size(); ++index)
-                items.push_back(std::move(english[index]));
+            FanyImeIpc::MergeEnglishIntoMixedList(
+                items, std::move(english),
+                [](std::vector<WordItem> &collapsed) { ApplyCandidateFixedPositions(collapsed, false); },
+                [](std::vector<WordItem> expanded) {
+                    return WithTraditionalVariants(std::move(expanded));
+                });
         }
     }
 

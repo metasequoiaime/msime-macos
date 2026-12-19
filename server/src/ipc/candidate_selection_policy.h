@@ -4,6 +4,7 @@
 #include "engine/local_modes/date_time_query.h"
 #include "ai/ai_candidate_position.h"
 #include "ordinary_slot_placement_policy.h"
+#include "original_input_candidate_policy.h"
 
 #include <algorithm>
 #include <limits>
@@ -143,6 +144,31 @@ inline std::optional<size_t> SlottedEnglishIndex(const std::vector<WordItem> &it
     return static_cast<size_t>(english - items.begin());
 }
 
+struct EnglishSlotLearning
+{
+    size_t english_index = 0;
+    std::optional<size_t> selected_index;
+    size_t max_slot = 0;
+};
+
+inline std::optional<EnglishSlotLearning> EnglishSlotLearningFor(const WordItem &selected, size_t absolute_index,
+                                                                 const std::vector<WordItem> &items,
+                                                                 size_t slot_maximum)
+{
+    const auto english_index = SlottedEnglishIndex(items);
+    if (!english_index || absolute_index >= items.size() || selected.original_input)
+        return std::nullopt;
+    const size_t offset = BehindOriginalRowOffset(items);
+    const size_t maximum_behind = slot_maximum > offset ? slot_maximum - offset : 0;
+    if (absolute_index == *english_index)
+        return EnglishSlotLearning{*english_index - offset, std::nullopt, maximum_behind};
+    if (absolute_index > *english_index && selected.source != CandidateSource::EnglishDictionary &&
+        selected.source != CandidateSource::Emoji && selected.source != CandidateSource::Kaomoji &&
+        selected.source != CandidateSource::Symbol)
+        return EnglishSlotLearning{*english_index - offset, absolute_index - offset, maximum_behind};
+    return std::nullopt;
+}
+
 // Keep asynchronous mixed-input candidates in stable priority slots regardless
 // of the order in which their workers finish. English keeps its legacy slotting
 // (promoted ahead of AI unless a cloud result forces it behind cloud+AI), and
@@ -163,8 +189,11 @@ inline std::optional<size_t> SlottedEnglishIndex(const std::vector<WordItem> &it
 // from that default afterwards, and explicit English ranking choices are
 // reapplied last.
 inline void NormalizeMixedCandidateOrder(std::vector<WordItem> &items, size_t local_prefix_slots = 1,
-                                         const EnglishPlacement &english_placement = {})
+                                         EnglishPlacement english_placement = {})
 {
+    std::optional<WordItem> original = TakeOutOriginalInputCandidate(items);
+    english_placement.page_size =
+        OrdinaryPageSizeBehindOriginalInput(english_placement.page_size, original.has_value());
     // 字母词与首个符号先取出，固定位置的候选留在原下标，等于在不含它们的列表上放固定位置；列表已归一化过时，
     // 这还原出上次放它们之前的列表，再归一化结果不变。
     bool first_symbol_taken = false;
@@ -395,5 +424,7 @@ inline void NormalizeMixedCandidateOrder(std::vector<WordItem> &items, size_t lo
     // 其余符号在首个符号之后追加：首个符号没有普通位置可占、排到末尾时，再归一化取到的首个符号还是它。
     for (auto &candidate : symbol_candidates)
         items.push_back(std::move(candidate));
+    if (original)
+        items.insert(items.begin(), std::move(*original));
 }
 } // namespace FanyImeIpc
