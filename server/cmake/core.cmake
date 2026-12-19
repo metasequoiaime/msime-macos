@@ -197,7 +197,6 @@ set(MSIME_SERVER_CORE_SOURCES
     settings/dictionary_manager.cpp
     settings/foreign_dictionary.cpp
     settings/dictionary_validation.cpp
-    settings/game_compat_name.cpp
     settings/input_method_install.cpp
     settings/lattice_model.cpp
     settings/model_download.cpp

@@ -10,7 +10,6 @@
 #include "settings/lattice_model.h"
 #include "settings/neural_model.h"
 #include "settings/default_input_method.h"
-#include "settings/game_compat_name.h"
 #include "settings/input_method_install.h"
 #include "settings/dictionary_manager.h"
 #include "settings/native/native_settings_window.h"
@@ -2104,43 +2103,6 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
                     PostToPage(string_to_wstring(json::serialize(response)));
             });
         }
-        else if (type == "gameCompatRequest")
-        {
-            const auto &data = value.at("data").as_object();
-            const std::string request_id = json::value_to<std::string>(data.at("requestId"));
-            const std::string action = json::value_to<std::string>(data.at("action"));
-            const bool enabled = data.contains("enabled") && data.at("enabled").as_bool();
-            const std::wstring name =
-                data.contains("name") ? string_to_wstring(json::value_to<std::string>(data.at("name"))) : L"";
-            // Apply waits for the UAC prompt and the elevated instance; keep it off the window thread.
-            g_worker->Submit([request_id, action, enabled, name, hwnd]() -> SerialTaskQueue::Completion {
-                bool ok = true;
-                std::string message;
-                if (action == "apply")
-                {
-                    ok = game_compat_name::Apply(hwnd, enabled, name, message);
-                    if (ok)
-                        message = enabled ? "已应用。请完全退出并重新启动游戏后生效。"
-                                          : "已恢复原名称。请重新启动游戏后生效。";
-                }
-                const game_compat_name::Status status = game_compat_name::QueryStatus();
-                json::value response = {
-                    {"type", "gameCompatResponse"},
-                    {"requestId", request_id},
-                    {"action", action},
-                    {"ok", ok},
-                    {"message", message},
-                    {"enabled", status.enabled},
-                    {"name", wstring_to_string(status.name)},
-                    {"registeredName", wstring_to_string(status.registeredName)},
-                    {"defaultName", wstring_to_string(std::wstring(game_compat_name::kDefaultName))},
-                    {"protocolVersion", metasequoia::webview::Version}};
-                if (!metasequoia::webview::Validate(response, "server"))
-                    throw std::runtime_error("Invalid game compat response");
-                auto serialized = string_to_wstring(json::serialize(response));
-                return [serialized = std::move(serialized)] { PostToPage(serialized); };
-            });
-        }
         else if (type == "statsRequest")
         {
             const auto data = value.at("data").as_object();
@@ -2464,7 +2426,6 @@ int main(int argc, char **argv)
     if (const int profile_result = input_method_install::RunRegisterProfileIfRequested(argc, argv);
         profile_result >= 0)
         return profile_result;
-    // The game-compat switch has no macOS counterpart (game_compat_name.h); its elevated half never runs here.
     for (int i = 1; i < argc; ++i)
     {
         if (argv[i] && std::string_view(argv[i]) == "--about")
