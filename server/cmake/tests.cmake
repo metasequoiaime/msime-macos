@@ -57,6 +57,7 @@ if(BUILD_TESTING)
         test_candidate_view_model test_candidate_commit_guard_policy
         test_candidate_mixed_english_preservation test_candidate_requery_policy test_candidate_rescore_budget
         test_candidate_mixed_candidates_policy test_candidate_interaction_latch_policy test_candidate_menu_placement
+        test_dr_dict_lookup test_dr_dict_dock
         test_default_config_credentials test_candidate_wubi_code_hint_policy test_chinese_ascii_spacing_policy
         test_candidate_layout_limits test_candidate_ui_state test_candidate_size_estimator test_serial_task_runner test_shuangpin_preedit_display test_network_proxy
         test_kaomoji_sql test_emoji_query test_kaomoji_query test_jianpin_query

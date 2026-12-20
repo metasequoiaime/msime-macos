@@ -226,6 +226,8 @@ set(MSIME_SERVER_CORE_SOURCES
     utils/common_utils.cpp
     utils/hanzi_pinyin.cpp
     utils/http_client.cpp
+    utils/dr_dict_lookup.cpp
+    utils/dr_dict_dock.cpp
     utils/ime_paths.cpp
     utils/ime_utils.cpp
     utils/network_proxy.cpp
