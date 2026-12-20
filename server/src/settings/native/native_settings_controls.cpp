@@ -987,6 +987,12 @@ void Column::Arrange(const RectF &finalRect)
             else if (alignment_ == msimeui::HorizontalAlignment::Center)
                 childX = x + (width - childWidth) * 0.5f;
         }
+        else if (dynamic_cast<Dropdown *>(children_[i].get()))
+        {
+            // A select has an explicit width (longest option + 3 characters); unlike inputs it
+            // does not stretch to fill the column.
+            childWidth = std::min(sizes_[i].width, width);
+        }
         children_[i]->ArrangeInLayout({childX, y, childWidth, height});
         if (!collapsed)
         {
@@ -2458,20 +2464,33 @@ TextStyle Dropdown::LabelStyle() const
 
 SizeF Dropdown::Measure(const SizeF &availableSize)
 {
+    const TextStyle labelStyle = LabelStyle();
+    // The trigger is as wide as its longest option plus three characters. This keeps the
+    // width stable when the selection changes and avoids clipping any option. The trigger
+    // chrome (padding and arrow) already takes about those three characters; use it as a
+    // floor so the longest label still has its full text area.
+    float widest = 0.0f;
+    for (const auto &option : options_)
+        widest = std::max(widest, MeasureTextWidth(option.label, labelStyle));
+    if (options_.empty())
+    {
+        const std::wstring &fallback =
+            settings_.searchable && !settings_.placeholder.empty() ? settings_.placeholder : CurrentLabel();
+        widest = MeasureTextWidth(fallback, labelStyle);
+    }
+    const float threeChars = labelStyle.size * 3.0f;
     if (settings_.embedded)
     {
         // No border: padding, label, gap, chevron, padding. 4 DIPs above and below the line.
-        const float width = settings_.paddingLeft + MeasureTextWidth(CurrentLabel(), LabelStyle()) +
-                            kEmbeddedChevronGap + kEmbeddedChevronBox + settings_.paddingRight;
-        return {std::min(std::max(width, settings_.minWidth), availableSize.width), LineHeight(LabelStyle()) + 8.0f};
+        const float chrome =
+            settings_.paddingLeft + settings_.paddingRight + kEmbeddedChevronGap + kEmbeddedChevronBox;
+        const float width = std::ceil(widest + std::max(threeChars, chrome));
+        return {std::min(width, availableSize.width), LineHeight(labelStyle) + 8.0f};
     }
     // Reshaped Select, size medium: 26px tall, the 12px label 10px in and the 12px arrows 8px
-    // from the end, 8px apart. The design gives every select a fixed width (<View width={32}>,
-    // 128px, unless the page names another) and clamps a longer label.
-    // A negative fixed width is `width="100%"`: the select fills its container.
-    float width = settings_.fixedWidth > 0.0f   ? settings_.fixedWidth
-                  : settings_.fixedWidth < 0.0f ? availableSize.width
-                                                : kSelectMinWidth;
+    // from the end, 8px apart.
+    const float chrome = kSelectPaddingLeft + kSelectArrowGap + kSelectArrow + kSelectPaddingRight;
+    const float width = std::ceil(widest + std::max(threeChars, chrome));
     if (search_)
         search_->MeasureInLayout({132.0f, LineHeight(ControlStyle())});
     return {std::min(width, availableSize.width), kSelectHeight};
