@@ -46,6 +46,21 @@ set_property(TARGET MetasequoiaIME APPEND PROPERTY LINK_DEPENDS
     "${MSIME_APP_INFO_PLIST}"
     "${MSIME_REPO_ROOT}/resources/default_config/config.default.toml"
     "${MSIME_REPO_ROOT}/engine/radical/decomposition.txt")
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(MSIME_VOICE_RUNTIME_DIR "${CMAKE_BINARY_DIR}/voice-runtime" CACHE PATH "Where fetch_voice_runtime.py puts the macOS sherpa-onnx runtime")
+set(MSIME_VOICE_RUNTIME_LIBRARY "${MSIME_VOICE_RUNTIME_DIR}/libsherpa-onnx-c-api.dylib")
+set(MSIME_VOICE_RUNTIME_STAMP "${CMAKE_CURRENT_BINARY_DIR}/voice-runtime.stamp")
+add_custom_command(OUTPUT "${MSIME_VOICE_RUNTIME_STAMP}"
+    COMMAND "${Python3_EXECUTABLE}" "${MSIME_REPO_ROOT}/scripts/fetch_voice_runtime.py" --platform macos --out "${MSIME_VOICE_RUNTIME_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${MSIME_VOICE_RUNTIME_STAMP}"
+    DEPENDS "${MSIME_REPO_ROOT}/resources/voice-runtime.lock.json" "${MSIME_REPO_ROOT}/scripts/fetch_voice_runtime.py"
+    COMMENT "Fetching the pinned sherpa-onnx runtime for on-device speech recognition"
+    VERBATIM)
+add_custom_target(macos-voice-runtime DEPENDS "${MSIME_VOICE_RUNTIME_STAMP}")
+if(TARGET msime_voice)
+    add_dependencies(MetasequoiaIME msime-voice-local macos-voice-runtime)
+endif()
+
 set(_helpers $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/Helpers)
 set(_res $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/Resources)
 set(_icons ${CMAKE_CURRENT_BINARY_DIR}/icons)
@@ -73,6 +88,9 @@ add_custom_command(TARGET MetasequoiaIME POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_CPP_PINYIN_DICT_DIR} ${_res}/dict
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_MACOS_DIR}/resources ${_res}
     COMMAND sh ${MSIME_MACOS_DIR}/tools/make_icons.sh ${MSIME_REPO_ROOT}/server/assets/settings/msime.png ${_res} ${_icons}
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/Frameworks
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:msime-voice-local> $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/MacOS/msime-voice-local
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_VOICE_RUNTIME_LIBRARY} $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/Frameworks/libsherpa-onnx-c-api.dylib
     VERBATIM)
 
 add_executable(msime-input-source ${MSIME_MACOS_DIR}/src/app/input_source_tool.mm)

@@ -140,6 +140,27 @@ std::uint64_t g_inline_owner_session = 0;
 std::wstring g_last_inline_preedit, g_inserted;
 std::vector<float> g_samples;
 std::unique_ptr<DoubaoAsrClient> g_doubao_asr;
+struct LocalAsrClient
+{
+    LocalAsrClient(std::string, std::string, std::function<void(const std::string &)> = {})
+    {
+    }
+    static bool ModelDirectoryInstalled(const std::string &) { return false; }
+    static std::string HelperPath() { return {}; }
+    bool Start() { return false; }
+    void PushFloatSamples(const float *, std::size_t) {}
+    std::string Finish() { return {}; }
+    std::string LastError() const { return {}; }
+    void Cancel() {}
+};
+std::unique_ptr<LocalAsrClient> g_local_asr;
+namespace msime::voice
+{
+inline std::string tidy_local_transcript(std::string text)
+{
+    return text;
+}
+} // namespace msime::voice
 std::vector<std::future<void>> g_network_tasks;
 std::function<void()> g_during_capture, g_during_recognition;
 bool g_fast_valid = true, g_route_valid = true;

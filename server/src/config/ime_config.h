@@ -43,6 +43,8 @@ struct VoiceInputConfig
     std::string doubao_boosting_table_id;
     // OpenAI-compatible transcriptions model. Unused for doubao streaming.
     std::string asr_model;
+    // Installed on-device model directory for the local provider.
+    std::string asr_model_path;
     // siliconflow | openai | deepseek | groq
     std::string polish_provider = "siliconflow";
     std::string polish_token;

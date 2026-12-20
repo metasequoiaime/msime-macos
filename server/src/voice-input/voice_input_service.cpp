@@ -7,6 +7,8 @@
 #include "voice_input_gesture.h"
 #include "config/ime_config.h"
 #include "doubao_asr_client.h"
+#include "local_asr_client.h"
+#include "local/LocalAsr.h"
 #include "log/candidate_diag_log.h"
 #include "voice_providers.h"
 #include "voice_batch_protocol.h"
@@ -63,6 +65,7 @@ metasequoia::voice::AudioCapture g_capture;
 std::mutex g_mutex;
 std::vector<float> g_samples;
 std::unique_ptr<DoubaoAsrClient> g_doubao_asr;
+std::unique_ptr<LocalAsrClient> g_local_asr;
 std::atomic<std::size_t> g_recorded_frames{0};
 std::atomic<std::uint64_t> g_voice_session{0};
 std::atomic<std::uint64_t> g_dismissed_overlay_session{0};
@@ -688,6 +691,23 @@ RecognitionResult Recognize(const std::vector<float> &samples, const VoiceInputC
             [session] { return g_voice_session.load() != session; }, result.error);
         return result;
     }
+    if (VoiceInput::IsLocalAsrProvider(config.asr_provider))
+    {
+        RecognitionResult result;
+        if (LocalAsrClient::HelperPath().empty())
+            return {{}, "找不到本地识别组件 msime-voice-local，请重新安装输入法。"};
+        if (!LocalAsrClient::ModelDirectoryInstalled(config.asr_model_path))
+            return {{}, "本地语音模型未安装或已被移动，请在语音设置中选择模型目录。"};
+        LocalAsrClient client(config.asr_model_path, config.language);
+        if (!client.Start())
+            return {{}, client.LastError()};
+        client.PushFloatSamples(samples.data(), samples.size());
+        result.text = msime::voice::tidy_local_transcript(client.Finish());
+        result.error = client.LastError();
+        if (!result.error.empty())
+            result.text.clear();
+        return result;
+    }
     const std::string asr_token = VoiceInput::ResolveAsrToken(config);
     if (asr_token.empty() || config.asr_endpoint.empty())
         return {{}, "ASR Token 或接口地址为空。"};
@@ -939,7 +959,9 @@ bool CommitCtrlVViaClipboard(const std::wstring &text, const VoiceInput::Target 
 
 bool ShouldStreamInlinePreedit(const VoiceInputConfig &config)
 {
-    return config.stream_inline_preedit && VoiceInput::IsDoubaoAsrProvider(config.asr_provider) &&
+    return config.stream_inline_preedit &&
+           (VoiceInput::IsDoubaoAsrProvider(config.asr_provider) ||
+            VoiceInput::IsLocalAsrProvider(config.asr_provider)) &&
            config.commit_mode == "tsf";
 }
 
@@ -1289,6 +1311,11 @@ void AudioCallback(const float *samples, std::size_t frames)
         g_doubao_asr->PushFloatSamples(samples, frames);
         return;
     }
+    if (g_local_asr)
+    {
+        g_local_asr->PushFloatSamples(samples, frames);
+        return;
+    }
     std::lock_guard<std::mutex> lock(g_mutex);
     g_samples.insert(g_samples.end(), samples, samples + frames);
 }
@@ -1350,6 +1377,11 @@ void AbortPendingStart(const char *reason)
         g_doubao_asr->Cancel();
         g_doubao_asr.reset();
     }
+    if (g_local_asr)
+    {
+        g_local_asr->Cancel();
+        g_local_asr.reset();
+    }
 }
 
 // 配置类错误仍要告知用户，但绝不能在控制线程上模态等待——弹窗挂着的期间，
@@ -1383,11 +1415,25 @@ bool StartRecording()
     if (!config.enabled)
         return false;
     const bool use_doubao = VoiceInput::IsDoubaoAsrProvider(config.asr_provider);
+    const bool use_local = VoiceInput::IsLocalAsrProvider(config.asr_provider);
     const std::string asr_token = VoiceInput::ResolveAsrToken(config);
     const bool device = VoiceInput::IsDeviceAsrProvider(config.asr_provider);
     if (device && !VoiceInput::Platform::PrepareDeviceSpeech(config.language))
         return false;
-    if (!device && asr_token.empty())
+    if (use_local)
+    {
+        if (LocalAsrClient::HelperPath().empty())
+        {
+            ShowVoiceNotice(L"找不到本地识别组件 msime-voice-local，请重新安装输入法。");
+            return false;
+        }
+        if (!LocalAsrClient::ModelDirectoryInstalled(config.asr_model_path))
+        {
+            ShowVoiceNotice(L"本地语音模型未安装或已被移动，请在语音设置中选择模型目录。");
+            return false;
+        }
+    }
+    if (!device && !use_local && asr_token.empty())
     {
         ShowVoiceNotice(L"请先在设置的“语音输入”分区填写当前 ASR 提供商的 API Token。", kNoticeInformation);
         return false;
@@ -1411,7 +1457,7 @@ bool StartRecording()
         g_samples.clear();
     }
     g_recorded_frames = 0;
-    const bool want_inline = use_doubao && ShouldStreamInlinePreedit(config);
+    const bool want_inline = (use_doubao || use_local) && ShouldStreamInlinePreedit(config);
     const VoiceOverlayAnchor overlay_anchor = CaptureVoiceOverlayAnchor();
     std::uint64_t voice_session = 0;
     // Clear the previous session's inline composition before the new session
@@ -1470,6 +1516,28 @@ bool StartRecording()
         {
             AbortPendingStart("asr start failed");
             ShowVoiceNotice(L"无法启动豆包流式语音识别。请检查 config.toml。");
+            return false;
+        }
+    }
+    else if (use_local)
+    {
+        g_local_asr = std::make_unique<LocalAsrClient>(
+            config.asr_model_path, config.language, [voice_session](const std::string &text) {
+                if (g_voice_session != voice_session)
+                    return;
+                const std::wstring wide = string_to_wstring(text);
+                std::lock_guard<std::mutex> send_lock(g_send_mutex);
+                if (g_voice_session != voice_session)
+                    return;
+                if (!g_stream_inline_this_session.load())
+                    g_overlay.set_transcript(wide);
+                PushInlinePreedit(wide);
+            });
+        if (!g_local_asr->Start())
+        {
+            const std::string message = g_local_asr->LastError();
+            AbortPendingStart("local asr start failed");
+            ShowVoiceNotice(L"无法启动本地语音识别：" + string_to_wstring(message));
             return false;
         }
     }
@@ -1553,7 +1621,8 @@ void StopRecording(std::uint64_t voice_session, std::uintptr_t lock_ticket)
     if (config.end_sound)
         g_cue_player.play_end();
     auto doubao_asr = std::move(g_doubao_asr);
-    const bool batch_recognition = !doubao_asr;
+    auto local_asr = std::move(g_local_asr);
+    const bool batch_recognition = !doubao_asr && !local_asr;
     if (!stream_inline)
     {
         g_overlay.set_compact_status(batch_recognition ? WaveOverlay::CompactStatus::Recognizing
@@ -1587,6 +1656,11 @@ void StopRecording(std::uint64_t voice_session, std::uintptr_t lock_ticket)
             g_network_tasks.emplace_back(
                 std::async(std::launch::async, [client = std::move(doubao_asr)]() mutable { client->Cancel(); }));
         }
+        if (local_asr)
+        {
+            g_network_tasks.emplace_back(
+                std::async(std::launch::async, [client = std::move(local_asr)]() mutable { client->Cancel(); }));
+        }
         return;
     }
     g_network_tasks.erase(std::remove_if(g_network_tasks.begin(), g_network_tasks.end(),
@@ -1595,13 +1669,21 @@ void StopRecording(std::uint64_t voice_session, std::uintptr_t lock_ticket)
                                          }),
                           g_network_tasks.end());
     g_network_tasks.emplace_back(
-        std::async(std::launch::async, [samples = std::move(samples), client = std::move(doubao_asr), config,
-                                        batch_recognition, stream_inline, voice_session, stop_target]() mutable {
+        std::async(std::launch::async, [samples = std::move(samples), client = std::move(doubao_asr),
+                                        local_client = std::move(local_asr), config, batch_recognition, stream_inline,
+                                        voice_session, stop_target]() mutable {
             RecognitionResult recognition;
             if (client)
             {
                 recognition.text = client->Finish();
                 recognition.error = client->LastError();
+            }
+            else if (local_client)
+            {
+                recognition.text = msime::voice::tidy_local_transcript(local_client->Finish());
+                recognition.error = local_client->LastError();
+                if (!recognition.error.empty())
+                    recognition.text.clear();
             }
             else
                 recognition = Recognize(samples, config, voice_session);
@@ -1776,12 +1858,18 @@ void DiscardRecording(const VoiceInputConfig &config)
     if (config.end_sound)
         g_cue_player.play_end();
     auto doubao_asr = std::move(g_doubao_asr);
+    auto local_asr = std::move(g_local_asr);
     std::lock_guard<std::mutex> lock(g_mutex);
     g_samples.clear();
     if (doubao_asr)
     {
         g_network_tasks.emplace_back(
             std::async(std::launch::async, [client = std::move(doubao_asr)]() mutable { client->Cancel(); }));
+    }
+    if (local_asr)
+    {
+        g_network_tasks.emplace_back(
+            std::async(std::launch::async, [client = std::move(local_asr)]() mutable { client->Cancel(); }));
     }
 }
 } // namespace

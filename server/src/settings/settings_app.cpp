@@ -674,6 +674,7 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"doubao_enable_nonstream", voice.doubao_enable_nonstream},
             {"doubao_boosting_table_id", voice.doubao_boosting_table_id},
             {"asr_model", voice.asr_model},
+            {"asr_model_path", voice.asr_model_path},
             {"polish_provider", voice.polish_provider},
             {"polish_token", voice.polish_token},
             {"polish_tokens", voice.polish_tokens},

@@ -69,6 +69,11 @@ bool IsDoubaoAsrProvider(std::string_view provider)
     return Lower(provider) == "doubao";
 }
 
+bool IsLocalAsrProvider(std::string_view provider)
+{
+    return Lower(provider) == "local";
+}
+
 nlohmann::json BuildDoubaoRequestOptions(const VoiceInputConfig &config)
 {
     // Split on silence so the punctuated preedit can refresh before the hotkey is released.
@@ -249,7 +254,7 @@ std::string PolishTokenSlotKey(std::string_view provider)
 
 std::string ResolveAsrToken(const VoiceInputConfig &config)
 {
-    if (IsDeviceAsrProvider(config.asr_provider))
+    if (IsDeviceAsrProvider(config.asr_provider) || IsLocalAsrProvider(config.asr_provider))
         return {};
     return LookupToken(config.asr_tokens, config.asr_provider);
 }
@@ -262,7 +267,7 @@ std::string ResolvePolishToken(const VoiceInputConfig &config)
 std::string DefaultAsrEndpoint(std::string_view provider)
 {
     const std::string id = Lower(provider);
-    if (id == "custom")
+    if (id == "custom" || id == "apple_device" || id == "local")
         return {};
     if (id == "openai")
         return "https://api.openai.com/v1/audio/transcriptions";
@@ -280,7 +285,7 @@ std::string DefaultAsrEndpoint(std::string_view provider)
 std::string DefaultAsrModel(std::string_view provider)
 {
     const std::string id = Lower(provider);
-    if (id == "custom")
+    if (id == "custom" || id == "apple_device" || id == "local")
         return {};
     if (id == "openai")
         return "whisper-1";

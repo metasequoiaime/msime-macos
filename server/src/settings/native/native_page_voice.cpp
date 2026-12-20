@@ -203,6 +203,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
     std::shared_ptr<Hideable> authModeField;
     std::shared_ptr<Hideable> appKeyField;
     std::shared_ptr<Hideable> asrModelField;
+    std::shared_ptr<Hideable> asrModelPathField;
     std::shared_ptr<Hideable> resourceIdField;
     std::shared_ptr<Hideable> doubaoOptions;
     std::shared_ptr<Hideable> doubaoSecondPass;
@@ -210,6 +211,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
     std::shared_ptr<Hideable> cloudToken, cloudEndpoint, cloudTest, cloudPolish;
     std::shared_ptr<InputBox> appKey;
     std::shared_ptr<InputBox> asrModel;
+    std::shared_ptr<InputBox> asrModelPath;
     std::shared_ptr<InputBox> asrToken;
     std::shared_ptr<InputBox> asrEndpoint;
     std::shared_ptr<InputBox> resourceId;
@@ -282,10 +284,12 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
         appKeyField->SetVisible(doubao && authMode == "legacy");
         resourceIdField->SetVisible(doubao);
         const bool device = asrProvider == "apple_device";
-        asrModelField->SetVisible(!doubao && !device);
-        cloudToken->SetVisible(!device);
-        cloudEndpoint->SetVisible(!device);
-        cloudTest->SetVisible(!device);
+        const bool local = asrProvider == "local";
+        asrModelField->SetVisible(!doubao && !device && !local);
+        asrModelPathField->SetVisible(local);
+        cloudToken->SetVisible(!device && !local);
+        cloudEndpoint->SetVisible(!device && !local);
+        cloudTest->SetVisible(!device && !local);
         cloudPolish->SetVisible(!device);
         doubaoOptions->SetVisible(doubao);
         doubaoSecondPass->SetVisible(Value(asrEndpoint) == VoiceInput::kDoubaoEndpointAsync);
@@ -297,7 +301,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
 
     void SwitchAsrProvider(const std::string &provider)
     {
-        if (asrProvider != "apple_device")
+        if (asrProvider != "apple_device" && asrProvider != "local")
         {
             asrTokens[asrProvider] = Value(asrToken);
             Write("voice_input.asr_token_" + asrProvider, asrTokens[asrProvider]);
@@ -463,6 +467,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
         appKey->SetText(Widen(model.GetString("voice_input.asr_app_key")));
         asrEndpoint->SetText(Widen(model.GetString("voice_input.asr_endpoint")));
         asrModel->SetText(Widen(model.GetString("voice_input.asr_model")));
+        asrModelPath->SetText(Widen(model.GetString("voice_input.asr_model_path")));
         boostingTableId->SetText(Widen(model.GetString("voice_input.doubao_boosting_table_id")));
         polishEndpoint->SetText(Widen(model.GetString("voice_input.polish_endpoint")));
         polishModel->Input()->SetText(Widen(model.GetString("voice_input.polish_model")));
@@ -611,8 +616,8 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
                                    L"每个提供商的 Token 分开保存，切换时只换当前使用的那一份。"));
             auto grid = std::make_shared<FormGrid>();
             asrProviderDropdown = MakeGridDropdown(Options(
-                {{"apple_device", L"macOS 设备端"}, {"doubao", L"豆包"}, {"openai", L"OpenAI"},
-                 {"siliconflow", L"SiliconFlow"}, {"groq", L"Groq"}}));
+                {{"apple_device", L"macOS 设备端"}, {"local", L"本地模型"}, {"doubao", L"豆包"},
+                 {"openai", L"OpenAI"}, {"siliconflow", L"SiliconFlow"}, {"groq", L"Groq"}}));
             asrProviderDropdown->SetOnChanged(
                 [this](size_t, const DropdownOption &option) { SwitchAsrProvider(option.value); });
             grid->Add(std::make_shared<Field>(L"服务提供商", asrProviderDropdown, true));
@@ -643,6 +648,18 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
             asrModelField = std::make_shared<Hideable>(std::make_shared<Field>(L"模型", asrModel, true));
             grid->Add(asrModelField);
 
+            InputBox::Options modelPathOptions = FadedInput();
+            modelPathOptions.placeholder = L"选择已安装的模型目录（含 msime-model.json）";
+            asrModelPath = std::make_shared<InputBox>(modelPathOptions);
+            asrModelPath->SetOnCommit(commit("voice_input.asr_model_path"));
+            auto modelPathField =
+                std::make_shared<Field>(L"本地模型目录", asrModelPath, true);
+            modelPathField->Add(FieldDescription(
+                L"目录需包含 msime-model.json 清单（由模型安装器最后写入）。模型目录由本机路径直接读取，"
+                L"支持流式与整句模型；模型和 sherpa-onnx 运行库在独立辅助进程中加载。"));
+            asrModelPathField = std::make_shared<Hideable>(modelPathField);
+            grid->Add(asrModelPathField, true);
+
             InputBox::Options tokenOptions = FadedInput();
             tokenOptions.height = 32.0f;
             tokenOptions.font = MonospaceStyle();
@@ -651,7 +668,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
             tokenOptions.reveal = true;
             asrToken = std::make_shared<InputBox>(tokenOptions);
             asrToken->SetOnCommit([this](const std::wstring &text) {
-                if (asrProvider == "apple_device")
+                if (asrProvider == "apple_device" || asrProvider == "local")
                     return;
                 asrTokens[asrProvider] = Narrow(Trim(text));
                 Write("voice_input.asr_token_" + asrProvider, asrTokens[asrProvider]);
