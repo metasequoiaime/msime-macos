@@ -90,6 +90,7 @@ cd "$METASEQUOIA_IME_DATA_DIR"
 for file in msime.db others.db english.db dict_japanese.dat msime-zhuyin.db; do test -s "$file"; done
 test "$(sqlite3 msime.db 'SELECT count(*) FROM wubi98')" = 728464
 test "$(sqlite3 msime.db 'SELECT count(*) FROM wubixsj')" = 723832
+test "$(sqlite3 msime.db 'SELECT count(*) FROM quick_parases')" = 0
 # Simulate a partial upgrade with edits in both existing profiles.
 sqlite3 msime.db "CREATE TABLE verify_preservation (id INTEGER); DROP TABLE wubixsj;
 INSERT INTO wubi98 VALUES('zzzz','保留九八',123); INSERT INTO wubi86 VALUES('zzzz','保留八六',456);"
