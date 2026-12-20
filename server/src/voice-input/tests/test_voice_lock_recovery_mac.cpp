@@ -1795,6 +1795,10 @@ void CuePlayer::play_start()
 void CuePlayer::play_end()
 {
 }
+double CuePlayer::start_duration_ms()
+{
+    return 0.0;
+}
 
 DoubaoAsrClient::DoubaoAsrClient(std::string, bool, std::string, std::string, std::string, nlohmann::json,
                                  TranscriptCallback)

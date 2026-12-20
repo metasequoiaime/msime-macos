@@ -21,6 +21,7 @@ class CuePlayer
 
     void play_start();
     void play_end();
+    double start_duration_ms();
 
   private:
     bool open();

@@ -1,5 +1,6 @@
 #include "settings/native/native_page_voice_fields.h"
 #include "settings/native/native_page_model_combo.h"
+#include "settings/native/native_page_help_widgets.h"
 #include "voice-input/voice_providers.h"
 
 #include <algorithm>
@@ -214,6 +215,8 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
     std::shared_ptr<Hideable> appKeyField;
     std::shared_ptr<Hideable> asrModelField;
     std::shared_ptr<Hideable> asrModelPathField;
+    std::shared_ptr<Hideable> localModelActions;
+    std::shared_ptr<Hideable> localModelDeleteBox;
     std::shared_ptr<Hideable> resourceIdField;
     std::shared_ptr<Hideable> doubaoOptions;
     std::shared_ptr<Hideable> doubaoSecondPass;
@@ -222,6 +225,26 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
     std::shared_ptr<InputBox> appKey;
     std::shared_ptr<InputBox> asrModel;
     std::shared_ptr<InputBox> asrModelPath;
+    std::shared_ptr<Dropdown> localModelDropdown;
+    std::shared_ptr<Label> localModelInfo;
+    std::shared_ptr<Label> localModelStatus;
+    std::shared_ptr<PlainButton> localModelDownload;
+    std::shared_ptr<PlainButton> localModelImport;
+    std::shared_ptr<PlainButton> localModelDelete;
+    std::string localModel;
+    std::map<std::string, Json> localCatalog;
+    std::vector<std::string> localOrder;
+    bool localModelBusy = false;
+    std::unique_ptr<UiTimer> localModelTimer;
+    std::weak_ptr<VoicePage> selfWeak;
+
+    void PersistLocalModel()
+    {
+        if (!context.model.GetString("voice_input.local_asr_model").empty() &&
+            context.model.GetString("voice_input.local_asr_model") == localModel)
+            return;
+        Write("voice_input.local_asr_model", localModel);
+    }
     std::shared_ptr<InputBox> asrToken;
     std::shared_ptr<InputBox> asrEndpoint;
     std::shared_ptr<InputBox> resourceId;
@@ -477,7 +500,6 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
         appKey->SetText(Widen(model.GetString("voice_input.asr_app_key")));
         asrEndpoint->SetText(Widen(model.GetString("voice_input.asr_endpoint")));
         asrModel->SetText(Widen(model.GetString("voice_input.asr_model")));
-        asrModelPath->SetText(Widen(model.GetString("voice_input.asr_model_path")));
         boostingTableId->SetText(Widen(model.GetString("voice_input.doubao_boosting_table_id")));
         polishEndpoint->SetText(Widen(model.GetString("voice_input.polish_endpoint")));
         polishModel->Input()->SetText(Widen(model.GetString("voice_input.polish_model")));
@@ -544,6 +566,91 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
             }
             captureDeviceDropdown->SetOptions(std::move(options));
             captureDeviceDropdown->SetValue(configured);
+        }
+
+        {
+            localCatalog.clear();
+            localOrder.clear();
+            std::vector<DropdownOption> options;
+            if (const Json *catalog = model.Find("voice_input.local_asr_catalog");
+                catalog && catalog->is_object() && catalog->contains("models") &&
+                (*catalog)["models"].is_array())
+            {
+                for (const auto &entry : (*catalog)["models"])
+                {
+                    if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_string())
+                        continue;
+                    const std::string id = entry["id"].get<std::string>();
+                    localCatalog[id] = entry;
+                    localOrder.push_back(id);
+                    DropdownOption option;
+                    option.value = id;
+                    option.label = Widen(entry.value("title", id));
+                    options.push_back(std::move(option));
+                }
+            }
+            localModel = model.GetString("voice_input.local_asr_model");
+            if (!localCatalog.empty() && !localCatalog.count(localModel))
+            {
+                localModel = localOrder.front();
+                Write("voice_input.local_asr_model", localModel);
+            }
+            localModelDropdown->SetOptions(std::move(options));
+            if (!localModel.empty())
+                localModelDropdown->SetValue(localModel);
+            std::string state;
+            int progress = 0;
+            std::string error;
+            bool installed = false;
+            if (const Json *statuses = model.Find("voice_input.local_asr_status");
+                statuses && statuses->is_array())
+            {
+                for (const auto &item : *statuses)
+                {
+                    if (item.is_object() && item.value("modelId", std::string()) == localModel)
+                    {
+                        state = item.value("state", std::string());
+                        progress = item.value("progress", 0);
+                        error = item.value("error", std::string());
+                        installed = item.value("installed", false);
+                        break;
+                    }
+                }
+            }
+            localModelBusy = state == "downloading" || state == "extracting" || state == "importing";
+            std::wstring info;
+            if (auto found = localCatalog.find(localModel); found != localCatalog.end())
+            {
+                const auto &entry = found->second;
+                info = Widen(entry.value("description", std::string()));
+                const std::string size_hint = entry.value("size_hint", std::string());
+                const std::string memory_hint = entry.value("memory", entry.value("memory_hint", std::string()));
+                if (!size_hint.empty() || !memory_hint.empty())
+                {
+                    if (!info.empty())
+                        info += L"\n";
+                    info += Widen(size_hint);
+                    if (!memory_hint.empty())
+                        info += L" · " + Widen(memory_hint);
+                }
+            }
+            localModelInfo->SetText(info);
+            std::wstring status_text;
+            if (state == "downloading")
+                status_text = L"正在下载：" + std::to_wstring(progress) + L"%";
+            else if (state == "extracting")
+                status_text = L"正在解压：" + std::to_wstring(progress) + L"%";
+            else if (state == "importing")
+                status_text = L"正在导入模型…";
+            else if (state == "error")
+                status_text = L"失败：" + Widen(error);
+            else if (installed || state == "ready")
+                status_text = L"已安装，可直接使用";
+            else
+                status_text = L"未下载";
+            localModelStatus->SetText(status_text);
+            localModelActions->SetVisible(!localModelBusy && !installed);
+            localModelDeleteBox->SetVisible(!localModelBusy && installed);
         }
 
         SyncAsrProviderUi();
@@ -698,16 +805,54 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
             asrModelField = std::make_shared<Hideable>(std::make_shared<Field>(L"模型", asrModel, true));
             grid->Add(asrModelField);
 
-            InputBox::Options modelPathOptions = FadedInput();
-            modelPathOptions.placeholder = L"选择已安装的模型目录（含 msime-model.json）";
-            asrModelPath = std::make_shared<InputBox>(modelPathOptions);
-            asrModelPath->SetOnCommit(commit("voice_input.asr_model_path"));
-            auto modelPathField =
-                std::make_shared<Field>(L"本地模型目录", asrModelPath, true);
-            modelPathField->Add(FieldDescription(
-                L"目录需包含 msime-model.json 清单（由模型安装器最后写入）。模型目录由本机路径直接读取，"
-                L"支持流式与整句模型；模型和 sherpa-onnx 运行库在独立辅助进程中加载。"));
-            asrModelPathField = std::make_shared<Hideable>(modelPathField);
+            localModelDropdown = MakeGridDropdown({});
+            localModelDropdown->SetOnChanged([this](size_t, const DropdownOption &option) {
+                localModel = option.value;
+                PersistLocalModel();
+                Sync();
+            });
+            localModelInfo = MakeFadedCaption(L"");
+            localModelStatus = MakeFadedCaption(L"");
+            localModelDownload = std::make_shared<PlainButton>(L"下载", ModelFetchButtonStyle());
+            localModelDownload->SetOnClick([this, model = &context.model]() {
+                PersistLocalModel();
+                context.model.Post("localAsrModelDownload", Json{{"modelId", localModel}});
+            });
+            localModelImport = std::make_shared<PlainButton>(L"导入", ModelFetchButtonStyle());
+            localModelImport->SetOnClick([this]() {
+                PersistLocalModel();
+                context.model.Post("localAsrModelImport", Json{{"modelId", localModel}});
+            });
+            localModelDelete = std::make_shared<PlainButton>(L"删除", ModelFetchButtonStyle());
+            localModelDelete->SetOnClick([this]() {
+                const std::string id = localModel;
+                const auto found = localCatalog.find(id);
+                const std::wstring title =
+                    found != localCatalog.end() ? Widen(found->second.value("title", id)) : Widen(id);
+                context.host.Confirm(L"删除本地语音模型“" + title + L"”？之后需要重新下载。",
+                                     [this, id](bool confirmed) {
+                                         if (confirmed)
+                                             context.model.Post("localAsrModelDelete", Json{{"modelId", id}});
+                                     });
+            });
+            auto localActions = std::make_shared<Row>(8.0f);
+            localActions->Add(localModelDownload);
+            localActions->Add(localModelImport);
+            localModelActions = std::make_shared<Hideable>(localActions, true);
+            localModelDeleteBox = std::make_shared<Hideable>(localModelDelete, false);
+            auto localButtonRow = std::make_shared<Row>(8.0f);
+            localButtonRow->Add(localModelActions);
+            localButtonRow->Add(localModelDeleteBox);
+            auto localColumn = std::make_shared<Column>(6.0f);
+            localColumn->Add(localModelDropdown);
+            localColumn->Add(localModelInfo);
+            localColumn->Add(localButtonRow);
+            localColumn->Add(localModelStatus);
+            auto localField = std::make_shared<Field>(L"本地模型", localColumn, true);
+            localField->Add(FieldDescription(
+                L"本地模型在独立进程 msime-voice-local 中运行，模型与 sherpa-onnx 运行库不加载进输入法进程。"
+                L"下载/导入的文件按清单校验后才落位；整句模型会自动准备 VAD。"));
+            asrModelPathField = std::make_shared<Hideable>(localField);
             grid->Add(asrModelPathField, true);
 
             InputBox::Options tokenOptions = FadedInput();
@@ -985,6 +1130,15 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
         }
 
         SyncAsrProviderUi();
+        selfWeak = weak;
+        if (!localModelTimer)
+        {
+            localModelTimer = std::make_unique<UiTimer>(context.host.Hwnd(), 700, [this]() {
+                if (!localModelBusy)
+                    return;
+                context.model.Post("localAsrModelStatusRequest");
+            });
+        }
         context.OnConfig([weak]() {
             if (auto page = weak.lock())
                 page->Sync();

@@ -94,6 +94,8 @@ add_custom_command(TARGET MetasequoiaImeSettings POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${_msime_settings_res} ${_msime_settings_res}/assets/settings ${_msime_settings_res}/assets/opencc
     COMMAND sips -z 512 512 -s format icns ${MSIME_SERVER_DIR}/assets/settings/msime-settings-icon.png --out ${_msime_settings_res}/msime.icns
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_SERVER_DIR}/assets/settings ${_msime_settings_res}/assets/settings
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_REPO_ROOT}/resources/local-asr-models.json ${_msime_settings_res}/local-asr-models.json
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_REPO_ROOT}/resources/voice-models ${_msime_settings_res}/voice-models
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_REPO_ROOT}/ui/assets/dict.txt ${_msime_settings_res}/assets
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_OPENCC_RUNTIME_FILES} ${_msime_settings_res}/assets/opencc
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_CPP_PINYIN_DICT_DIR} ${_msime_settings_res}/dict

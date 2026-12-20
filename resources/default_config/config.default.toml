@@ -638,6 +638,8 @@ doubao_boosting_table_id = ""
 asr_model = ""
 # 本地模型目录（asr_provider = "local" 时使用，目录里需有 msime-model.json）
 asr_model_path = ""
+# 本地模型清单 id（asr_provider = "local" 时使用）
+local_asr_model = "x-asr-zh-en-streaming"
 # 文本润色: siliconflow | openai | deepseek | groq
 # 均走 OpenAI 兼容的 /v1/chat/completions。
 polish_provider = "deepseek"

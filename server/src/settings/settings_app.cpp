@@ -7,6 +7,7 @@
 #include "settings/settings_launcher.h"
 #include "voice-input/mac/voice_platform_mac.h"
 #include "settings/api_credential_test.h"
+#include "settings/local_asr_download.h"
 #include "settings/collocation_model.h"
 #include "settings/lattice_model.h"
 #include "settings/neural_model.h"
@@ -676,6 +677,27 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"doubao_boosting_table_id", voice.doubao_boosting_table_id},
             {"asr_model", voice.asr_model},
             {"asr_model_path", voice.asr_model_path},
+            {"local_asr_model", voice.local_asr_model},
+            {"local_asr_catalog", [] {
+                 try
+                 {
+                     return nlohmann::json::parse(local_asr_download::CatalogJson());
+                 }
+                 catch (...)
+                 {
+                     return nlohmann::json{{"models", nlohmann::json::array()}};
+                 }
+             }()},
+            {"local_asr_status", [] {
+                 nlohmann::json statuses = nlohmann::json::array();
+                 for (const auto &[model_id, status] : local_asr_download::GetStatuses())
+                     statuses.push_back({{"modelId", model_id},
+                                         {"state", status.state},
+                                         {"progress", status.progress},
+                                         {"error", status.error},
+                                         {"installed", status.installed}});
+                 return statuses;
+             }()},
             {"polish_provider", voice.polish_provider},
             {"polish_token", voice.polish_token},
             {"polish_tokens", voice.polish_tokens},
@@ -1582,6 +1604,28 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
             std::filesystem::create_directories(directory, ec);
             if (!ec)
                 settings_mac::OpenPath(directory);
+        }
+        else if (type == "localAsrModelDownload")
+        {
+            local_asr_download::StartDownload(json::value_to<std::string>(value.at("data").at("modelId")));
+            PostConfig(false);
+        }
+        else if (type == "localAsrModelImport")
+        {
+            const std::string model_id = json::value_to<std::string>(value.at("data").at("modelId"));
+            const std::filesystem::path source = local_asr_download::PromptForFile();
+            if (!source.empty())
+                local_asr_download::Import(model_id, source);
+            PostConfig(false);
+        }
+        else if (type == "localAsrModelDelete")
+        {
+            local_asr_download::Delete(json::value_to<std::string>(value.at("data").at("modelId")));
+            PostConfig(false);
+        }
+        else if (type == "localAsrModelStatusRequest")
+        {
+            PostConfig(false);
         }
         else if (type == "collocationModelDownload")
         {

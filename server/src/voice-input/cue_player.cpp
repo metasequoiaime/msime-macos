@@ -91,6 +91,16 @@ void CuePlayer::play_end()
     play_sound(end_sound_, end_loaded_, "end");
 }
 
+double CuePlayer::start_duration_ms()
+{
+    if (!start_loaded_ || !engine_initialized_)
+        return 0.0;
+    float seconds = 0.0f;
+    if (ma_sound_get_length_in_seconds(start_sound_, &seconds) != MA_SUCCESS || seconds <= 0.0f)
+        return 0.0;
+    return static_cast<double>(seconds) * 1000.0;
+}
+
 bool CuePlayer::load_sound(const std::wstring &path, ma_sound *sound, bool *loaded_flag, const char *label)
 {
     *loaded_flag = false;

@@ -126,6 +126,10 @@ struct CuePlayer
     void play_end()
     {
     }
+    double start_duration_ms()
+    {
+        return 0.0;
+    }
 } g_cue_player;
 std::mutex g_send_mutex, g_control_mutex, g_mutex;
 std::condition_variable g_control_cv;

@@ -367,3 +367,9 @@
 - 本地模型下载尚未接入设置页内的下载进度/按钮，目前通过脚本安装并选择目录；模型清单中的用户词库热词尚未接入本地 helper 的 `hotwords`。
 - 系统 Speech 仍是录完整段后识别（后端使用 `SpeechAnalyzer` 设备端），不是录音期间的实时 partial 上屏；`../msime` 的 NSPanel 波形 overlay 细节与旧版输入框布局仍以 `msimeui` 实现为准。
 - 录音时静音仍是静音默认输出设备（已保留崩溃恢复状态文件），不等同于 Windows 的逐会话静音；外部 provider socket、自动更新语音模型未验证。
+
+
+### 语音模型下载与提示音（2026-12-20）
+
+- 新增 macOS 设置页内的本地语音模型管理（对齐 Windows `localAsrModel*`）：随包 `Resources/local-asr-models.json` 列出模型，设置页显示模型下拉、说明、下载/导入/删除按钮和状态进度；下载在后台线程用 libcurl 流式写入 `.part`，校验大小与 SHA-256 后用 `tar -xjf` 在 staging 解压，复制 `resources/voice-models` 的本地附加资源或下载远端 extra，最后写入 `msime-model.json` 并原子落位到 `<DataDir>/models/voice-asr/<id>`；支持导入已下载的模型压缩包和删除已安装模型。设置页每 700ms 轮询 `localAsrModelStatusRequest` 刷新进度；配置新增 `local_asr_model`，本地 provider 启动时优先使用已安装的 `asr_model_path`，否则解析到模型目录。
+- 修复开始提示音被截断：macOS 的 `start.mp3` 时长约 1.46 s，而系统音频静音原先固定在 450 ms 后执行（按 Windows 旧提示音估算）。`CuePlayer` 新增 `start_duration_ms()`，静音延迟改为实际提示音时长 + 120 ms，避免提示音播放中途被静音。

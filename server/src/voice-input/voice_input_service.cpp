@@ -9,6 +9,7 @@
 #include "doubao_asr_client.h"
 #include "local_asr_client.h"
 #include "local/LocalAsr.h"
+#include "engine/core/data_path.h"
 #include "log/candidate_diag_log.h"
 #include "voice_providers.h"
 #include "voice_batch_protocol.h"
@@ -170,7 +171,13 @@ void MuteSystemAudioIfEnabled(const VoiceInputConfig &config)
 {
     if (!config.mute_system_audio)
         return;
-    VoiceInput::MuteOtherSystemAudio(config.start_sound ? kStartCueAudibleMs : 0);
+    unsigned delay = 0;
+    if (config.start_sound)
+    {
+        const double cue_ms = g_cue_player.start_duration_ms();
+        delay = static_cast<unsigned>((std::max)(static_cast<double>(kStartCueAudibleMs), cue_ms + 120.0));
+    }
+    VoiceInput::MuteOtherSystemAudio(delay);
     g_muted_system_audio = true;
 }
 
@@ -682,6 +689,15 @@ std::string JsonErrorMessage(const std::string &body)
     return body;
 }
 
+std::string ResolveLocalModelPath(const VoiceInputConfig &config)
+{
+    if (!config.asr_model_path.empty() && LocalAsrClient::ModelDirectoryInstalled(config.asr_model_path))
+        return config.asr_model_path;
+    if (!config.local_asr_model.empty())
+        return (metasequoia::data_directory() / "models" / "voice-asr" / config.local_asr_model).string();
+    return config.asr_model_path;
+}
+
 RecognitionResult Recognize(const std::vector<float> &samples, const VoiceInputConfig &config, std::uint64_t session)
 {
     if (VoiceInput::IsDeviceAsrProvider(config.asr_provider))
@@ -696,9 +712,10 @@ RecognitionResult Recognize(const std::vector<float> &samples, const VoiceInputC
         RecognitionResult result;
         if (LocalAsrClient::HelperPath().empty())
             return {{}, "找不到本地识别组件 msime-voice-local，请重新安装输入法。"};
-        if (!LocalAsrClient::ModelDirectoryInstalled(config.asr_model_path))
-            return {{}, "本地语音模型未安装或已被移动，请在语音设置中选择模型目录。"};
-        LocalAsrClient client(config.asr_model_path, config.language);
+        const std::string local_model_path = ResolveLocalModelPath(config);
+        if (!LocalAsrClient::ModelDirectoryInstalled(local_model_path))
+            return {{}, "本地语音模型未安装或已被移动，请在语音设置中下载模型。"};
+        LocalAsrClient client(local_model_path, config.language);
         if (!client.Start())
             return {{}, client.LastError()};
         client.PushFloatSamples(samples.data(), samples.size());
@@ -1427,9 +1444,9 @@ bool StartRecording()
             ShowVoiceNotice(L"找不到本地识别组件 msime-voice-local，请重新安装输入法。");
             return false;
         }
-        if (!LocalAsrClient::ModelDirectoryInstalled(config.asr_model_path))
+        if (!LocalAsrClient::ModelDirectoryInstalled(ResolveLocalModelPath(config)))
         {
-            ShowVoiceNotice(L"本地语音模型未安装或已被移动，请在语音设置中选择模型目录。");
+            ShowVoiceNotice(L"本地语音模型尚未下载，请在“设置 → 语音输入”里下载本地模型。");
             return false;
         }
     }
@@ -1522,7 +1539,7 @@ bool StartRecording()
     else if (use_local)
     {
         g_local_asr = std::make_unique<LocalAsrClient>(
-            config.asr_model_path, config.language, [voice_session](const std::string &text) {
+            ResolveLocalModelPath(config), config.language, [voice_session](const std::string &text) {
                 if (g_voice_session != voice_session)
                     return;
                 const std::wstring wide = string_to_wstring(text);

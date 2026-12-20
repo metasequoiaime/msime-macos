@@ -104,6 +104,8 @@ add_custom_command(TARGET MetasequoiaIME POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_OPENCC_RUNTIME_FILES} ${_res}/assets/opencc
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_CPP_PINYIN_DICT_DIR} ${_res}/dict
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_MACOS_DIR}/resources ${_res}
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_REPO_ROOT}/resources/local-asr-models.json ${_res}/local-asr-models.json
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_REPO_ROOT}/resources/voice-models ${_res}/voice-models
     COMMAND sh ${MSIME_MACOS_DIR}/tools/make_icons.sh ${MSIME_REPO_ROOT}/server/assets/settings/msime.png ${_res} ${_icons}
     COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/Frameworks
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:msime-voice-local> $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/MacOS/msime-voice-local

@@ -45,6 +45,8 @@ struct VoiceInputConfig
     std::string asr_model;
     // Installed on-device model directory for the local provider.
     std::string asr_model_path;
+    // Selected local model id from resources/local-asr-models.json.
+    std::string local_asr_model = "x-asr-zh-en-streaming";
     // siliconflow | openai | deepseek | groq
     std::string polish_provider = "siliconflow";
     std::string polish_token;

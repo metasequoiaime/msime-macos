@@ -97,6 +97,8 @@ bool SetConfiguredVoiceInputString(const std::string &key, const std::string &va
         target = &VoiceInputConfig::asr_model;
     else if (key == "asr_model_path")
         target = &VoiceInputConfig::asr_model_path;
+    else if (key == "local_asr_model")
+        target = &VoiceInputConfig::local_asr_model;
     else if (key == "polish_provider")
         target = &VoiceInputConfig::polish_provider;
     else if (key == "polish_token")

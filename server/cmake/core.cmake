@@ -203,6 +203,7 @@ set(MSIME_SERVER_CORE_SOURCES
     settings/neural_model.cpp
     settings/settings_launcher.cpp
     settings/update_channel.cpp
+    settings/local_asr_download.cpp
     settings/update_check.cpp
     settings/remote_store_common.cpp
     settings/remote_store_s3.cpp
