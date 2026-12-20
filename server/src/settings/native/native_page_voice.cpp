@@ -26,6 +26,8 @@ const std::map<std::string, ProviderDefaults> &AsrDefaults()
         {"openai", {"https://api.openai.com/v1/audio/transcriptions", "whisper-1"}},
         {"siliconflow", {"https://api.siliconflow.cn/v1/audio/transcriptions", "FunAudioLLM/SenseVoiceSmall"}},
         {"groq", {"https://api.groq.com/openai/v1/audio/transcriptions", "whisper-large-v3-turbo"}},
+        {"everyapi", {"https://api.everyapi.ai/v1/audio/transcriptions", "openai/whisper-large-v3-turbo"}},
+        {"mistral", {"https://api.mistral.ai/v1/audio/transcriptions", "voxtral-mini-latest"}},
     };
     return defaults;
 }
@@ -41,7 +43,7 @@ const std::map<std::string, ProviderDefaults> &PolishDefaults()
     return defaults;
 }
 
-const std::vector<std::string> kAsrProviders = {"doubao", "openai", "siliconflow", "groq"};
+const std::vector<std::string> kAsrProviders = {"doubao", "openai", "siliconflow", "groq", "everyapi", "mistral"};
 const std::vector<std::string> kPolishProviders = {"siliconflow", "openai", "deepseek", "groq"};
 // The Server rejects an empty Resource ID, so a cleared field falls back to the hourly 2.0 resource.
 constexpr char kDoubaoDefaultResourceId[] = "volc.seedasr.sauc.duration";
@@ -657,7 +659,8 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
             auto grid = std::make_shared<FormGrid>();
             asrProviderDropdown = MakeGridDropdown(Options(
                 {{"apple_device", L"macOS 设备端"}, {"local", L"本地模型"}, {"doubao", L"豆包"},
-                 {"openai", L"OpenAI"}, {"siliconflow", L"SiliconFlow"}, {"groq", L"Groq"}}));
+                 {"openai", L"OpenAI"}, {"siliconflow", L"SiliconFlow"}, {"groq", L"Groq"},
+                 {"everyapi", L"EveryAPI"}, {"mistral", L"Mistral · Voxtral"}}));
             asrProviderDropdown->SetOnChanged(
                 [this](size_t, const DropdownOption &option) { SwitchAsrProvider(option.value); });
             grid->Add(std::make_shared<Field>(L"服务提供商", asrProviderDropdown, true));

@@ -217,8 +217,8 @@ std::string LookupToken(const std::map<std::string, std::string> &tokens, std::s
 
 const std::vector<std::string_view> &AsrProviders()
 {
-    static const std::vector<std::string_view> kProviders{"doubao", "openai",  "siliconflow", "groq",
-                                                          "zhipu",  "minimax", "custom"};
+    static const std::vector<std::string_view> kProviders{"doubao", "openai", "siliconflow", "groq",
+                                                          "everyapi", "mistral", "zhipu", "minimax", "custom"};
     return kProviders;
 }
 
@@ -279,6 +279,10 @@ std::string DefaultAsrEndpoint(std::string_view provider)
         return "https://api.minimax.cn/v1/speech_to_text";
     if (id == "doubao")
         return "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async";
+    if (id == "everyapi")
+        return "https://api.everyapi.ai/v1/audio/transcriptions";
+    if (id == "mistral")
+        return "https://api.mistral.ai/v1/audio/transcriptions";
     return "https://api.siliconflow.cn/v1/audio/transcriptions";
 }
 
@@ -297,6 +301,10 @@ std::string DefaultAsrModel(std::string_view provider)
         return "asr-1.0";
     if (id == "doubao")
         return {};
+    if (id == "everyapi")
+        return "openai/whisper-large-v3-turbo";
+    if (id == "mistral")
+        return "voxtral-mini-latest";
     return "FunAudioLLM/SenseVoiceSmall";
 }
 

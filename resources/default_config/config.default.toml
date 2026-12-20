@@ -599,7 +599,7 @@ hotkey_ctrl_f9 = true
 hotkey_ctrl_win = false
 hotkey_rctrl_ralt = false
 hotkey_hold_space_lock = true
-# ASR 服务: apple_device | local | doubao | openai | siliconflow | groq
+# ASR 服务: apple_device | local | doubao | openai | siliconflow | groq | everyapi | mistral
 # apple_device 使用 macOS 设备端语音识别，无需 Token，不回退到在线服务，也不执行在线润色。
 # openai / siliconflow / groq 均走 OpenAI 兼容的 /v1/audio/transcriptions。
 asr_provider = "doubao"
