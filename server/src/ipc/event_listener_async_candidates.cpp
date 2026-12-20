@@ -10,6 +10,9 @@
 #include <utility>
 #include "ipc.h"
 #include "ipc/candidate_selection_policy.h"
+#include "ipc/candidate_rescore_budget.h"
+#include "ipc/candidate_requery_policy.h"
+#include "ipc/candidate_mixed_english_preservation.h"
 #include "ipc/candidate_ui_owner.h"
 #include "ipc/traditional_variant_expansion_policy.h"
 #include "ipc/translation_page_visibility.h"
@@ -133,6 +136,17 @@ void ApplyCloudCandidate(const std::string &candidate, const std::string &pinyin
     RefreshCandidatePageUi(true);
 }
 
+FanyImeIpc::RescoreRequeryBudget &RescoreBudget()
+{
+    static FanyImeIpc::RescoreRequeryBudget budget;
+    return budget;
+}
+
+void ResetRescoreRequeryBudget()
+{
+    RescoreBudget().Reset();
+}
+
 bool RequeryCandidatesPreservingOnline(const FanyImeIpc::CandidateUiOwner &owner)
 {
     const std::vector<WordItem> before = g_inputSession->get_candidates();
@@ -160,7 +174,13 @@ bool RequeryCandidatesPreservingOnline(const FanyImeIpc::CandidateUiOwner &owner
         std::equal(before.begin(), before.end(), after.begin(),
                    [](const WordItem &a, const WordItem &b) { return a.word == b.word; }))
         return false;
-
+    const size_t page_size = static_cast<size_t>(GetConfiguredCandidatePageSize());
+    if (!FanyImeIpc::VisibleCandidatePageChanged(before, after, page_size))
+    {
+        // Update the live list without requesting a visible repaint.
+        PrepareCandidateList(owner.client_id, owner.activation_epoch);
+        return false;
+    }
     PrepareCandidateList(owner.client_id, owner.activation_epoch);
     RequestShowCandidateWindow();
     return true;
@@ -183,6 +203,8 @@ void ApplyRescoredOrder()
         return;
     const FanyImeIpc::CandidateUiOwner owner = SnapshotCandidateUiOwner();
     if (!owner || !IsPipeActivationCurrent(owner.client_id, owner.activation_epoch))
+        return;
+    if (!RescoreBudget().TryAcquire(g_inputSession->get_pinyin_sequence_with_cases()))
         return;
     (void)RequeryCandidatesPreservingOnline(owner);
 }

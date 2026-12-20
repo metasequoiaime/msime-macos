@@ -190,6 +190,7 @@ void RequestShowCandidateWindow()
 // because there is nothing left to offer as candidates.
 void HideCandidateWindowAndDropItems()
 {
+    FanyNamedPipe::ResetRescoreRequeryBudget();
     // Drop published candidates before a queued show can re-render an
     // empty-preedit + stale-candidate view.
     Global::CandidateString.clear();
@@ -840,6 +841,7 @@ bool SendCurrentDataToClient(uint64_t client_id, uint64_t activation_epoch, uint
 
 void ClearState()
 {
+    ResetRescoreRequeryBudget();
     const auto r_mode_original_session = g_r_mode_original_session;
     ClearSpecialModeTriggers();
     ClearCandidateUiOwner();

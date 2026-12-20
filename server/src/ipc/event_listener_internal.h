@@ -291,6 +291,7 @@ void WaitForCandidateRenderSync(UINT keycode);
 void ApplyCloudCandidate(const std::string &candidate, const std::string &pinyin, uint64_t generation,
                          const std::optional<metasequoia::OnlineQuery> &query);
 void ApplyRescoredOrder();
+void ResetRescoreRequeryBudget();
 // 用当前会话状态重查一次候选，保留只活在 series cache 里的云/AI 候选；候选没变就不动 UI。
 // 调用方负责前置守卫（选词中/造词/子页、owner 有效性）。返回是否重发了候选页。
 bool RequeryCandidatesPreservingOnline(const FanyImeIpc::CandidateUiOwner &owner);

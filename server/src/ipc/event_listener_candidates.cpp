@@ -13,6 +13,7 @@
 #include "ipc/candidate_display_text.h"
 #include "ipc/candidate_expansion_policy.h"
 #include "ipc/candidate_commit_guard_policy.h"
+#include "ipc/candidate_mixed_english_preservation.h"
 #include "ipc/queried_candidate_arrangement_policy.h"
 #include "ipc/candidate_ui_owner.h"
 #include "ipc/candidate_translation_query.h"
@@ -828,6 +829,7 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     double fixedPosMs = 0;
 
     auto &ui = Global::candidate_ui;
+    const std::vector<WordItem> previous_ui_items = ui.items;
     // 界面线程随时可能改字形：展开、记下与组页显示（CandidateOutputText 读记下的值）都用这一次读到的字形。
     const std::string character_set = GetConfiguredCharacterSet();
     bool spelled_by_character_set = false;
@@ -960,6 +962,32 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
 
     g_candidate_list_character_set = character_set;
     g_candidate_list_spelled_by_character_set = spelled_by_character_set;
+    // UI-only mixed English rows are dropped by an engine rebuild; carry rows that still
+    // belong to the current prefix back before publishing the page.
+    if (!g_english_input_mode && (g_inputSession->current_scheme_type() == SchemeType::Quanpin ||
+                                  g_inputSession->current_scheme_type() == SchemeType::Shuangpin))
+    {
+        const std::string english_key = EnglishInputKey();
+        auto preserved = FanyImeIpc::PreservedMixedEnglish(previous_ui_items, english_key);
+        if (!preserved.empty())
+        {
+            bool appended = false;
+            for (WordItem &row : preserved)
+            {
+                const bool duplicate = std::any_of(items.begin(), items.end(), [&](const WordItem &item) {
+                    return item.source == CandidateSource::EnglishDictionary &&
+                           (item.pinyin.empty() ? item.word : item.pinyin) == (row.pinyin.empty() ? row.word : row.pinyin);
+                });
+                if (!duplicate)
+                {
+                    items.push_back(std::move(row));
+                    appended = true;
+                }
+            }
+            if (appended)
+                FanyImeIpc::NormalizeMixedCandidateOrder(items, 1, CurrentEnglishPlacement(items));
+        }
+    }
     ui.set_items(std::move(items));
     ui.page_input = current_input;
     ui.page_prefix_end = g_inputSession->prefix_end();
