@@ -26,6 +26,12 @@ class LocalAsrClient
     static std::string HelperPath();
 
     bool Start();
+    // Split startup so the caller can begin capture/UI feedback while a fresh
+    // helper loads the model. Launch spawns/reuses the helper and queues start.
+    bool Launch();
+    bool WaitStarted();
+    void SetTranscriptCallback(TranscriptCallback transcript_callback);
+    bool IsReusable() const;
     void PushFloatSamples(const float *samples, std::size_t count);
     std::string Finish();
     std::string LastError() const;

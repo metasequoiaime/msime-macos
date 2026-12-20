@@ -71,7 +71,9 @@ inline EnqueueResult Enqueue(std::deque<Request> &pending, Request request, bool
 
     if (request.command == Command::Stop)
     {
-        const bool abort_start = starting;
+        // Once capture is running and the recording flag is set, a hold-key release is a
+        // normal stop even if StartRecording is still waiting for the local model helper.
+        const bool abort_start = starting && !recording;
         pending.erase(std::remove_if(pending.begin(), pending.end(),
                                      [](const Request &item) { return item.command == Command::Start; }),
                       pending.end());

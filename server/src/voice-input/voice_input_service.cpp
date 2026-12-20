@@ -67,6 +67,12 @@ std::mutex g_mutex;
 std::vector<float> g_samples;
 std::unique_ptr<DoubaoAsrClient> g_doubao_asr;
 std::unique_ptr<LocalAsrClient> g_local_asr;
+// One idle helper process is kept between local recordings so the model stays loaded and the
+// next press responds immediately. The helper releases the model after two idle minutes.
+std::mutex g_local_idle_mutex;
+std::unique_ptr<LocalAsrClient> g_local_idle_asr;
+std::string g_local_idle_model;
+std::string g_local_idle_language;
 std::atomic<std::size_t> g_recorded_frames{0};
 std::atomic<std::uint64_t> g_voice_session{0};
 std::atomic<std::uint64_t> g_dismissed_overlay_session{0};
@@ -696,6 +702,38 @@ std::string ResolveLocalModelPath(const VoiceInputConfig &config)
     if (!config.local_asr_model.empty())
         return (metasequoia::data_directory() / "models" / "voice-asr" / config.local_asr_model).string();
     return config.asr_model_path;
+}
+
+std::unique_ptr<LocalAsrClient> AcquireLocalAsrClient(const std::string &model_path, const std::string &language)
+{
+    std::unique_ptr<LocalAsrClient> client;
+    {
+        std::lock_guard lock(g_local_idle_mutex);
+        if (g_local_idle_asr && g_local_idle_model == model_path && g_local_idle_language == language)
+        {
+            client = std::move(g_local_idle_asr);
+            g_local_idle_model.clear();
+            g_local_idle_language.clear();
+        }
+    }
+    if (!client)
+        client = std::make_unique<LocalAsrClient>(model_path, language);
+    return client;
+}
+
+void ReleaseLocalAsrClient(std::unique_ptr<LocalAsrClient> client, const std::string &model_path,
+                           const std::string &language)
+{
+    if (!client || !client->IsReusable())
+        {
+            if (client && !client->LastError().empty())
+                DIAG_LOGF(L"voice: local helper not reusable: {}", string_to_wstring(client->LastError()));
+            return;
+        }
+    std::lock_guard lock(g_local_idle_mutex);
+    g_local_idle_asr = std::move(client);
+    g_local_idle_model = model_path;
+    g_local_idle_language = language;
 }
 
 RecognitionResult Recognize(const std::vector<float> &samples, const VoiceInputConfig &config, std::uint64_t session)
@@ -1437,6 +1475,7 @@ bool StartRecording()
     const bool device = VoiceInput::IsDeviceAsrProvider(config.asr_provider);
     if (device && !VoiceInput::Platform::PrepareDeviceSpeech(config.language))
         return false;
+    const std::string local_model_path = use_local ? ResolveLocalModelPath(config) : std::string();
     if (use_local)
     {
         if (LocalAsrClient::HelperPath().empty())
@@ -1444,7 +1483,7 @@ bool StartRecording()
             ShowVoiceNotice(L"找不到本地识别组件 msime-voice-local，请重新安装输入法。");
             return false;
         }
-        if (!LocalAsrClient::ModelDirectoryInstalled(ResolveLocalModelPath(config)))
+        if (!LocalAsrClient::ModelDirectoryInstalled(local_model_path))
         {
             ShowVoiceNotice(L"本地语音模型尚未下载，请在“设置 → 语音输入”里下载本地模型。");
             return false;
@@ -1536,27 +1575,29 @@ bool StartRecording()
             return false;
         }
     }
-    else if (use_local)
+    bool local_start_pending = false;
+    if (use_local)
     {
-        g_local_asr = std::make_unique<LocalAsrClient>(
-            ResolveLocalModelPath(config), config.language, [voice_session](const std::string &text) {
-                if (g_voice_session != voice_session)
-                    return;
-                const std::wstring wide = string_to_wstring(text);
-                std::lock_guard<std::mutex> send_lock(g_send_mutex);
-                if (g_voice_session != voice_session)
-                    return;
-                if (!g_stream_inline_this_session.load())
-                    g_overlay.set_transcript(wide);
-                PushInlinePreedit(wide);
-            });
-        if (!g_local_asr->Start())
+        g_local_asr = AcquireLocalAsrClient(local_model_path, config.language);
+        g_local_asr->SetTranscriptCallback([voice_session](const std::string &text) {
+            if (g_voice_session != voice_session)
+                return;
+            const std::wstring wide = string_to_wstring(text);
+            std::lock_guard<std::mutex> send_lock(g_send_mutex);
+            if (g_voice_session != voice_session)
+                return;
+            if (!g_stream_inline_this_session.load())
+                g_overlay.set_transcript(wide);
+            PushInlinePreedit(wide);
+        });
+        if (!g_local_asr->Launch())
         {
             const std::string message = g_local_asr->LastError();
             AbortPendingStart("local asr start failed");
             ShowVoiceNotice(L"无法启动本地语音识别：" + string_to_wstring(message));
             return false;
         }
+        local_start_pending = true;
     }
     if (!g_ime_active || g_abort_start.exchange(false))
     {
@@ -1594,6 +1635,47 @@ bool StartRecording()
     if (config.start_sound)
         g_cue_player.play_start();
     MuteSystemAudioIfEnabled(config);
+    if (local_start_pending)
+    {
+        // Audio is already being captured and buffered by the client while a freshly launched
+        // helper loads its model; wait for the helper before the control loop takes stop/cancel.
+        if (!g_local_asr || !g_local_asr->WaitStarted())
+        {
+            const std::string message = g_local_asr ? g_local_asr->LastError() : std::string();
+            {
+                std::lock_guard<std::mutex> send_lock(g_send_mutex);
+                g_recording = false;
+            }
+            g_capture.stop();
+            g_overlay.set_listening(false);
+            g_overlay.set_input_level(0.0f);
+            g_overlay.set_compact_status(WaveOverlay::CompactStatus::None);
+            g_overlay.set_actions_visible(false);
+            g_overlay.hide();
+            g_overlay.set_transcript(L"");
+            RestoreSystemAudioIfMuted();
+            AbortPendingStart("local asr start failed");
+            ShowVoiceNotice(L"无法启动本地语音识别：" + string_to_wstring(message));
+            return false;
+        }
+        if (!g_ime_active || g_abort_start.exchange(false))
+        {
+            {
+                std::lock_guard<std::mutex> send_lock(g_send_mutex);
+                g_recording = false;
+            }
+            g_capture.stop();
+            g_overlay.set_listening(false);
+            g_overlay.set_input_level(0.0f);
+            g_overlay.set_compact_status(WaveOverlay::CompactStatus::None);
+            g_overlay.set_actions_visible(false);
+            g_overlay.hide();
+            g_overlay.set_transcript(L"");
+            RestoreSystemAudioIfMuted();
+            AbortPendingStart("aborted during local asr start");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -1701,6 +1783,7 @@ void StopRecording(std::uint64_t voice_session, std::uintptr_t lock_ticket)
                 recognition.error = local_client->LastError();
                 if (!recognition.error.empty())
                     recognition.text.clear();
+                ReleaseLocalAsrClient(std::move(local_client), ResolveLocalModelPath(config), config.language);
             }
             else
                 recognition = Recognize(samples, config, voice_session);
@@ -2214,6 +2297,12 @@ void VoiceInput::Shutdown()
     for (auto &task : g_network_tasks)
         task.wait();
     g_network_tasks.clear();
+    {
+        std::lock_guard lock(g_local_idle_mutex);
+        g_local_idle_asr.reset();
+        g_local_idle_model.clear();
+        g_local_idle_language.clear();
+    }
     if (g_message_window)
     {
         // DestroyWindow: messages still queued on the main thread are dropped.

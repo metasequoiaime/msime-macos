@@ -254,6 +254,13 @@ void TestControlQueuePolicy()
         CHECK(pending.size() == 3 && pending[0].lock_ticket == 2 && pending[1].lock_ticket == 4);
         CHECK(pending[2].command == command && pending[2].lock_ticket == 2);
     }
+    // A release while capture is already recording (e.g. waiting for the local helper)
+    // queues a normal stop instead of aborting the recording.
+    pending.clear();
+    const auto late_stop = Enqueue(pending, Request{Command::Stop, 4}, true, true);
+    CHECK(late_stop.enqueued && !late_stop.abort_start);
+    CHECK(pending.size() == 1 && pending.front().command == Command::Stop);
+
     // Different lock tickets and sessions retain their independent cleanup.
     pending = {{Command::Stop, 1, 2}};
     CHECK(Enqueue(pending, Request{Command::Stop, 1, 4}, true, false).enqueued);

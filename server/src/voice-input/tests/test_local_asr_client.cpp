@@ -56,6 +56,23 @@ int main()
         CHECK(client.Finish().empty());
     }
 
+    {
+        std::vector<std::string> reuse_partials;
+        LocalAsrClient client((root / "model").string(), "zh-cn",
+                              [&](const std::string &text) { reuse_partials.push_back(text); });
+        for (int round = 0; round < 2; ++round)
+        {
+            CHECK(client.Start());
+            std::vector<float> samples(1000, 0.25f);
+            client.PushFloatSamples(samples.data(), samples.size());
+            const std::string final = client.Finish();
+            CHECK(final == "final 1000");
+            CHECK(client.LastError().empty());
+            CHECK(client.IsReusable());
+        }
+        CHECK(reuse_partials.size() >= 2 && reuse_partials.back() == "partial 1000");
+    }
+
     std::filesystem::remove_all(root);
     std::cout << "PASS local asr client protocol\\n";
     return 0;

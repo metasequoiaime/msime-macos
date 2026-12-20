@@ -121,65 +121,131 @@ void LocalAsrClient::StopProcess()
         reader_.join();
 }
 
-bool LocalAsrClient::Start()
+bool LocalAsrClient::Launch()
 {
     const std::string helper = HelperPath();
     if (helper.empty())
     {
+        std::lock_guard lock(mutex_);
         error_ = "找不到本地识别组件 msime-voice-local，请重新安装输入法。";
         return false;
     }
     if (!ModelDirectoryInstalled(model_path_))
     {
+        std::lock_guard lock(mutex_);
         error_ = "本地语音模型未安装或已被移动，请在语音设置中重新选择模型目录。";
         return false;
     }
-    int in_pipe[2]{};
-    int out_pipe[2]{};
-    if (::pipe(in_pipe) != 0 || ::pipe(out_pipe) != 0)
+    bool reuse = false;
     {
-        error_ = "无法创建本地识别管道。";
-        return false;
+        std::lock_guard lock(mutex_);
+        reuse = pid_ > 0 && stdin_fd_ >= 0 && stdout_fd_ >= 0 && !cancelled_ && !writer_stopping_ &&
+                error_.empty() && final_received_;
     }
-    const pid_t pid = ::fork();
-    if (pid < 0)
+    if (reuse && ::waitpid(static_cast<pid_t>(pid_), nullptr, WNOHANG) != 0)
+        reuse = false;
+    if (!reuse && (pid_ > 0 || stdin_fd_ >= 0 || stdout_fd_ >= 0 || writer_.joinable() || reader_.joinable()))
+        StopProcess();
+    if (!reuse)
     {
-        ::close(in_pipe[0]); ::close(in_pipe[1]); ::close(out_pipe[0]); ::close(out_pipe[1]);
-        error_ = "无法启动本地识别组件。";
-        return false;
+        int in_pipe[2]{};
+        int out_pipe[2]{};
+        if (::pipe(in_pipe) != 0 || ::pipe(out_pipe) != 0)
+        {
+            std::lock_guard lock(mutex_);
+            error_ = "无法创建本地识别管道。";
+            return false;
+        }
+        const pid_t pid = ::fork();
+        if (pid < 0)
+        {
+            ::close(in_pipe[0]); ::close(in_pipe[1]); ::close(out_pipe[0]); ::close(out_pipe[1]);
+            std::lock_guard lock(mutex_);
+            error_ = "无法启动本地识别组件。";
+            return false;
+        }
+        if (pid == 0)
+        {
+            ::dup2(in_pipe[0], STDIN_FILENO);
+            ::dup2(out_pipe[1], STDOUT_FILENO);
+            const int devnull = ::open("/dev/null", O_WRONLY);
+            if (devnull >= 0)
+                ::dup2(devnull, STDERR_FILENO);
+            ::close(in_pipe[0]); ::close(in_pipe[1]); ::close(out_pipe[0]); ::close(out_pipe[1]);
+            const char *argv[] = {helper.c_str(), nullptr};
+            ::execv(helper.c_str(), const_cast<char *const *>(argv));
+            ::_exit(127);
+        }
+        ::close(in_pipe[0]);
+        ::close(out_pipe[1]);
+        stdin_fd_ = in_pipe[1];
+        stdout_fd_ = out_pipe[0];
+        ::fcntl(stdin_fd_, F_SETNOSIGPIPE, 1);
+        pid_ = pid;
     }
-    if (pid == 0)
     {
-        ::dup2(in_pipe[0], STDIN_FILENO);
-        ::dup2(out_pipe[1], STDOUT_FILENO);
-        const int devnull = ::open("/dev/null", O_WRONLY);
-        if (devnull >= 0)
-            ::dup2(devnull, STDERR_FILENO);
-        ::close(in_pipe[0]); ::close(in_pipe[1]); ::close(out_pipe[0]); ::close(out_pipe[1]);
-        const char *argv[] = {helper.c_str(), nullptr};
-        ::execv(helper.c_str(), const_cast<char *const *>(argv));
-        ::_exit(127);
+        std::lock_guard lock(mutex_);
+        writer_stopping_ = false;
+        started_ = false;
+        final_received_ = false;
+        cancelled_ = false;
+        result_.clear();
+        error_.clear();
+        write_queue_.clear();
+        ++session_id_;
     }
-    ::close(in_pipe[0]);
-    ::close(out_pipe[1]);
-    stdin_fd_ = in_pipe[1];
-    stdout_fd_ = out_pipe[0];
-    ::fcntl(stdin_fd_, F_SETNOSIGPIPE, 1);
-    pid_ = pid;
-    writer_ = std::thread([this] { WriterLoop(); });
-    reader_ = std::thread([this] { ReaderLoop(); });
+    if (!reuse)
+    {
+        writer_ = std::thread([this] { WriterLoop(); });
+        reader_ = std::thread([this] { ReaderLoop(); });
+    }
+    const std::uint64_t session = [this] {
+        std::lock_guard lock(mutex_);
+        return session_id_;
+    }();
     if (!EnqueueLine(nlohmann::json{{"op", "start"},
-                                    {"id", session_id_},
+                                    {"id", session},
                                     {"model", model_path_},
                                     {"language", language_},
                                     {"threads", 0}}
                          .dump() +
                      "\n"))
+    {
+        std::lock_guard lock(mutex_);
+        if (error_.empty())
+            error_ = "无法发送本地识别启动请求。";
         return false;
+    }
+    return true;
+}
+
+bool LocalAsrClient::WaitStarted()
+{
     std::unique_lock lock(mutex_);
     cv_.wait_for(lock, std::chrono::seconds(30),
                  [this] { return started_ || cancelled_ || !error_.empty(); });
+    if (!started_ && error_.empty())
+        error_ = "本地识别进程启动超时。";
     return started_ && error_.empty();
+}
+
+bool LocalAsrClient::Start()
+{
+    return Launch() && WaitStarted();
+}
+
+void LocalAsrClient::SetTranscriptCallback(TranscriptCallback transcript_callback)
+{
+    std::lock_guard lock(mutex_);
+    transcript_callback_ = std::move(transcript_callback);
+}
+
+bool LocalAsrClient::IsReusable() const
+{
+    std::lock_guard lock(mutex_);
+    if (pid_ <= 0 || cancelled_ || writer_stopping_ || !final_received_ || !error_.empty())
+        return false;
+    return ::waitpid(static_cast<pid_t>(pid_), nullptr, WNOHANG) == 0;
 }
 
 bool LocalAsrClient::WriteAll(const std::string &line)
@@ -267,8 +333,13 @@ void LocalAsrClient::ReaderLoop()
                 else if (type == "partial")
                 {
                     const std::string text = message.value("text", std::string());
-                    if (transcript_callback_)
-                        transcript_callback_(msime::voice::tidy_local_transcript(text));
+                    TranscriptCallback callback;
+                    {
+                        std::lock_guard lock(mutex_);
+                        callback = transcript_callback_;
+                    }
+                    if (callback)
+                        callback(msime::voice::tidy_local_transcript(text));
                 }
                 else if (type == "final")
                 {

@@ -39,7 +39,7 @@ struct FanyImeNamedpipeDataToTsfWorkerThread
 struct VoiceInputConfig
 {
     bool end_sound = false;
-    std::string commit_mode = "tsf", asr_provider;
+    std::string commit_mode = "tsf", asr_provider, language;
 };
 struct RecognitionResult
 {
@@ -152,12 +152,23 @@ struct LocalAsrClient
     static bool ModelDirectoryInstalled(const std::string &) { return false; }
     static std::string HelperPath() { return {}; }
     bool Start() { return false; }
+    bool Launch() { return false; }
+    bool WaitStarted() { return false; }
+    bool IsReusable() const { return false; }
+    void SetTranscriptCallback(std::function<void(const std::string &)>) {}
     void PushFloatSamples(const float *, std::size_t) {}
     std::string Finish() { return {}; }
     std::string LastError() const { return {}; }
     void Cancel() {}
 };
 std::unique_ptr<LocalAsrClient> g_local_asr;
+std::string ResolveLocalModelPath(const VoiceInputConfig &)
+{
+    return {};
+}
+void ReleaseLocalAsrClient(std::unique_ptr<LocalAsrClient>, const std::string &, const std::string &)
+{
+}
 namespace msime::voice
 {
 inline std::string tidy_local_transcript(std::string text)
