@@ -106,6 +106,14 @@ void Scene::Attach(Window *window)
     }
 }
 
+void Scene::ForgetVisual(const Visual *visual)
+{
+    if (measureDirtySource_ == visual)
+        measureDirtySource_ = nullptr;
+    if (arrangeDirtyRoot_ == visual)
+        arrangeDirtyRoot_ = nullptr;
+}
+
 void Scene::EnsureLayout(const SizeF &size)
 {
     const bool sizeChanged =

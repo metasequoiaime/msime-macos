@@ -1,4 +1,5 @@
 #include "settings/native/native_page_voice_fields.h"
+#include "settings/native/native_page_help_widgets.h"
 #include "settings/native/native_settings_icons.h"
 #include "settings/native/native_settings_pages.h"
 
@@ -927,7 +928,18 @@ class CredentialTest
         row->SetPadding({0.0f, 4.0f, 0.0f, 0.0f});
         row_ = row;
         button_->SetOnClick([this]() { Start(); });
-        context.OnMessage("apiCredentialTestResult", [this](const Json &message) { OnResult(message); });
+        context.OnMessage("apiCredentialTestResult", [this, alive = std::weak_ptr<bool>(alive_)](const Json &message) {
+            const auto guard = alive.lock();
+            if (guard && *guard)
+                OnResult(message);
+        });
+    }
+
+    ~CredentialTest()
+    {
+        *alive_ = false;
+        PageTimers::Stop(timer_);
+        timer_ = 0;
     }
 
     VisualPtr View() const
@@ -966,7 +978,11 @@ class CredentialTest
         for (const auto &[key, value] : config_())
             config[key] = value;
         const std::string id = requestId_;
-        timer_ = PageTimers::Start(context_.host.Hwnd(), 30000, false, [this, id]() {
+        timer_ = PageTimers::Start(context_.host.Hwnd(), 30000, false,
+                                   [this, alive = std::weak_ptr<bool>(alive_), id]() {
+            const auto guard = alive.lock();
+            if (!guard || !*guard)
+                return;
             if (requestId_ != id)
                 return;
             timer_ = 0;
@@ -1005,6 +1021,7 @@ class CredentialTest
     std::string pendingService_;
     ConfigMap pendingSnapshot_;
     UINT_PTR timer_ = 0;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
 // ---------------------------------------------------------------------------------
@@ -1162,6 +1179,11 @@ struct InputPage
     std::shared_ptr<Hideable> shuangpinDirectoryBox;
     UINT_PTR shuangpinRefreshTimer = 0;
     bool shuangpinRefreshPending = false;
+
+    ~InputPage()
+    {
+        PageTimers::Stop(shuangpinRefreshTimer);
+    }
 
     // Word to character
     std::shared_ptr<RadioGroup> wordKeys = std::make_shared<RadioGroup>();
@@ -1366,6 +1388,13 @@ struct SentenceSection
     std::vector<ModelRow> collocationRows;
     std::shared_ptr<ToggleSwitch> collocationToggle;
     UINT_PTR collocationPoll = 0;
+
+    ~SentenceSection()
+    {
+        PageTimers::Stop(latticePoll);
+        PageTimers::Stop(neuralPoll);
+        PageTimers::Stop(collocationPoll);
+    }
 };
 
 // Section card that can be hidden (`hidden` attribute) without leaving its margin behind.
@@ -1959,8 +1988,10 @@ VisualPtr BuildInputPage(PageContext &context)
         BindDropdown(context, "input.character_set", Options({{"simplified", L"简体"}, {"traditional", L"繁体"}}))));
 
     // ---- Snapshot -> page (config-sync.ts) ----
-    context.OnConfig([s, state, model, host]() {
-        (void)state;
+    context.OnConfig([s, weak = std::weak_ptr<InputPage>(state), model, host]() {
+        const auto keep = weak.lock();
+        if (!keep)
+            return;
         const std::string mode = model->GetString("input.mode") == "japanese" ? "japanese" : "chinese";
         s->modeSelect->SetValue(mode);
         s->mode = mode;
@@ -2041,7 +2072,7 @@ VisualPtr BuildInputPage(PageContext &context)
         }
     });
 
-    return page.Build();
+    return std::make_shared<OwnerBox>(page.Build(), state);
 }
 
 namespace
@@ -2296,8 +2327,10 @@ VisualPtr BuildTranslationPage(PageContext &context)
                             Toggle(context, "input.english_commit_with_space")));
     // 中英文数字间自动加空格在「输入」页。
 
-    context.OnConfig([s, state, model]() {
-        (void)state;
+    context.OnConfig([s, weak = std::weak_ptr<TranslationPage>(state), model]() {
+        const auto keep = weak.lock();
+        if (!keep)
+            return;
         if (const Json *translations = model->Find("general.candidate_translations");
             translations && translations->is_boolean())
             s->translationsToggle->SetChecked(translations->get<bool>());
@@ -2315,9 +2348,9 @@ VisualPtr BuildTranslationPage(PageContext &context)
         s->Sync();
     });
 
-    return page.Build();
+    return std::make_shared<OwnerBox>(page.Build(), state);
 }
-void AddSentenceSection(PageBuilder &page, PageContext &context)
+std::shared_ptr<void> AddSentenceSection(PageBuilder &page, PageContext &context)
 {
     auto state = std::make_shared<SentenceSection>();
     SentenceSection *s = state.get();
@@ -2425,8 +2458,10 @@ void AddSentenceSection(PageBuilder &page, PageContext &context)
             Card({MakeTitleBlock(L"整句与云候选", L"输入多个拼音音节时，额外提供整句或云端给出的候选"), content}));
     }
 
-    context.OnConfig([s, state, model, host, &context]() {
-        (void)state;
+    context.OnConfig([s, weak = std::weak_ptr<SentenceSection>(state), model, host, &context]() {
+        const auto keep = weak.lock();
+        if (!keep)
+            return;
         // Lattice language model row. Server 映射着 sc.lm 时删除只留标记（deletePending），
         // 下载按钮换成「重启输入法」，重启后 Server 在映射前把文件删掉。
         {
@@ -2573,5 +2608,6 @@ void AddSentenceSection(PageBuilder &page, PageContext &context)
                 PageTimers::Stop(s->collocationPoll);
         }
     });
+    return state;
 }
 } // namespace native_settings

@@ -2344,6 +2344,7 @@ class SettingsWindowImpl : public HostServices
 
     ~SettingsWindowImpl() override
     {
+        CancelBackgroundJobs();
         skinpreview::SetImageLoadWindow(nullptr);
         KillTimer(hwnd_, kToolTipTimer);
         KillTimer(hwnd_, kSearchTipTimer);

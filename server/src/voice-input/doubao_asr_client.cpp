@@ -300,11 +300,13 @@ std::string DoubaoAsrClient::Finish()
     cv_.notify_one();
     if (worker_.joinable())
         worker_.join();
+    std::lock_guard<std::mutex> lock(mutex_);
     return result_;
 }
 
 std::string DoubaoAsrClient::LastError() const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     return error_;
 }
 
@@ -338,8 +340,10 @@ void DoubaoAsrClient::Run()
         ConnectWebSocket(endpoint_, legacy_auth_, app_key_, access_key_, resource_id_);
     if (!websocket)
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         error_ = legacy_auth_ ? "无法连接豆包语音识别。请检查 App ID、Access Token 和接口地址。"
                               : "无法连接豆包语音识别。请检查 API Key 和接口地址。";
+        cv_.notify_all();
         return;
     }
 
@@ -355,7 +359,9 @@ void DoubaoAsrClient::Run()
                     BuildPacket(0x01, 0x01, sequence++, reinterpret_cast<const std::uint8_t *>(request_text.data()),
                                 request_text.size())))
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         error_ = "豆包语音识别握手失败。";
+        cv_.notify_all();
         return;
     }
 
@@ -367,22 +373,31 @@ void DoubaoAsrClient::Run()
         while (ReceiveMessage(websocket_handle, message))
         {
             const ParsedResponse response = ParseResponse(message);
-            if (!response.text.empty())
+            TranscriptCallback callback;
+            bool stop = false;
             {
-                result_ = response.text;
-                if (response.text != last_notified_text)
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (!response.text.empty())
                 {
-                    last_notified_text = response.text;
-                    if (transcript_callback_)
-                        transcript_callback_(response.text);
+                    result_ = response.text;
+                    if (response.text != last_notified_text)
+                    {
+                        last_notified_text = response.text;
+                        callback = transcript_callback_;
+                    }
+                }
+                if (response.last || response.code != 0)
+                {
+                    if (response.code != 0 && error_.empty())
+                        error_ = "豆包语音识别失败（code " + std::to_string(response.code) + "）。请检查 Access Token。";
+                    cv_.notify_all();
+                    stop = true;
                 }
             }
-            if (response.last || response.code != 0)
-            {
-                if (response.code != 0 && error_.empty())
-                    error_ = "豆包语音识别失败（code " + std::to_string(response.code) + "）。请检查 Access Token。";
+            if (callback)
+                callback(response.text);
+            if (stop)
                 break;
-            }
         }
     });
 
@@ -401,6 +416,7 @@ void DoubaoAsrClient::Run()
             cv_.wait(lock, [this] { return canceled_ || finishing_ || !audio_queue_.empty(); });
             if (canceled_)
             {
+                lock.unlock();
                 close_and_join_receiver();
                 return;
             }
@@ -416,6 +432,12 @@ void DoubaoAsrClient::Run()
         {
             if (!SendBinary(websocket.get(), BuildPacket(0x02, 0x01, sequence++, pending.data(), kPcmChunkBytes)))
             {
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (error_.empty())
+                        error_ = "豆包语音识别连接已断开。";
+                    cv_.notify_all();
+                }
                 close_and_join_receiver();
                 return;
             }
@@ -428,6 +450,12 @@ void DoubaoAsrClient::Run()
         {
             if (!SendBinary(websocket.get(), BuildPacket(0x02, 0x01, sequence++, pending.data(), kPcmChunkBytes)))
             {
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (error_.empty())
+                        error_ = "豆包语音识别连接已断开。";
+                    cv_.notify_all();
+                }
                 close_and_join_receiver();
                 return;
             }
@@ -436,6 +464,12 @@ void DoubaoAsrClient::Run()
         const std::int32_t last_sequence = -sequence;
         if (!SendBinary(websocket.get(), BuildPacket(0x02, 0x03, last_sequence, pending.data(), pending.size())))
         {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (error_.empty())
+                    error_ = "豆包语音识别连接已断开。";
+                cv_.notify_all();
+            }
             close_and_join_receiver();
             return;
         }

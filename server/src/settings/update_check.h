@@ -40,6 +40,7 @@ bool LaunchPendingInstaller(const std::wstring &requested_installer);
 // 起一次探测。可重入：已有一轮在跑时直接返回。
 void CheckOnce();
 
-// 后台轮询线程。进程启动后创建一次，之后跟着进程活着。
+// 后台轮询线程。进程启动后创建一次，之后跟着进程活着；StopPolling 在退出时唤醒并回收线程。
 void StartPolling();
+void StopPolling();
 } // namespace update_check

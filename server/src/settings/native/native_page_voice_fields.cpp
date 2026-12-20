@@ -976,7 +976,10 @@ CredentialTest::CredentialTest(PageContext &context, std::shared_ptr<PlainButton
 {
     idleLabel_ = button_->Text();
     button_->SetOnClick([this]() { Start(); });
-    context.OnMessage("apiCredentialTestResult", [this](const Json &message) {
+    context.OnMessage("apiCredentialTestResult", [this, alive = std::weak_ptr<bool>(alive_)](const Json &message) {
+        const auto guard = alive.lock();
+        if (!guard || !*guard)
+            return;
         if (pendingId_.empty() || message.value("requestId", std::string()) != pendingId_)
             return;
         const bool configMatches = pendingService_ == service_() && pendingSnapshot_ == readConfig_();
@@ -990,6 +993,13 @@ CredentialTest::CredentialTest(PageContext &context, std::shared_ptr<PlainButton
     });
 }
 
+CredentialTest::~CredentialTest()
+{
+    *alive_ = false;
+    CancelTimeout(timer_);
+    timer_ = 0;
+}
+
 void CredentialTest::Start()
 {
     if (!pendingId_.empty())
@@ -998,7 +1008,10 @@ void CredentialTest::Start()
     pendingService_ = service_();
     pendingSnapshot_ = readConfig_();
     const std::string requestId = pendingId_;
-    timer_ = SetTimeout(context_->credentialTestTimeoutMs, [this, requestId]() {
+    timer_ = SetTimeout(context_->credentialTestTimeoutMs, [this, alive = std::weak_ptr<bool>(alive_), requestId]() {
+        const auto guard = alive.lock();
+        if (!guard || !*guard)
+            return;
         timer_ = 0;
         if (pendingId_ != requestId)
             return;

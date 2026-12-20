@@ -63,8 +63,10 @@ std::vector<std::wstring> RecognizeHandwriting(const std::vector<std::vector<Poi
         const size_t width = static_cast<size_t>((maxX - minX) * scale + padding * 2);
         const size_t height = static_cast<size_t>((maxY - minY) * scale + padding * 2);
         CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
-        CGContextRef context = CGBitmapContextCreate(nullptr, width, height, 8, 0, gray, kCGImageAlphaNone);
-        CGColorSpaceRelease(gray);
+        CGContextRef context = gray ? CGBitmapContextCreate(nullptr, width, height, 8, 0, gray, kCGImageAlphaNone)
+                                   : nullptr;
+        if (gray)
+            CGColorSpaceRelease(gray);
         if (!context)
         {
             if (error)

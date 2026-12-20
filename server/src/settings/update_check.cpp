@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 
@@ -140,14 +141,28 @@ bool ResolveCandidate(const std::string &body, const update_channel::Version &cu
 }
 
 std::atomic<bool> g_started{false};
+std::mutex g_poll_mutex;
+std::condition_variable g_poll_cv;
+std::thread g_poll_thread;
+std::atomic<bool> g_poll_stopping{false};
+
+bool WaitForPollInterval(std::chrono::minutes duration)
+{
+    std::unique_lock lock(g_poll_mutex);
+    return !g_poll_cv.wait_for(lock, duration, [] { return g_poll_stopping.load(std::memory_order_acquire); });
+}
 
 void PollLoop()
 {
-    std::this_thread::sleep_for(std::chrono::minutes(kStartupDelayMinutes));
-    for (;;)
+    if (!WaitForPollInterval(std::chrono::minutes(kStartupDelayMinutes)))
+        return;
+    while (!g_poll_stopping.load(std::memory_order_acquire))
     {
         CheckOnce();
-        std::this_thread::sleep_for(std::chrono::minutes(kPollIntervalMinutes));
+        if (g_poll_stopping.load(std::memory_order_acquire))
+            return;
+        if (!WaitForPollInterval(std::chrono::minutes(kPollIntervalMinutes)))
+            return;
     }
 }
 } // namespace
@@ -317,9 +332,31 @@ void CheckOnce()
 
 void StartPolling()
 {
+    std::lock_guard lock(g_poll_mutex);
     if (g_started.exchange(true))
         return;
-    // 轮询线程跟着进程活着，退出时直接 detach：没下完的 .part 下次会被覆盖。
-    std::thread(PollLoop).detach();
+    g_poll_stopping.store(false, std::memory_order_release);
+    try
+    {
+        g_poll_thread = std::thread(PollLoop);
+    }
+    catch (...)
+    {
+        g_started.store(false);
+    }
+}
+
+void StopPolling()
+{
+    std::thread worker;
+    {
+        std::lock_guard lock(g_poll_mutex);
+        g_poll_stopping.store(true, std::memory_order_release);
+        worker = std::move(g_poll_thread);
+    }
+    g_poll_cv.notify_all();
+    if (worker.joinable())
+        worker.join();
+    g_started.store(false);
 }
 } // namespace update_check

@@ -168,6 +168,11 @@ std::string TranscribeOnDevice(const std::vector<float> &samples, unsigned sampl
             response->done = true;
             response->ready.notify_one();
         }];
+        if (!task)
+        {
+            error = "无法启动设备端语音识别";
+            return {};
+        }
         [request appendAudioPCMBuffer:pcm];
         [request endAudio];
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);

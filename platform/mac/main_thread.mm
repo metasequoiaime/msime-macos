@@ -11,7 +11,14 @@ namespace
 void Invoke(void *context)
 {
     auto *task = static_cast<std::function<void()> *>(context);
-    (*task)();
+    try
+    {
+        (*task)();
+    }
+    catch (...)
+    {
+        // A queued main-thread task is a C callback boundary; never let an exception cross dispatch_async_f.
+    }
     delete task;
 }
 } // namespace

@@ -49,7 +49,7 @@ class DoubaoAsrClient
     std::string resource_id_;
     nlohmann::json request_options_;
     TranscriptCallback transcript_callback_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::condition_variable cv_;
     std::deque<std::vector<std::uint8_t>> audio_queue_;
     bool finishing_ = false;

@@ -156,7 +156,7 @@ VisualPtr BuildToolsPage(PageContext &context);
 VisualPtr BuildAiPage(PageContext &context);
 VisualPtr BuildTranslationPage(PageContext &context);
 // 整句模型（Trigram、神经网络、octagram……）与云候选分区，挂在 page 末尾。
-void AddSentenceSection(PageBuilder &page, PageContext &context);
+std::shared_ptr<void> AddSentenceSection(PageBuilder &page, PageContext &context);
 VisualPtr BuildFloatingToolbarPage(PageContext &context);
 VisualPtr BuildStatsPage(PageContext &context);
 VisualPtr BuildAdvancedPage(PageContext &context);

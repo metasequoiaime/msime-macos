@@ -560,6 +560,11 @@ void CompleteBackgroundJob(WPARAM id)
         job->callback(job->result);
 }
 
+void CancelBackgroundJobs()
+{
+    Jobs().clear();
+}
+
 void RunInBackground(HWND hwnd, std::function<std::string()> work, std::function<void(const std::string &)> done)
 {
     static WPARAM nextId = 0;

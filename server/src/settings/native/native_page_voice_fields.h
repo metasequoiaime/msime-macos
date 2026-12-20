@@ -239,6 +239,7 @@ class CredentialTest
   public:
     CredentialTest(PageContext &context, std::shared_ptr<PlainButton> button, std::shared_ptr<StatusText> status,
                    std::function<std::string()> service, std::function<Json()> readConfig);
+    ~CredentialTest();
     // Invalidate UI callbacks and the timeout without cancelling the host's network task.
     void Reset();
 
@@ -256,6 +257,7 @@ class CredentialTest
     std::string pendingService_;
     Json pendingSnapshot_;
     UINT_PTR timer_ = 0;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
 // Text + rotating chevron toggle without the section-title style (`.voice-sound-expand`).

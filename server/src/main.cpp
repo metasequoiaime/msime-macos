@@ -36,6 +36,7 @@
 #include "global/globals.h"
 #include "defines/globals.h"
 #include "utils/common_utils.h"
+#include "utils/dr_dict_dock.h"
 #include "utils/hanzi_pinyin.h"
 #include "session/session_factory.h"
 #include "settings/collocation_model.h"
@@ -175,6 +176,8 @@ bool StartImeService(const ImeServiceOptions &options)
                            [](MixedCandidates::Result result, const std::string &input, uint64_t generation) {
                                FanyNamedPipe::EnqueueMixedCandidates(std::move(result), input, generation);
                            });
+    // 英文候选模式里停靠在候选窗旁的 DR Dict 弹窗（词典里的音标与释义）。
+    DrDictDock::Start();
     // U 模式第一次查询要解析十几万行的拆字表、加载 cpp-pinyin 词典，放在按键回复里会卡住 Shift+U
     // 之后的第一个字母。没开这个模式的用户不多读这两份数据。
     if (GetConfiguredRadicalModeEnabled())
@@ -216,6 +219,7 @@ void StopImeService()
     {
         msime::mac::StopAuxListener();
     }
+    update_check::StopPolling();
     FanyNamedPipe::RegisterStatusSnapshotWindow(nullptr);
 
     EnglishIme::Stop();
@@ -227,6 +231,7 @@ void StopImeService()
         CloudIme::Stop();
         ClipboardMonitor::Stop();
     }
+    DrDictDock::Stop();
     if (!g_options.headless)
     {
         VoiceInput::Shutdown();

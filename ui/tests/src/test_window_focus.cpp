@@ -63,6 +63,41 @@ class MouseOnlyProbe : public FocusProbe
     }
 };
 
+
+class RemovingPanel : public Panel
+{
+  public:
+    SizeF Measure(const SizeF &size) override
+    {
+        SizeF result{};
+        for (const auto &child : children_)
+            result = child->MeasureInLayout(size);
+        return result;
+    }
+    void Arrange(const RectF &rect) override
+    {
+        bounds_ = rect;
+        for (const auto &child : children_)
+            child->ArrangeInLayout(rect);
+    }
+    void Render(DeviceResources &) override
+    {
+    }
+    void DropChild(Visual *visual)
+    {
+        for (auto it = children_.begin(); it != children_.end(); ++it)
+        {
+            if (it->get() == visual)
+            {
+                const std::shared_ptr<Visual> child = std::move(*it);
+                children_.erase(it);
+                ReleaseChild(child);
+                return;
+            }
+        }
+    }
+};
+
 class FocusTestWindow : public Window
 {
   public:
@@ -140,4 +175,23 @@ TEST_CASE(window_mouse_only_click_target_keeps_text_field_focus)
 {
     for (float dpi : {96.0f, 120.0f, 144.0f, 192.0f})
         CheckClickFocus(dpi, false, true);
+}
+
+TEST_CASE(scene_clears_dirty_visual_pointer_when_child_is_destroyed)
+{
+    FocusTestWindow window;
+    auto root = std::make_shared<RemovingPanel>();
+    auto child = std::make_shared<FocusProbe>();
+    root->AddChild(child);
+    auto scene = std::make_unique<Scene>();
+    scene->SetRoot(root);
+    window.SetScene(std::move(scene));
+    // Mark the child as the dirty-path source, then destroy it while the scene stays alive.
+    window.InvalidateMeasure(child.get());
+    const Visual *raw = child.get();
+    child.reset();
+    root->DropChild(const_cast<Visual *>(raw));
+    // Relayout must not dereference the freed visual as the cached dirty-path source.
+    window.Relayout();
+    REQUIRE(true);
 }

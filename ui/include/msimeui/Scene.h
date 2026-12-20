@@ -21,6 +21,8 @@ class Scene
 
     void SetRoot(std::shared_ptr<Visual> root);
     void Attach(Window *window);
+    // Drop cached raw visual pointers when a visual is destroyed (see Visual::~Visual / Window::ForgetVisual).
+    void ForgetVisual(const Visual *visual);
     void EnsureLayout(const SizeF &size);
     void Layout(const SizeF &size);
     void AddPopup(std::shared_ptr<Visual> popup, std::function<void()> onClose = {});

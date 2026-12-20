@@ -453,6 +453,14 @@ bool StartGlobalKeyTap(std::function<bool(const GlobalKeyEvent &)> onKey)
         return false;
     }
     g_keyTapSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_keyTap, 0);
+    if (!g_keyTapSource)
+    {
+        CFMachPortInvalidate(g_keyTap);
+        CFRelease(g_keyTap);
+        g_keyTap = nullptr;
+        g_keyHandler = nullptr;
+        return false;
+    }
     CFRunLoopAddSource(CFRunLoopGetMain(), g_keyTapSource, kCFRunLoopCommonModes);
     CGEventTapEnable(g_keyTap, true);
     return true;

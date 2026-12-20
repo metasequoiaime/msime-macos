@@ -227,6 +227,8 @@ class UiTimer
 void RunInBackground(HWND hwnd, std::function<std::string()> work, std::function<void(const std::string &)> done);
 UINT BackgroundJobMessage();
 void CompleteBackgroundJob(WPARAM id);
+// Drop callbacks of jobs still running when the window goes away.
+void CancelBackgroundJobs();
 
 // Text styles of the document pages.
 TextStyle DocStyle(float size, CORETEXT_FONT_WEIGHT weight = CORETEXT_FONT_WEIGHT_NORMAL, float lineHeight = 0.0f,

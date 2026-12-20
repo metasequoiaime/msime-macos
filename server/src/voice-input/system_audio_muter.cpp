@@ -31,6 +31,7 @@ std::condition_variable g_cv;
 bool g_active = false;
 std::uint64_t g_generation = 0;
 std::vector<SavedDevice> g_saved;
+std::thread g_delay_thread;
 
 std::string StateFilePath()
 {
@@ -258,16 +259,25 @@ void VoiceInput::MuteOtherSystemAudio(unsigned delay_ms)
     }
     // Wait for the start cue without holding up the control thread. Restore bumps the generation
     // and wakes this waiter, so a short recording never mutes after it already ended.
-    std::thread([generation, delay_ms] {
-        std::unique_lock<std::mutex> lock(g_mutex);
-        g_cv.wait_for(lock, std::chrono::milliseconds(delay_ms), [generation] { return g_generation != generation; });
-        if (g_active && g_generation == generation)
-            MuteDefaultDeviceLocked();
-    }).detach();
+    try
+    {
+        g_delay_thread = std::thread([generation, delay_ms] {
+            std::unique_lock<std::mutex> lock(g_mutex);
+            g_cv.wait_for(lock, std::chrono::milliseconds(delay_ms), [generation] { return g_generation != generation; });
+            if (g_active && g_generation == generation)
+                MuteDefaultDeviceLocked();
+        });
+    }
+    catch (...)
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_active = false;
+    }
 }
 
 void VoiceInput::RestoreOtherSystemAudio()
 {
+    std::thread pending;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         ++g_generation;
@@ -275,8 +285,11 @@ void VoiceInput::RestoreOtherSystemAudio()
         for (const SavedDevice &saved : g_saved)
             RestoreDevice(saved);
         g_saved.clear();
+        pending = std::move(g_delay_thread);
     }
     g_cv.notify_all();
+    if (pending.joinable())
+        pending.join();
     // Anything still on disk was left by a previous process.
     std::lock_guard<std::mutex> lock(g_mutex);
     RestoreFromDisk();

@@ -1,4 +1,5 @@
 #include "settings/native/native_page_voice_fields.h"
+#include "settings/native/native_page_help_widgets.h"
 #include "settings/native/native_page_model_combo.h"
 #include "settings/native/native_settings_pill.h"
 
@@ -114,6 +115,7 @@ struct AiPage : std::enable_shared_from_this<AiPage>
     std::shared_ptr<StatusText> testStatus;
     std::shared_ptr<StatusText> fetchStatus;
     std::unique_ptr<CredentialTest> test;
+    std::shared_ptr<void> sentenceState;
     std::string pendingFetch;
     Json feedbackConfig;
     // 切换模式或服务商后，配置要等宿主写盘并推回快照才算落地。这期间状态栏说「保存中」，
@@ -580,7 +582,7 @@ struct AiPage : std::enable_shared_from_this<AiPage>
     VisualPtr Build()
     {
         PageBuilder page(L"整句与云候选");
-        AddSentenceSection(page, context);
+        sentenceState = AddSentenceSection(page, context);
 
         // 状态区：总开关、当前配置摘要、数据去向。
         {
@@ -665,17 +667,11 @@ struct AiPage : std::enable_shared_from_this<AiPage>
     }
 };
 
-std::vector<std::shared_ptr<AiPage>> &KeepAlive()
-{
-    static std::vector<std::shared_ptr<AiPage>> pages;
-    return pages;
-}
 } // namespace
 
 VisualPtr BuildAiPage(PageContext &context)
 {
     auto page = std::make_shared<AiPage>(context);
-    KeepAlive().push_back(page);
-    return page->Build();
+    return std::make_shared<OwnerBox>(page->Build(), page);
 }
 } // namespace native_settings

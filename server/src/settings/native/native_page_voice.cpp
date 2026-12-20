@@ -1147,18 +1147,11 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
     }
 };
 
-// Pages live as long as the window; their state with them.
-std::vector<std::shared_ptr<VoicePage>> &KeepAlive()
-{
-    static std::vector<std::shared_ptr<VoicePage>> pages;
-    return pages;
-}
 } // namespace
 
 VisualPtr BuildVoicePage(PageContext &context)
 {
     auto page = std::make_shared<VoicePage>(context);
-    KeepAlive().push_back(page);
-    return page->Build();
+    return std::make_shared<OwnerBox>(page->Build(), page);
 }
 } // namespace native_settings

@@ -65,7 +65,13 @@ Window::~Window()
     focusedVisual_ = nullptr;
     hoveredVisual_ = nullptr;
     capturedVisual_ = nullptr;
-    scene_.reset();
+    // Detach the scene before destroying it: Visual destructors call ForgetVisual back into
+    // this Window while it is still alive, and must not touch a Scene whose members are already gone.
+    if (scene_)
+    {
+        std::unique_ptr<Scene> oldScene = std::move(scene_);
+        oldScene.reset();
+    }
 }
 
 void Window::ForgetVisual(const Visual *visual)
@@ -76,6 +82,8 @@ void Window::ForgetVisual(const Visual *visual)
         hoveredVisual_ = nullptr;
     if (capturedVisual_ == visual)
         capturedVisual_ = nullptr;
+    if (scene_)
+        scene_->ForgetVisual(visual);
 }
 
 bool Window::Create()
@@ -415,6 +423,13 @@ void Window::SetScene(std::unique_ptr<Scene> scene)
     hoveredVisual_ = nullptr;
     capturedVisual_ = nullptr;
 
+    // Destroy the outgoing scene with scene_ already null so its Visual destructors cannot
+    // re-enter Scene::ForgetVisual after the scene's own members start tearing down.
+    if (scene_)
+    {
+        std::unique_ptr<Scene> oldScene = std::move(scene_);
+        oldScene.reset();
+    }
     scene_ = std::move(scene);
     if (scene_)
     {

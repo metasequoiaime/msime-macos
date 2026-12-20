@@ -30,6 +30,7 @@ struct PanelSlot
 {
     std::unique_ptr<msimeui::Window> window;
     id closeObserver = nil;
+    std::uint64_t generation = 0;
 };
 
 std::array<PanelSlot, 3> &Slots()
@@ -76,6 +77,7 @@ void ForgetSlotWindow(PanelKind kind, msimeui::Window *expected)
     PanelSlot &slot = SlotFor(kind);
     if (slot.window.get() != expected)
         return;
+    ++slot.generation;
     if (slot.closeObserver)
     {
         [[NSNotificationCenter defaultCenter] removeObserver:slot.closeObserver];
@@ -152,6 +154,7 @@ bool OpenPanel(PanelKind kind, const PanelFactory &factory)
     window->SetStealFocusOnClick(false);
     const HWND hwnd = window->GetHandle();
     msimeui::Window *raw = window.get();
+    const std::uint64_t generation = ++slot.generation;
     slot.window = std::move(window);
     if (NSWindow *nsWindow = (__bridge NSWindow *)msimeui::mac::GetNSWindow(hwnd))
     {
@@ -160,8 +163,12 @@ bool OpenPanel(PanelKind kind, const PanelFactory &factory)
                         object:nsWindow
                          queue:nil
                     usingBlock:^(NSNotification *) {
-                      // 可能还在这个窗口的消息处理栈上：下一轮再释放。
+                      // 可能还在这个窗口的消息处理栈上：下一轮再释放。捕获打开代次，
+                      // 防止旧窗口的析构通知误伤已经复用同一地址的新面板。
                       dispatch_async(dispatch_get_main_queue(), ^{
+                        PanelSlot &current = SlotFor(kind);
+                        if (current.generation != generation)
+                            return;
                         ForgetSlotWindow(kind, raw);
                       });
                     }];
