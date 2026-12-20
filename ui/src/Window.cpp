@@ -60,7 +60,23 @@ Window::Window(std::wstring className, std::wstring title, int width, int height
 {
 }
 
-Window::~Window() = default;
+Window::~Window()
+{
+    focusedVisual_ = nullptr;
+    hoveredVisual_ = nullptr;
+    capturedVisual_ = nullptr;
+    scene_.reset();
+}
+
+void Window::ForgetVisual(const Visual *visual)
+{
+    if (focusedVisual_ == visual)
+        focusedVisual_ = nullptr;
+    if (hoveredVisual_ == visual)
+        hoveredVisual_ = nullptr;
+    if (capturedVisual_ == visual)
+        capturedVisual_ = nullptr;
+}
 
 bool Window::Create()
 {

@@ -385,6 +385,12 @@ ShadowAxisSlices SliceShadowAxis(float bitmapExtent, float destExtent, float cut
 }
 } // namespace
 
+Visual::~Visual()
+{
+    if (window_)
+        window_->ForgetVisual(this);
+}
+
 void Visual::Attach(Window *window)
 {
     window_ = window;

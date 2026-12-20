@@ -58,7 +58,7 @@ class Visual
 {
   public:
     friend class Scene;
-    virtual ~Visual() = default;
+    virtual ~Visual();
 
     virtual SizeF Measure(const SizeF &availableSize) = 0;
     virtual void Arrange(const RectF &finalRect) = 0;
