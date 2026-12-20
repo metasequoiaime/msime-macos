@@ -35,7 +35,7 @@ std::unique_ptr<msimeui::Window> CreateHandwritingPanelWindow()
     msime::panels::ScopedPanelTheme themeScope(theme);
 
     auto window = std::make_unique<msimeui::Window>(L"msimeui.HandwritingDemo",
-                                                    L"水杉手写识别板", 980, 650);
+                                                    L"水杉手写识别板", 720, 440);
     // WS_EX_NOACTIVATE：书写、点候选都不让面板成为 key window，文本框保持输入焦点。
     window->SetWindowStyle(WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
     window->SetDragRegionHeight(38.0f);

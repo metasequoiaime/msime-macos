@@ -3,6 +3,7 @@
 #include "voice_overlay_layout.h"
 #include <windows.h>
 #include <atomic>
+#include <memory>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -72,7 +73,7 @@ class WaveOverlay
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     // Safe publication target for background callers; cleared before DestroyWindow.
-    std::atomic<HWND> post_hwnd_{nullptr};
+    std::shared_ptr<std::atomic<HWND>> post_hwnd_ = std::make_shared<std::atomic<HWND>>(nullptr);
     std::atomic<bool> visibility_requested_{false};
     UINT dpi_ = 96;
     float scale_x_ = 1.0f;

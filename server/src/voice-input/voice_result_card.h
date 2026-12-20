@@ -5,6 +5,7 @@
 
 #include <windows.h>
 #include <atomic>
+#include <memory>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -110,7 +111,7 @@ class VoiceResultCard
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     // Safe publication target for background callers; cleared before DestroyWindow.
-    std::atomic<HWND> post_hwnd_{nullptr};
+    std::shared_ptr<std::atomic<HWND>> post_hwnd_ = std::make_shared<std::atomic<HWND>>(nullptr);
     UINT dpi_ = 96;
     float scale_x_ = 1.0f;
     float scale_y_ = 1.0f;
@@ -141,9 +142,9 @@ class VoiceResultCard
 
     // Current card geometry in DIP, derived from the captured monitor work area so the preferred
     // proportions are clamped to what the display can actually host.
-    float card_width_dip_ = 390.0f;
-    float card_height_dip_ = 196.14f;
-    float body_height_dip_ = 48.14f;
+    float card_width_dip_ = 340.0f;
+    float card_height_dip_ = 160.82f;
+    float body_height_dip_ = 44.82f;
     RECT target_window_rect_{};
 
     // UI-thread view of the latest applied model.

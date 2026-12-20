@@ -29,7 +29,7 @@ std::unique_ptr<msimeui::Window> CreateKeyboardPanelWindow()
     }
     msime::panels::ScopedPanelTheme themeScope(theme);
 
-    auto window = std::make_unique<msimeui::Window>(L"msimeui.ScreenKeyboard", L"屏幕键盘", 1100, 400);
+    auto window = std::make_unique<msimeui::Window>(L"msimeui.ScreenKeyboard", L"屏幕键盘", 760, 280);
     // Keep the keyboard visible above the active application without taking
     // focus away from the text field that should receive its synthetic input.
     window->SetWindowStyle(WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST);

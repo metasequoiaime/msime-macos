@@ -56,7 +56,7 @@ std::unique_ptr<msimeui::Window> CreateEmojiPanelWindow()
     msime::panels::ScopedPanelTheme themeScope(theme);
 
     // Window sizes are physical pixels; the panel renders its design surface at 2/3 scale.
-    auto window = std::make_unique<msimeui::Window>(kWindowClassName, L"表情与符号", 550, 610);
+    auto window = std::make_unique<msimeui::Window>(kWindowClassName, L"表情与符号", 440, 500);
     // WS_EX_NOACTIVATE：点表情不让面板成为 key window，文本框保持输入焦点、表情才能上屏。
     // 搜索框需要键盘时由 EmojiPanel 临时打开 key window（msime::panels::SetPanelKeyboardFocus）。
     window->SetWindowStyle(WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);

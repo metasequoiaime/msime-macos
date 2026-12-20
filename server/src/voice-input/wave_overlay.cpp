@@ -28,11 +28,11 @@ constexpr int kActionHeight = 40;
 constexpr float kActionCenterInset = 18.0f;
 constexpr float kActionRadius = 12.0f;
 constexpr int kTranscriptWidth = kVoiceOverlayPreferredWidthDip;
-constexpr int kTranscriptHeight = 112;
-constexpr float kTranscriptHorizontalPadding = 14.0f;
-constexpr float kTranscriptTextTop = 33.0f;
+constexpr int kTranscriptHeight = 100;
+constexpr float kTranscriptHorizontalPadding = 12.0f;
+constexpr float kTranscriptTextTop = 30.0f;
 constexpr float kTranscriptTextBottom = 8.0f;
-constexpr UINT32 kMaxTranscriptLines = 3;
+constexpr UINT32 kMaxTranscriptLines = 2;
 constexpr float kPanelOpacity = 0.90f;
 constexpr int kBarCount = 12;
 constexpr float kDotRadius = 1.15f;
@@ -40,13 +40,13 @@ constexpr float kMaxHalfHeight = 14.0f;
 
 // macOS：PostMessageW 要查宿主窗口表，只能在主线程用；后台线程（录音、识别回调）经主队列转一次，
 // 到了主线程再确认这个窗口仍是发布出来的那个。
-void PostOverlayMessage(const std::atomic<HWND> &target, UINT message)
+void PostOverlayMessage(const std::shared_ptr<std::atomic<HWND>> &target, UINT message)
 {
-    HWND hwnd = target.load(std::memory_order_acquire);
+    const HWND hwnd = target->load(std::memory_order_acquire);
     if (!hwnd)
         return;
-    msime::mac::PostToMainThread([&target, hwnd, message] {
-        if (target.load(std::memory_order_acquire) == hwnd && IsWindow(hwnd))
+    msime::mac::PostToMainThread([target, hwnd, message] {
+        if (target->load(std::memory_order_acquire) == hwnd && IsWindow(hwnd))
             SendMessageW(hwnd, message, 0, 0);
     });
 }
@@ -133,7 +133,7 @@ bool WaveOverlay::init(HINSTANCE instance, std::function<void(Action)> action_ha
         return false;
     }
 
-    post_hwnd_.store(hwnd_, std::memory_order_release);
+    post_hwnd_->store(hwnd_, std::memory_order_release);
 
     // 设置窗口透明（SetLayeredWindowAttributes(LWA_ALPHA)；DwmExtendFrameIntoClientArea 在 macOS 上不需要：
     // 宿主窗口本身没有边框，背景透明）
@@ -145,7 +145,7 @@ bool WaveOverlay::init(HINSTANCE instance, std::function<void(Action)> action_ha
 
 void WaveOverlay::shutdown()
 {
-    post_hwnd_.store(nullptr, std::memory_order_release);
+    post_hwnd_->store(nullptr, std::memory_order_release);
     visibility_requested_.store(false);
     if (hwnd_)
     {
@@ -394,7 +394,7 @@ LRESULT WaveOverlay::handle_message(HWND hwnd, UINT message, WPARAM wParam, LPAR
     }
     case WM_DESTROY:
         KillTimer(hwnd, kTimerId);
-        post_hwnd_.store(nullptr, std::memory_order_release);
+        post_hwnd_->store(nullptr, std::memory_order_release);
         release_render_target();
         return 0;
     default:

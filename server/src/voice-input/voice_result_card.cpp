@@ -25,33 +25,33 @@ constexpr UINT kCopyAutoCloseDelayMs = 1000;
 // two-line preview, and one primary copy action. The full transcript stays in the model for
 // Copy and can still be scrolled in place.
 constexpr wchar_t kTitleText[] = L"转录已保留";
-constexpr float kCardPreferredWidth = 390.0f;
-constexpr float kHorizontalPadding = 30.0f;
-constexpr float kTopPadding = 24.0f;
-constexpr float kHeaderHeight = 26.0f;
-constexpr float kHeaderIconSize = 13.0f;
-constexpr float kHeaderGroupGap = 6.0f;
-constexpr float kHeaderTitleFallbackWidth = 60.0f;
-constexpr float kBodyGap = 14.0f;
-constexpr float kBodyTop = kTopPadding + kHeaderHeight + kBodyGap; // 64 DIP
-constexpr float kBodyFontSize = 14.5f;
-constexpr float kBodyLineStep = 24.07f; // 1.66 line height at 14.5 px.
+constexpr float kCardPreferredWidth = 340.0f;
+constexpr float kHorizontalPadding = 22.0f;
+constexpr float kTopPadding = 18.0f;
+constexpr float kHeaderHeight = 22.0f;
+constexpr float kHeaderIconSize = 12.0f;
+constexpr float kHeaderGroupGap = 5.0f;
+constexpr float kHeaderTitleFallbackWidth = 56.0f;
+constexpr float kBodyGap = 10.0f;
+constexpr float kBodyTop = kTopPadding + kHeaderHeight + kBodyGap; // 50 DIP
+constexpr float kBodyFontSize = 13.5f;
+constexpr float kBodyLineStep = 22.41f; // 1.66 line height at 13.5 px.
 constexpr float kBodyMinHeight = kBodyLineStep;
-constexpr float kBodyMaxHeight = 2.0f * kBodyLineStep; // 48.14 DIP
-constexpr float kFooterGap = 24.0f;
-constexpr float kButtonHeight = 36.0f;
+constexpr float kBodyMaxHeight = 2.0f * kBodyLineStep; // 44.82 DIP
+constexpr float kFooterGap = 16.0f;
+constexpr float kButtonHeight = 32.0f;
 constexpr float kFooterHeight = kButtonHeight;
-constexpr float kBottomPadding = 24.0f;
-constexpr float kChromeHeight = kBodyTop + kFooterGap + kFooterHeight + kBottomPadding; // 148 DIP
-constexpr float kCornerRadius = 20.0f;
-constexpr float kCloseTargetSize = 28.0f;
-constexpr float kCloseEdgeInset = 12.0f;
-constexpr float kCloseGlyphSize = 13.0f;
+constexpr float kBottomPadding = 18.0f;
+constexpr float kChromeHeight = kBodyTop + kFooterGap + kFooterHeight + kBottomPadding; // 116 DIP
+constexpr float kCornerRadius = 16.0f;
+constexpr float kCloseTargetSize = 24.0f;
+constexpr float kCloseEdgeInset = 10.0f;
+constexpr float kCloseGlyphSize = 12.0f;
 constexpr float kCloseGlyphInset = 2.0f;
 constexpr float kCloseGlyphHalf = kCloseGlyphSize * 0.5f - kCloseGlyphInset;
-constexpr float kButtonPreferredWidth = 188.0f;
-constexpr float kButtonIconSpan = 15.0f;
-constexpr float kButtonContentGap = 7.0f;
+constexpr float kButtonPreferredWidth = 160.0f;
+constexpr float kButtonIconSpan = 14.0f;
+constexpr float kButtonContentGap = 6.0f;
 constexpr float kMaxLayoutHeight = 100000.0f;
 constexpr ULONGLONG kEntranceDurationMs = 180;
 constexpr float kEntranceLiftDip = 8.0f;
@@ -120,13 +120,13 @@ bool CopyToClipboard(HWND, const std::wstring &text)
 
 // macOS：PostMessageW 要查宿主窗口表，只能在主线程用；后台线程（识别结果回调）经主队列转一次，
 // 到了主线程再确认这个窗口仍是发布出来的那个。
-void PostCardMessage(const std::atomic<HWND> &target, UINT message)
+void PostCardMessage(const std::shared_ptr<std::atomic<HWND>> &target, UINT message)
 {
-    HWND hwnd = target.load(std::memory_order_acquire);
+    const HWND hwnd = target->load(std::memory_order_acquire);
     if (!hwnd)
         return;
-    msime::mac::PostToMainThread([&target, hwnd, message] {
-        if (target.load(std::memory_order_acquire) == hwnd && IsWindow(hwnd))
+    msime::mac::PostToMainThread([target, hwnd, message] {
+        if (target->load(std::memory_order_acquire) == hwnd && IsWindow(hwnd))
             SendMessageW(hwnd, message, 0, 0);
     });
 }
@@ -209,7 +209,7 @@ bool VoiceResultCard::init(HINSTANCE instance)
         return false;
     }
 
-    post_hwnd_.store(hwnd_, std::memory_order_release);
+    post_hwnd_->store(hwnd_, std::memory_order_release);
     // SetLayeredWindowAttributes(LWA_ALPHA) → SetHostAlpha；DwmExtendFrameIntoClientArea 不需要（无边框、背景透明）。
     msimeui::mac::SetHostAlpha(hwnd_, 1.0f);
     msimeui::mac::SetHostHasShadow(hwnd_, false);
@@ -223,7 +223,7 @@ void VoiceResultCard::shutdown()
 {
     stop_entrance_animation(false);
     cancel_copy_auto_close();
-    post_hwnd_.store(nullptr, std::memory_order_release);
+    post_hwnd_->store(nullptr, std::memory_order_release);
     if (hwnd_)
     {
         DestroyWindow(hwnd_);
@@ -459,7 +459,7 @@ LRESULT VoiceResultCard::handle_message(HWND hwnd, UINT message, WPARAM wParam, 
         KillTimer(hwnd, kAnimationTimerId);
         cancel_copy_auto_close();
         animation_active_ = false;
-        post_hwnd_.store(nullptr, std::memory_order_release);
+        post_hwnd_->store(nullptr, std::memory_order_release);
         release_render_target();
         release_text_layout();
         return 0;
@@ -1104,7 +1104,7 @@ void VoiceResultCard::draw()
     const float close_center_y = (close_button_rect_.top + close_button_rect_.bottom) * 0.5f;
     if (hover_region_ == Region::Close)
     {
-        render_target_->FillEllipse(Quartz::Ellipse(Quartz::Point2F(close_center_x, close_center_y), 13.0f, 13.0f),
+        render_target_->FillEllipse(Quartz::Ellipse(Quartz::Point2F(close_center_x, close_center_y), 12.0f, 12.0f),
                                     hover_fill_brush_);
     }
     draw_close_icon(close_center_x, close_center_y);

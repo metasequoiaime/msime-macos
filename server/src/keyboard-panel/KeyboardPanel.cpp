@@ -12,9 +12,9 @@ namespace msimeui
 {
 namespace
 {
-constexpr float kHeaderHeight = 28.0f;
-constexpr float kOuterPadding = 7.0f;
-constexpr float kGap = 4.0f;
+constexpr float kHeaderHeight = 26.0f;
+constexpr float kOuterPadding = 6.0f;
+constexpr float kGap = 3.5f;
 constexpr size_t kInvalidIndex = static_cast<size_t>(-1);
 static_assert(VK_SPACE != 0, "VK_SPACE must not be treated as an invalid virtual key");
 
@@ -174,7 +174,7 @@ SizeF KeyboardPanel::Measure(const SizeF &availableSize)
 void KeyboardPanel::Arrange(const RectF &finalRect)
 {
     bounds_ = finalRect;
-    closeRect_ = {bounds_.x + bounds_.width - 34.0f, bounds_.y + 3.0f, 28.0f, 22.0f};
+    closeRect_ = {bounds_.x + bounds_.width - 31.0f, bounds_.y + 2.5f, 26.0f, 20.0f};
     RebuildLayout();
 }
 
@@ -212,7 +212,7 @@ void KeyboardPanel::Render(DeviceResources &resources)
     const QUARTZ_COLOR_F keyActive = Quartz::ColorF(lightTheme_ ? 0xD7D0E0 : 0x535866);
     const QUARTZ_COLOR_F keyPressed = Quartz::ColorF(lightTheme_ ? 0xC7C9D0 : 0x666A77);
     FillRounded(resources, bounds_, background, 8.0f);
-    DrawLabel(resources, L"屏幕键盘", {bounds_.x + 10.0f, bounds_.y, 160.0f, kHeaderHeight}, 12.0f, headerText,
+    DrawLabel(resources, L"屏幕键盘", {bounds_.x + 10.0f, bounds_.y, 160.0f, kHeaderHeight}, 11.0f, headerText,
               CORETEXT_TEXT_ALIGNMENT_LEADING);
     if (closeHovered_ || closePressed_)
         FillRounded(resources, closeRect_, keyHover, 4.0f);
@@ -230,7 +230,7 @@ void KeyboardPanel::Render(DeviceResources &resources)
             FillRounded(resources, key.rect, fill, 5.0f);
             const bool characterKey = key.normal.size() == 1 && key.normal != L" ";
             const std::wstring label = characterKey && shiftActive_ && !key.shifted.empty() ? key.shifted : key.normal;
-            DrawLabel(resources, label, key.rect, characterKey ? 15.0f : 12.0f, text);
+            DrawLabel(resources, label, key.rect, characterKey ? 14.0f : 11.0f, text);
             ++flatIndex;
         }
     }

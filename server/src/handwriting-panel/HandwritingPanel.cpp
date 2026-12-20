@@ -88,13 +88,13 @@ void IconButtonContent(DeviceResources &resources, const RectF &rect, wchar_t ic
     const IconGlyph icon = ResolveIconGlyph(iconCodepoint);
     if (!icon.family)
     {
-        Text(resources, label, rect, 15.0f, color);
+        Text(resources, label, rect, 13.5f, color);
         return;
     }
 
-    const float fontSize = 15.0f;
-    const float iconSize = 14.0f;
-    const float gap = 8.0f;
+    const float fontSize = 13.5f;
+    const float iconSize = 13.0f;
+    const float gap = 7.0f;
     // 标签只有两个汉字，宽度按字号估算即可。
     const float labelWidth = fontSize * static_cast<float>(label.size()) + 2.0f;
     const float left = rect.x + (rect.width - (iconSize + gap + labelWidth)) * 0.5f;
@@ -172,22 +172,22 @@ void HandwritingPanel::Arrange(const RectF &finalRect)
 
 void HandwritingPanel::RebuildLayout()
 {
-    const float pad = 24.0f;
-    headerRect_ = {bounds_.x, bounds_.y, bounds_.width, 38.0f};
-    closeRect_ = {bounds_.x + bounds_.width - 30.0f, bounds_.y + 7.0f, 24.0f, 24.0f};
-    const float top = bounds_.y + 58.0f;
+    const float pad = 20.0f;
+    headerRect_ = {bounds_.x, bounds_.y, bounds_.width, 34.0f};
+    closeRect_ = {bounds_.x + bounds_.width - 28.0f, bounds_.y + 6.0f, 22.0f, 22.0f};
+    const float top = bounds_.y + 50.0f;
     const float contentWidth = std::max(1.0f, bounds_.width - pad * 2.0f);
-    const float leftWidth = contentWidth * 0.43f;
+    const float leftWidth = contentWidth * 0.42f;
     canvasRect_ = {bounds_.x + pad, top, leftWidth, leftWidth};
     const float bottom = canvasRect_.y + canvasRect_.height;
-    resultsRect_ = {canvasRect_.x + canvasRect_.width + 28.0f, top, std::max(1.0f, contentWidth - leftWidth - 28.0f),
+    resultsRect_ = {canvasRect_.x + canvasRect_.width + 24.0f, top, std::max(1.0f, contentWidth - leftWidth - 24.0f),
                     std::max(1.0f, bounds_.y + bounds_.height - pad - top)};
-    undoRect_ = {canvasRect_.x, bottom + 18.0f, 112.0f, 42.0f};
-    clearRect_ = {undoRect_.x + undoRect_.width + 12.0f, undoRect_.y, 112.0f, 42.0f};
+    undoRect_ = {canvasRect_.x, bottom + 14.0f, 100.0f, 36.0f};
+    clearRect_ = {undoRect_.x + undoRect_.width + 10.0f, undoRect_.y, 100.0f, 36.0f};
     candidateRects_.clear();
     const float gap = 8.0f;
     const float cellWidth = (resultsRect_.width - gap * 3.0f) / 4.0f;
-    const float gridTop = resultsRect_.y + 42.0f;
+    const float gridTop = resultsRect_.y + 36.0f;
     for (size_t i = 0; i < 12; ++i)
         candidateRects_.push_back({resultsRect_.x + static_cast<float>(i % 4) * (cellWidth + gap),
                                    gridTop + static_cast<float>(i / 4) * (cellWidth + gap), cellWidth, cellWidth});
@@ -206,7 +206,7 @@ void HandwritingPanel::Render(DeviceResources &resources)
     Fill(resources, bounds_, background);
     Fill(resources, headerRect_, background);
     Text(resources, L"\u6c34\u6749\u624b\u5199\u8bc6\u522b\u677f",
-         {headerRect_.x + 14.0f, headerRect_.y, 220.0f, headerRect_.height}, 14.0f, text, CORETEXT_TEXT_ALIGNMENT_LEADING,
+         {headerRect_.x + 14.0f, headerRect_.y, 220.0f, headerRect_.height}, 13.0f, text, CORETEXT_TEXT_ALIGNMENT_LEADING,
          CORETEXT_FONT_WEIGHT_NORMAL);
     if (closeHovered_ || closePressed_)
         Fill(resources, closeRect_, closePressed_ ? surfaceHover : surface, 5.0f);
@@ -222,9 +222,9 @@ void HandwritingPanel::Render(DeviceResources &resources)
             DrawInkStroke(resources, stroke, inkBrush);
     }
     if (strokes_.empty())
-        Text(resources, L"\u8bf7\u5728\u8fd9\u91cc\u4e66\u5199", canvasRect_, 18.0f, mutedText);
+        Text(resources, L"\u8bf7\u5728\u8fd9\u91cc\u4e66\u5199", canvasRect_, 16.0f, mutedText);
 
-    Text(resources, L"\u8bc6\u522b\u7ed3\u679c", {resultsRect_.x, resultsRect_.y, resultsRect_.width, 30.0f}, 18.0f,
+    Text(resources, L"\u8bc6\u522b\u7ed3\u679c", {resultsRect_.x, resultsRect_.y, resultsRect_.width, 26.0f}, 16.0f,
          text, CORETEXT_TEXT_ALIGNMENT_LEADING, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
     for (size_t i = 0; i < candidateRects_.size(); ++i)
     {
@@ -237,15 +237,15 @@ void HandwritingPanel::Render(DeviceResources &resources)
             // proportional to the actual cell so high-DPI displays cannot clip the candidates.
             const float lengthScale = candidates_[i].size() > 1 ? static_cast<float>(candidates_[i].size()) : 1.0f;
             const float fontSize = std::clamp(
-                std::min(candidateRects_[i].height * 0.52f, (candidateRects_[i].width - 10.0f) / lengthScale), 13.0f,
-                34.0f);
+                std::min(candidateRects_[i].height * 0.52f, (candidateRects_[i].width - 10.0f) / lengthScale), 12.0f,
+                28.0f);
             const RectF textRect = {candidateRects_[i].x + 3.0f, candidateRects_[i].y + 2.0f,
                                     candidateRects_[i].width - 6.0f, candidateRects_[i].height - 4.0f};
             Text(resources, candidates_[i], textRect, fontSize, text);
         }
     }
-    Text(resources, hint_, {resultsRect_.x, resultsRect_.y + resultsRect_.height - 34.0f, resultsRect_.width, 28.0f},
-         14.0f, mutedText, CORETEXT_TEXT_ALIGNMENT_LEADING);
+    Text(resources, hint_, {resultsRect_.x, resultsRect_.y + resultsRect_.height - 30.0f, resultsRect_.width, 24.0f},
+         12.0f, mutedText, CORETEXT_TEXT_ALIGNMENT_LEADING);
 
     Fill(resources, undoRect_, surface, 6.0f);
     Fill(resources, clearRect_, surface, 6.0f);

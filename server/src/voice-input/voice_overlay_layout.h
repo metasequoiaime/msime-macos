@@ -16,7 +16,7 @@
 #include <cmath>
 
 inline constexpr int kVoiceOverlayBottomMarginDip = 24;
-inline constexpr int kVoiceOverlayPreferredWidthDip = 420;
+inline constexpr int kVoiceOverlayPreferredWidthDip = 340;
 inline constexpr UINT kVoiceOverlayDefaultDpi = 96;
 
 struct VoiceOverlayAnchor
