@@ -2772,8 +2772,10 @@ void Dropdown::Commit(size_t index)
     InvalidateVisual();
     if (changed && onChanged_)
     {
+        // Copy the option: the handler may rebuild the page and destroy this dropdown.
+        const DropdownOption option = options_[index];
         const auto handler = onChanged_;
-        handler(index, options_[index]);
+        handler(index, option);
     }
 }
 

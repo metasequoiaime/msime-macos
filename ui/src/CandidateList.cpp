@@ -128,12 +128,12 @@ void CandidateList::SetSelectedIndex(size_t index)
     }
 
     selectedIndex_ = clamped;
+    InvalidateVisual();
     if (onSelectionChanged_)
     {
         const auto handler = onSelectionChanged_;
         handler(selectedIndex_);
     }
-    InvalidateVisual();
 }
 
 size_t CandidateList::GetSelectedIndex() const
@@ -866,17 +866,20 @@ bool CandidateList::OnMouseUp(const POINT &point, WPARAM keyState)
     pressed_ = false;
     pressedIndex_ = static_cast<size_t>(-1);
 
+    const auto selectionHandler = onSelectionChanged_;
+    const auto activateHandler = onItemActivated_;
+    InvalidateVisual();
     if (hit != static_cast<size_t>(-1) && hit == pressedIndex)
     {
-        SetSelectedIndex(hit);
-        if (onItemActivated_)
+        if (selectedIndex_ != hit)
         {
-            const auto handler = onItemActivated_;
-            handler(hit);
+            selectedIndex_ = hit;
+            if (selectionHandler)
+                selectionHandler(hit);
         }
+        if (activateHandler)
+            activateHandler(hit);
     }
-
-    InvalidateVisual();
     return true;
 }
 

@@ -316,11 +316,13 @@ bool CheckBox::OnMouseUp(const POINT &point, WPARAM keyState)
     if (shouldToggle)
     {
         checked_ = !checked_;
+        InvalidateVisual();
         if (onChanged_)
         {
             const auto handler = onChanged_;
             handler(checked_);
         }
+        return true;
     }
 
     InvalidateVisual();

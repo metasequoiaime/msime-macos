@@ -101,10 +101,15 @@ TextBox::TextBox(float height, std::wstring placeholder)
 {
     editor_ = new CTextEditor();
     editor_->SetTextChangedCallback([this]() {
-        if (onTextChanged_ && !suppressTextChanged_ && !editor_->IsComposing())
+        if (!suppressTextChanged_ && onTextChanged_ && !editor_->IsComposing())
         {
+            // Invalidate and copy the current text before the handler: it may tear
+            // down the control that owns the callback.
+            const std::wstring text = GetText();
             const auto handler = onTextChanged_;
-            handler(GetText());
+            InvalidateVisual();
+            handler(text);
+            return;
         }
         InvalidateVisual();
     });
@@ -478,13 +483,12 @@ void TextBox::OnFocusChanged(bool focused)
         editor_->SetFocusDocumentMgr();
     }
 
+    InvalidateVisual();
     if (onFocusChanged_)
     {
         const auto handler = onFocusChanged_;
         handler(focused_);
     }
-
-    InvalidateVisual();
 }
 
 bool TextBox::OnMouseDown(const POINT &point, WPARAM keyState)

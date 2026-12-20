@@ -144,9 +144,16 @@ bool ModelList::OnMouseUp(const POINT &point, WPARAM)
         return true;
     }
     const size_t hit = window_ ? HitRow(window_->ClientPixelsToDips(point)) : kNone;
-    if (hit != kNone && hit == pressed_)
-        owner_->Pick(items_[hit]);
+    const size_t pressed = pressed_;
     pressed_ = kNone;
+    ModelCombo *owner = owner_;
+    if (hit != kNone && hit == pressed && owner)
+    {
+        // The pick handler may rebuild the page that owns this list, so copy the
+        // row and finish all member access before invoking it.
+        const std::wstring item = items_[hit];
+        owner->Pick(item);
+    }
     return true;
 }
 

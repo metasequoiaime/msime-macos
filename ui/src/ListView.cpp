@@ -59,14 +59,15 @@ void ListView::SetSelectedIndex(size_t index)
     }
 
     selectedIndex_ = clamped;
+    if (window_)
+    {
+        window_->Relayout();
+    }
+    InvalidateVisual();
     if (onSelectionChanged_)
     {
         const auto handler = onSelectionChanged_;
         handler(selectedIndex_);
-    }
-    if (window_)
-    {
-        window_->Relayout();
     }
 }
 
@@ -227,12 +228,11 @@ bool ListView::OnMouseUp(const POINT &point, WPARAM keyState)
     pressed_ = false;
     pressedIndex_ = static_cast<size_t>(-1);
 
+    InvalidateVisual();
     if (hit != static_cast<size_t>(-1) && hit == pressedIndex)
     {
         SetSelectedIndex(hit);
     }
-
-    InvalidateVisual();
     return true;
 }
 

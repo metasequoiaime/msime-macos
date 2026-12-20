@@ -88,13 +88,10 @@ void LocalAsrClient::StopProcess()
         writer_stopping_ = true;
     }
     cv_.notify_all();
-    if (writer_.joinable())
-        writer_.join();
-    if (stdin_fd_ >= 0)
-    {
-        ::close(stdin_fd_);
-        stdin_fd_ = -1;
-    }
+    // Terminate the child before joining the writer: if the helper hung while
+    // reading stdin, a pending write unblocks with EPIPE instead of parking
+    // the destructor forever. Keep stdin open until the writer has joined so
+    // no write can race a closed/reused descriptor.
     if (pid_ > 0)
     {
         int status = 0;
@@ -111,6 +108,13 @@ void LocalAsrClient::StopProcess()
                 ::kill(static_cast<pid_t>(pid_), SIGKILL);
         }
         pid_ = -1;
+    }
+    if (writer_.joinable())
+        writer_.join();
+    if (stdin_fd_ >= 0)
+    {
+        ::close(stdin_fd_);
+        stdin_fd_ = -1;
     }
     if (stdout_fd_ >= 0)
     {

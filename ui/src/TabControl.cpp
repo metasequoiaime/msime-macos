@@ -58,12 +58,12 @@ void TabControl::SetSelectedIndex(size_t index)
     }
 
     selectedIndex_ = clamped;
+    InvalidateMeasure();
     if (onSelectionChanged_)
     {
         const auto handler = onSelectionChanged_;
         handler(selectedIndex_);
     }
-    InvalidateMeasure();
 }
 
 size_t TabControl::GetSelectedIndex() const
