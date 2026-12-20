@@ -14,6 +14,20 @@ target_compile_options(msime_imk PRIVATE -Wno-nonportable-include-path $<$<COMPI
 set(MSIME_APP_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
 configure_file(${MSIME_MACOS_DIR}/Info.plist.in ${MSIME_APP_INFO_PLIST} @ONLY)
 
+find_program(MSIME_XCRUN xcrun PATHS /usr/bin REQUIRED)
+set(MSIME_SWIFT_BACKEND_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/MSIMEBackend.dylib")
+add_custom_command(OUTPUT "${MSIME_SWIFT_BACKEND_OUTPUT}"
+    COMMAND "${MSIME_XCRUN}" swiftc -parse-as-library -emit-library -module-name MSIMEBackend
+        -target "arm64-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}"
+        -Xlinker -install_name -Xlinker @rpath/MSIMEBackend.dylib
+        -o "${MSIME_SWIFT_BACKEND_OUTPUT}"
+        "${MSIME_MACOS_DIR}/../server/src/voice-input/mac/BackendSpeechAnalyzer.swift"
+        -framework AVFoundation -framework Speech
+    DEPENDS "${MSIME_MACOS_DIR}/../server/src/voice-input/mac/BackendSpeechAnalyzer.swift"
+    COMMENT "Building SpeechAnalyzer Swift backend"
+    VERBATIM)
+add_custom_target(macos-swift-backend DEPENDS "${MSIME_SWIFT_BACKEND_OUTPUT}")
+
 add_executable(MetasequoiaIME MACOSX_BUNDLE
     ${MSIME_MACOS_DIR}/src/app/main.mm
     ${MSIME_MACOS_DIR}/src/app/app_data.cpp
@@ -26,6 +40,9 @@ target_link_libraries(MetasequoiaIME PRIVATE msime_imk)
 if(TARGET msime_voice)
     target_link_libraries(MetasequoiaIME PRIVATE msime_voice)
 endif()
+add_dependencies(MetasequoiaIME macos-swift-backend)
+target_link_libraries(MetasequoiaIME PRIVATE "${MSIME_SWIFT_BACKEND_OUTPUT}")
+target_link_options(MetasequoiaIME PRIVATE -Wl,-rpath,@executable_path/../Frameworks)
 # -ObjC：控制器类只经 Info.plist 按名字查找，静态库里的类必须强制链接进来。
 target_link_options(MetasequoiaIME PRIVATE -ObjC)
 target_compile_options(MetasequoiaIME PRIVATE -Wno-nonportable-include-path $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
@@ -91,6 +108,7 @@ add_custom_command(TARGET MetasequoiaIME POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/Frameworks
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:msime-voice-local> $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/MacOS/msime-voice-local
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_VOICE_RUNTIME_LIBRARY} $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/Frameworks/libsherpa-onnx-c-api.dylib
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MSIME_SWIFT_BACKEND_OUTPUT}" $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaIME>/Frameworks/MSIMEBackend.dylib
     VERBATIM)
 
 add_executable(msime-input-source ${MSIME_MACOS_DIR}/src/app/input_source_tool.mm)

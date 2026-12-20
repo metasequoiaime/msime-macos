@@ -1,5 +1,6 @@
 #include "device_speech.h"
 #include "voice_platform_mac.h"
+#include "BackendSpeechAnalyzer.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <Speech/Speech.h>
@@ -33,6 +34,62 @@ struct Response
     bool done = false;
     std::string text;
 };
+
+NSString *LocaleIdentifier(const std::string &language)
+{
+    if (language == "auto")
+        return NSLocale.currentLocale.localeIdentifier;
+    return language == "en" ? @"en-US" : @"zh-CN";
+}
+
+std::string TranscribeWithSpeechAnalyzer(const std::vector<float> &samples, unsigned sampleRate,
+                                         NSString *locale, const std::function<bool()> &cancelled,
+                                         std::string &error)
+{
+    auto response = std::make_shared<Response>();
+    id<MSIMEBackendSpeechAnalyzerSession> analyzer =
+        MSIMEStartBackendSpeechAnalyzer(locale, ^(NSString *text, BOOL final) {
+          if (!final)
+              return;
+          std::lock_guard lock(response->mutex);
+          if (response->done)
+              return;
+          if (text.length && text.UTF8String)
+              response->text = text.UTF8String;
+          response->done = true;
+          response->ready.notify_one();
+        });
+    if (!analyzer)
+        return {};
+    auto *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:sampleRate channels:1];
+    auto *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:(AVAudioFrameCount)samples.size()];
+    if (!pcm.floatChannelData)
+    {
+        [analyzer cancel];
+        error = "无法创建语音缓冲区";
+        return {};
+    }
+    pcm.frameLength = pcm.frameCapacity;
+    std::memcpy(pcm.floatChannelData[0], samples.data(), samples.size() * sizeof(float));
+    [analyzer appendBuffer:pcm];
+    [analyzer finishAudio];
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    std::unique_lock lock(response->mutex);
+    while (!response->done)
+    {
+        if (cancelled() || std::chrono::steady_clock::now() >= deadline)
+        {
+            lock.unlock();
+            [analyzer cancel];
+            error = "设备端识别取消或超时";
+            return {};
+        }
+        response->ready.wait_for(lock, std::chrono::milliseconds(100));
+    }
+    if (response->text.empty())
+        error = "设备端未识别到语音";
+    return response->text;
+}
 }
 
 bool PrepareDeviceSpeech(const std::string &language)
@@ -73,6 +130,13 @@ std::string TranscribeOnDevice(const std::vector<float> &samples, unsigned sampl
         error.clear();
         if (samples.empty() || samples.size() > UINT32_MAX || !sampleRate || cancelled())
             return {};
+        if (@available(macOS 26.0, *))
+        {
+            std::string analyzer_text =
+                TranscribeWithSpeechAnalyzer(samples, sampleRate, LocaleIdentifier(language), cancelled, error);
+            if (!analyzer_text.empty() || !error.empty())
+                return analyzer_text;
+        }
         SFSpeechRecognizer *recognizer = Recognizer(language);
         if (!recognizer || [SFSpeechRecognizer authorizationStatus] != SFSpeechRecognizerAuthorizationStatusAuthorized)
         {
