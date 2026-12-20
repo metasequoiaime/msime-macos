@@ -182,7 +182,13 @@ std::optional<std::uint32_t> ChooseColor(HWND owner, std::uint32_t initial_rgb)
         const auto channel = [](CGFloat value) {
             return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
         };
-        return (channel(color.redComponent) << 16) | (channel(color.greenComponent) << 8) | channel(color.blueComponent);
+        const std::uint32_t picked =
+            (channel(color.redComponent) << 16) | (channel(color.greenComponent) << 8) | channel(color.blueComponent);
+        // The panel has no OK button: closing it confirms a changed color, but opening and closing it
+        // unchanged must keep "auto" instead of freezing the current resolved color into the config.
+        if (picked == initial_rgb)
+            return std::nullopt;
+        return picked;
     }
 }
 
