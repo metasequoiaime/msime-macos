@@ -23,6 +23,7 @@
 #include "engine/contracts/voice_composition_pipe.h"
 #include "ipc/inproc_transport.h"
 #include "platform/mac/main_thread.h"
+#include "voice-input/voice_input_service.h"
 
 // ---------------------------------------------------------------------------------------------------
 // 传输接收端：转给 TextService（都在主线程上）。TextService 先于它销毁时 owner 被清空。
@@ -163,6 +164,7 @@ TextService::~TextService()
         if (FanyImeInproc::ForegroundClient() == _clientId)
         {
             FanyImeInproc::SetForegroundClient(0);
+            VoiceInput::SetFocusedClient(0, 0);
         }
         FanyImeInproc::Disconnect(_clientId);
         _clientId = 0;
@@ -237,6 +239,7 @@ void TextService::Activate()
         return;
     }
     FanyImeInproc::SetForegroundClient(_clientId);
+    VoiceInput::SetFocusedClient(_clientId, 0);
     _RequireFocusActivation();
     if (_EnsureFocusSessionActivated())
     {
@@ -270,6 +273,7 @@ void TextService::Deactivate()
     if (_clientId != 0 && FanyImeInproc::ForegroundClient() == _clientId)
     {
         FanyImeInproc::SetForegroundClient(0);
+        VoiceInput::SetFocusedClient(0, 0);
     }
 }
 
@@ -294,6 +298,7 @@ void TextService::TerminalDeactivate()
     if (_clientId != 0 && FanyImeInproc::ForegroundClient() == _clientId)
     {
         FanyImeInproc::SetForegroundClient(0);
+        VoiceInput::SetFocusedClient(0, 0);
     }
     _activated = false;
 }

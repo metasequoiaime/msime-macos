@@ -15,6 +15,7 @@
 #import "imk/imk_text_client.h"
 #include "imk/ime_session.h"
 #include "imk/menu_actions.h"
+#include "voice-input/voice_input_service.h"
 
 namespace
 {
@@ -166,8 +167,37 @@ bool gSharedImeOpenKnown = false;
     }
     raw.timestamp = event.timestamp;
     CGEventRef cgEvent = event.CGEvent;
-    raw.selfGenerated =
-        cgEvent != nullptr && CGEventGetIntegerValueField(cgEvent, kCGEventSourceUserData) == kMsimeSyntheticEventTag;
+    const auto source_tag =
+        cgEvent != nullptr ? CGEventGetIntegerValueField(cgEvent, kCGEventSourceUserData) : 0;
+    // Voice input posts synthetic text events carrying its own tag: pass them straight to the
+    // host so the posted characters never enter the composition engine.
+    if (source_tag == VoiceInput::kSyntheticEventTag)
+    {
+        return NO;
+    }
+    raw.selfGenerated = source_tag == kMsimeSyntheticEventTag;
+    // Voice input gestures (Right Option hold, Ctrl+F9, Space lock, Esc cancel) are observed
+    // before the ordinary composition key path.
+    const auto flags = raw.modifierFlags;
+    bool voice_consumed = false;
+    switch (raw.type)
+    {
+    case RawKeyEvent::Type::FlagsChanged:
+        voice_consumed = VoiceInput::HandleFlagsChanged(event.keyCode, flags);
+        break;
+    case RawKeyEvent::Type::KeyDown:
+        voice_consumed = VoiceInput::HandleKeyDown(event.keyCode, flags, event.isARepeat);
+        break;
+    case RawKeyEvent::Type::KeyUp:
+        voice_consumed = VoiceInput::HandleKeyUp(event.keyCode, flags);
+        break;
+    default:
+        break;
+    }
+    if (voice_consumed)
+    {
+        return YES;
+    }
     return _session->HandleEvent(raw) ? YES : NO;
 }
 
