@@ -764,6 +764,30 @@ VisualPtr BuildAppearancePage(PageContext &context)
         });
     }
 
+    // 主题模式
+    {
+        auto column = std::make_shared<Column>(0.0f);
+        auto expander = MakeExpander(L"主题模式");
+        column->Add(std::make_shared<SettingRow>(
+            expander, BindDropdown(context, "appearance.theme_mode",
+                                   Options({{"dark", L"深色"}, {"light", L"浅色"}, {"system", L"跟随系统"}}))));
+        auto details = std::make_shared<Column>(0.0f);
+        details->Add(SurfaceRow(context, L"设置界面主题", "appearance.theme_settings"));
+        details->Add(SurfaceRow(context, L"候选窗口主题", "appearance.theme_cand"));
+        details->Add(SurfaceRow(context, L"悬浮工具栏主题", "appearance.theme_ftb"));
+        details->Add(SurfaceRow(context, L"菜单主题", "appearance.theme_menu"));
+        details->Add(SurfaceRow(context, L"表情面板主题", "appearance.theme_emoji"));
+        details->Add(SurfaceRow(context, L"屏幕键盘主题", "appearance.theme_screen_keyboard"));
+        details->Add(SurfaceRow(context, L"手写识别板主题", "appearance.theme_handwriting"));
+        details->Add(SurfaceRow(context, L"语音输入弹出条主题", "appearance.theme_voice"));
+        // .theme-surface-details { margin: 4px 0 0 18px }
+        details->SetMargin({18.0f, 4.0f, 0.0f, 0.0f});
+        auto hideable = std::make_shared<Hideable>(details, false);
+        BindExpander(expander, hideable);
+        column->Add(hideable);
+        page.AddSection(column);
+    }
+
     // 候选窗样式
     {
         auto rows = std::make_shared<Column>(0.0f);
@@ -802,28 +826,16 @@ VisualPtr BuildAppearancePage(PageContext &context)
                        BindDropdown(context, "appearance.candidate_window_preedit_font_size", NumberOptions(12, 72),
                                     Dropdown::Options{true}, ValueKind::Integer)));
 
-        // 候选译文字体与字号：只在候选词翻译（中文或英文候选）开着时生效，关着时置灰。
+        // 候选译文字体与字号：仅在候选词翻译开启时生效，但始终可以预先设置。
         auto translationFontDropdown = BindDropdown(context, "appearance.translation_font", {}, fontOptions);
-        auto translationFontRow = std::make_shared<Dimmable>(MakeRow(
-            L"候选译文字体", L"候选词翻译与音标使用的字体，跟随主字体时与候选文字一致", translationFontDropdown));
-        addRow(translationFontRow);
+        addRow(MakeRow(L"候选译文字体", L"候选词翻译与音标使用的字体，跟随主字体时与候选文字一致",
+                       translationFontDropdown));
         std::vector<DropdownOption> translationSizeOptions = {{L"自动", "0"}};
         for (auto &option : NumberOptions(8, 72))
             translationSizeOptions.push_back(std::move(option));
-        auto translationSizeRow = std::make_shared<Dimmable>(
-            MakeRow(L"候选译文字号", L"自动为候选窗字号的 78%",
-                    BindDropdown(context, "appearance.translation_font_size", std::move(translationSizeOptions),
-                                 Dropdown::Options{true}, ValueKind::Integer)));
-        addRow(translationSizeRow);
-        context.OnConfig([model, weakFontRow = std::weak_ptr<Dimmable>(translationFontRow),
-                          weakSizeRow = std::weak_ptr<Dimmable>(translationSizeRow)]() {
-            const bool enabled = model->GetBool("general.candidate_translations", false) ||
-                                 model->GetBool("general.english_candidate_translations", false);
-            if (auto row = weakFontRow.lock())
-                row->SetDisabled(!enabled);
-            if (auto row = weakSizeRow.lock())
-                row->SetDisabled(!enabled);
-        });
+        addRow(MakeRow(L"候选译文字号", L"自动为候选窗字号的 78%",
+                       BindDropdown(context, "appearance.translation_font_size", std::move(translationSizeOptions),
+                                    Dropdown::Options{true}, ValueKind::Integer)));
 
         // fallbackKey 非空时，这一行的 auto 跟随另一行的颜色（选中候选色 auto 时用普通候选色），
         // 那一行也是 auto 才落到主题默认色。色块显示的始终是实际生效的颜色。
@@ -943,30 +955,6 @@ VisualPtr BuildAppearancePage(PageContext &context)
                              Widen(model->GetString("appearance.default_font", "Microsoft YaHei"))};
             fallback->Sync(fallbacks, fontList);
         });
-    }
-
-    // 主题模式
-    {
-        auto column = std::make_shared<Column>(0.0f);
-        auto expander = MakeExpander(L"主题模式");
-        column->Add(std::make_shared<SettingRow>(
-            expander, BindDropdown(context, "appearance.theme_mode",
-                                   Options({{"dark", L"深色"}, {"light", L"浅色"}, {"system", L"跟随系统"}}))));
-        auto details = std::make_shared<Column>(0.0f);
-        details->Add(SurfaceRow(context, L"设置界面主题", "appearance.theme_settings"));
-        details->Add(SurfaceRow(context, L"候选窗口主题", "appearance.theme_cand"));
-        details->Add(SurfaceRow(context, L"悬浮工具栏主题", "appearance.theme_ftb"));
-        details->Add(SurfaceRow(context, L"菜单主题", "appearance.theme_menu"));
-        details->Add(SurfaceRow(context, L"表情面板主题", "appearance.theme_emoji"));
-        details->Add(SurfaceRow(context, L"屏幕键盘主题", "appearance.theme_screen_keyboard"));
-        details->Add(SurfaceRow(context, L"手写识别板主题", "appearance.theme_handwriting"));
-        details->Add(SurfaceRow(context, L"语音输入弹出条主题", "appearance.theme_voice"));
-        // .theme-surface-details { margin: 4px 0 0 18px }
-        details->SetMargin({18.0f, 4.0f, 0.0f, 0.0f});
-        auto hideable = std::make_shared<Hideable>(details, false);
-        BindExpander(expander, hideable);
-        column->Add(hideable);
-        page.AddSection(column);
     }
 
     // 候选项排列方式：横排的强制单行、固定宽度与竖排的固定高度只在对应排列下出现。
