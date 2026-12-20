@@ -39,12 +39,19 @@ const std::map<std::string, ProviderDefaults> &PolishDefaults()
         {"openai", {"https://api.openai.com/v1/chat/completions", "gpt-4o-mini"}},
         {"deepseek", {"https://api.deepseek.com/chat/completions", "deepseek-v4-flash"}},
         {"groq", {"https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile"}},
+        {"minimax", {"https://api.minimax.cn/v1/chat/completions", "MiniMax-M3.1-Flash-Preview"}},
+        {"moonshot", {"https://api.moonshot.cn/v1/chat/completions", "kimi-k2-0905-preview"}},
+        {"zhipu", {"https://open.bigmodel.cn/api/paas/v4/chat/completions", "glm-4-flash"}},
+        {"dashscope", {"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions", "qwen-plus"}},
+        {"volcengine", {"https://ark.cn-beijing.volces.com/api/v3/chat/completions", "doubao-seed-1.6-flash"}},
+        {"openrouter", {"https://openrouter.ai/api/v1/chat/completions", "openrouter/auto"}},
+        {"custom", {"", ""}},
     };
     return defaults;
 }
 
 const std::vector<std::string> kAsrProviders = {"doubao", "openai", "siliconflow", "groq", "everyapi", "mistral"};
-const std::vector<std::string> kPolishProviders = {"siliconflow", "openai", "deepseek", "groq"};
+const std::vector<std::string> kPolishProviders = {"siliconflow", "openai", "deepseek", "groq", "minimax", "moonshot", "zhipu", "dashscope", "volcengine", "openrouter", "custom"};
 // The Server rejects an empty Resource ID, so a cleared field falls back to the hourly 2.0 resource.
 constexpr char kDoubaoDefaultResourceId[] = "volc.seedasr.sauc.duration";
 
@@ -654,7 +661,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
         {
             auto column = std::make_shared<Column>(8.0f);
             column->Add(TitleBlock(L"ASR API",
-                                   L"豆包为流式识别；OpenAI、SiliconFlow、Groq 走 OpenAI 兼容的语音转写接口；macOS 设备端在本机识别。"
+                                   L"豆包为流式识别；OpenAI 兼容的语音转写接口包括 OpenAI、SiliconFlow、Groq、EveryAPI、Mistral；macOS 设备端与本地模型在本机识别。"
                                    L"每个提供商的 Token 分开保存，切换时只换当前使用的那一份。"));
             auto grid = std::make_shared<FormGrid>();
             asrProviderDropdown = MakeGridDropdown(Options(
@@ -832,7 +839,14 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
             polishProviderDropdown = MakeGridDropdown(Options({{"siliconflow", L"SiliconFlow"},
                                                                {"openai", L"OpenAI"},
                                                                {"deepseek", L"DeepSeek"},
-                                                               {"groq", L"Groq"}}));
+                                                               {"groq", L"Groq"},
+                                                               {"minimax", L"MiniMax"},
+                                                               {"moonshot", L"Moonshot"},
+                                                               {"zhipu", L"智谱 GLM"},
+                                                               {"dashscope", L"通义 DashScope"},
+                                                               {"volcengine", L"火山方舟"},
+                                                               {"openrouter", L"OpenRouter"},
+                                                               {"custom", L"自定义接口"}}));
             polishProviderDropdown->SetOnChanged(
                 [this](size_t, const DropdownOption &option) { SwitchPolishProvider(option.value); });
             grid->Add(std::make_shared<Field>(L"服务提供商", polishProviderDropdown, true));

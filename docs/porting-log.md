@@ -351,3 +351,19 @@
 - sherpa-onnx 本地语音模型下载、bz2 解包与流式识别（需要 macOS 运行库资产锁）。
 - 繁体写法记录：`traditional_variant_choice_policy.h` / journal 与服务端选词、置顶、删除、造词路径接线尚未移植。
 - 窗口优化（候选右键菜单避让屏幕边缘、指针派发合并）、工程命名与依赖头目录清理、真机验证项。
+
+
+### 语音输入对齐 ../msime macOS（2026-12-20 续）
+
+- **本地 sherpa-onnx 模型**：移植 `shared/voice/LocalAsr.{h,cpp}`、`LocalAsrHelper.cpp`、`LocalAsrCommandQueue.h` 到 `server/src/voice-input/local/`，新增 `msime-voice-local` helper 目标与 `LocalAsrClient`（stdin/stdout JSON-lines 协议，独立进程加载模型，支持 partial 流式文本、内联预编辑、取消与错误回传）。`resources/voice-runtime.lock.json` 固定 macOS sherpa-onnx 1.13.8 xcframework dylib（SHA-256），`scripts/fetch_voice_runtime.py` 构建时下载校验，bundle 中拷入 `Contents/Frameworks/libsherpa-onnx-c-api.dylib` 与 `Contents/MacOS/msime-voice-local`；`resources/local-asr-models.json` 提供可选模型目录，`scripts/install-local-voice-model.py` 负责下载、校验、解包并最后写 `msime-model.json`。
+- **Provider / 配置 / 设置页**：新增 `local` ASR provider 与 `asr_model_path` 配置项；设置页增加「本地模型」选项与本地模型目录输入框；语音设置页补齐 EveryAPI、Mistral ASR 以及 MiniMax / Moonshot / 智谱 / 通义 / 火山方舟 / OpenRouter / 自定义润色 provider。
+- **录音设备**：`AudioCapture::start` 支持按 CoreAudio UID 选择输入设备（miniaudio CoreAudio 设备枚举）；新增 `VoiceInput::Platform::CaptureDevices()`，配置新增 `capture_device`，设置页提供录音设备下拉（系统默认 + 可用输入设备）。
+- **系统识别**：移植 `../msime` 的 `BackendSpeechAnalyzer.swift/.h` 为 `MSIMEBackend.dylib`；macOS 26 上 `apple_device` 优先走 `SpeechAnalyzer` / `SpeechTranscriber` 设备端识别并自动准备模型，否则回退 `SFSpeechRecognizer`（`requiresOnDeviceRecognition`）。
+- **测试**：新增 `local_asr_client` 协议测试（fixture `local_voice_helper_fixture.py`）；语音、输入链路和核心测试全部通过。
+
+### 语音输入仍未对齐 / 平台差异
+
+- 外部 `voice_provider_socket` 路由与 Tauri provider socket 协议未移植（`msime-macos` 没有该宿主通道）。
+- 本地模型下载尚未接入设置页内的下载进度/按钮，目前通过脚本安装并选择目录；模型清单中的用户词库热词尚未接入本地 helper 的 `hotwords`。
+- 系统 Speech 仍是录完整段后识别（后端使用 `SpeechAnalyzer` 设备端），不是录音期间的实时 partial 上屏；`../msime` 的 NSPanel 波形 overlay 细节与旧版输入框布局仍以 `msimeui` 实现为准。
+- 录音时静音仍是静音默认输出设备（已保留崩溃恢复状态文件），不等同于 Windows 的逐会话静音；外部 provider socket、自动更新语音模型未验证。

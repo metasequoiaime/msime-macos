@@ -34,5 +34,9 @@ scripts/verify-macos.sh
 - 五笔提供 86、98 和新世纪三个版本。五笔拼音混输可开启五笔编码提示。词库页跟随当前五笔版本，三版的用户词条、权重和导出文件分开保存。离线构建从 `msime-dictionary` 的 `dict-v2.1.19` 提取 98 与新世纪码表。启动时在一个 SQLite 事务中补齐缺少的表，保留已有码表。
 - 日语候选按假名读音独立调频，默认一次置前。在「设置 → 词库 → 日语词库」中可用罗马字、平假名或片假名查询和编辑词条。批量导入每行按 Tab 分隔词语、读音和可选权重，例如 `東京`、`とうきょう`、`10000`。导出只包含手动添加的词条。
 - 注音使用 `msime-zhuyin.db`，标准键位下 `su3cl3` 可选“你好”。词库页支持导入 Rime、LibIME 文本和二进制格式。
-- 在语音输入页选择「macOS 设备端」后，录音只交给系统设备端识别，跳过在线润色。首次使用需要语音识别和麦克风权限。语言选「自动」时跟随系统地区设置。系统缺少对应资源时不会切换到云端。录音开始时固定当次服务商。
+- 语音输入支持「macOS 设备端」、本地 sherpa-onnx 模型（`local`）、豆包流式、OpenAI 兼容批量接口（OpenAI / SiliconFlow / Groq / EveryAPI / Mistral）以及可选的在线润色。
+- 「macOS 设备端」优先使用 macOS 26 的 `SpeechAnalyzer`，否则回退 `SFSpeechRecognizer`；完全关闭在线润色，系统缺少对应资源时不会切换到云端。首次使用需要语音识别和麦克风权限。语言选「自动」时跟随系统地区设置。
+- 本地模型通过独立进程 `msime-voice-local` 识别，输入法进程不加载模型或 sherpa-onnx 运行库。先用 `scripts/fetch_voice_runtime.py --platform macos` 获取固定版本运行库，再按 `resources/local-asr-models.json` 用 `scripts/install-local-voice-model.py install <模型 id> <目录>` 安装模型（写入 `msime-model.json`），最后在设置 → 语音输入 → 本地模型目录里选择该目录。
+- 录音设备可在设置 → 语音输入 → 录音设备中选择 CoreAudio 输入设备 UID，留空使用系统默认输入。
+- 语音输入快捷键支持右 Option 长按、Control+Command 长按、右 Control+右 Option 长按、长按期间 Space 锁定以及 Control+F9；默认 `commit_mode` 为输入法上屏，模拟键入 / Command+V 需要辅助功能权限。
 - Windows 版的 sherpa-onnx 本地模型下载与流式识别、DR Dict macOS 主程序与现有兼容层的 Win32 原生命名迁移仍未完成（输入法侧的查词协议、快捷键、停靠与配置已接入，DR Dict 引擎/CLI 已可在 macOS 编译）；自动更新下载与安装已接入「关于」页。明确不做的 Windows 专有机制见 [docs/AGENTS.md](docs/AGENTS.md)，实现记录见 [移植日志](docs/porting-log.md)。
