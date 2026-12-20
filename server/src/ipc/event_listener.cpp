@@ -8,6 +8,7 @@
 #include <utility>
 #include <unordered_map>
 #include "ipc/ai_context_policy.h"
+#include "ipc/candidate_interaction_latch_policy.h"
 #include "ipc/candidate_text_policy.h"
 #include "ipc/traditional_variant_expansion_policy.h"
 #include "ipc/async_request_origin.h"
@@ -121,7 +122,8 @@ void LatchCandidateUiInteraction()
 {
     const std::uint64_t generation = g_candidate_ui_interaction_generation.exchange(0, std::memory_order_acq_rel);
     // 只认用户操作时屏幕上那一页；之后已经换了一批候选，就不该冻结新的这批。
-    if (generation != 0 && generation == Global::LoadCandidatePageSnapshot()->generation)
+    const std::uint64_t rendered = Global::rendered_candidate_page_generation.load(std::memory_order_acquire);
+    if (FanyImeIpc::ShouldLatchCandidateInteraction(generation, rendered))
         Global::candidate_ui.begin_selection();
 }
 
