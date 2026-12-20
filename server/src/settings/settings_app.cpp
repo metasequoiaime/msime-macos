@@ -457,6 +457,10 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"discard_spelling_on_blur", GetConfiguredDiscardSpellingOnBlurEnabled()},
             {"enumeration_comma_backslash", GetConfiguredEnumerationCommaBackslashEnabled()},
             {"enumeration_comma_slash", GetConfiguredEnumerationCommaSlashEnabled()},
+            {"dr_dict_enabled", GetConfiguredDrDictEnabled()},
+            {"dr_dict_lookup_candidate_ctrl_shift_enter", GetConfiguredDrDictLookupCandidateHotkeySwitch()},
+            {"dr_dict_lookup_preedit_ctrl_alt_enter", GetConfiguredDrDictLookupPreeditHotkeySwitch()},
+            {"dr_dict_english_popup", GetConfiguredDrDictEnglishPopupSwitch()},
             {"punctuation_lock", GetConfiguredPunctuationLock()},
             {"fuzzy_pinyin", GetConfiguredFuzzyPinyinEnabled()},
             {"fuzzy_z_zh", fuzzy_rules.enabled(metasequoia::FuzzyPinyinRule::Z_ZH)},
@@ -1114,6 +1118,14 @@ bool ApplyConfigUpdate(const json::object &data)
         return SetConfiguredLanguageBarShowDoubleSingleByte(json::value_to<bool>(data.at("value")));
     if (path == "language_bar.show_punctuation")
         return SetConfiguredLanguageBarShowPunctuation(json::value_to<bool>(data.at("value")));
+    if (path == "dr_dict.enabled")
+        return SetConfiguredDrDictEnabled(json::value_to<bool>(data.at("value")));
+    if (path == "dr_dict.lookup_candidate_ctrl_shift_enter")
+        return SetConfiguredDrDictLookupCandidateHotkey(json::value_to<bool>(data.at("value")));
+    if (path == "dr_dict.lookup_preedit_ctrl_alt_enter")
+        return SetConfiguredDrDictLookupPreeditHotkey(json::value_to<bool>(data.at("value")));
+    if (path == "dr_dict.english_popup")
+        return SetConfiguredDrDictEnglishPopup(json::value_to<bool>(data.at("value")));
     if (path == "general.paging_minus_equal")
         return SetConfiguredPagingMinusEqualEnabled(json::value_to<bool>(data.at("value")));
     if (path == "general.paging_tab")

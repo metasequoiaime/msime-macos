@@ -10,6 +10,9 @@
 #include "ipc/candidate_text_policy.h"
 #include "ipc/candidate_translation_policy.h"
 #include "ipc/candidate_commit_guard_policy.h"
+#include "engine/contracts/dictionary_lookup_keys.h"
+#include "utils/dr_dict_lookup.h"
+#include "utils/dr_dict_lookup_policy.h"
 #include "ipc/input_key_policy.h"
 #include "engine/contracts/candidate_select_keys.h"
 #include "engine/contracts/date_time_input.h"
@@ -1267,6 +1270,73 @@ static void HandleJapaneseKanaEdit(uint64_t client_id, uint64_t activation_epoch
  * 调频、造词也都在这里处理。
  *
  */
+namespace
+{
+void DrDictLookupCandidateAndClear(uint64_t client_id, uint64_t activation_epoch, uint64_t request_id)
+{
+    Global::MsgTypeToTsf = Global::DataFromServerMsgType::NavigationIgnored;
+    std::wstring word;
+    if (GetConfiguredDrDictLookupCandidateHotkey() && !Global::candidate_ui.items.empty())
+    {
+        EnsureCandidatePageReady();
+        const auto &ui = Global::candidate_ui;
+        const size_t index = static_cast<size_t>((std::max)(0, ui.selected_index_in_page));
+        if (index < ui.page_words.size())
+            word = ui.page_words[index];
+    }
+    word = DrDictLookup::NormalizeWord(word);
+    bool posted = false;
+    if (!word.empty())
+    {
+        std::optional<RECT> caret;
+        if (Global::Point[1] != Global::INVALID_Y)
+            caret = RECT{Global::Point[0], Global::Point[1], Global::Point[0] + 1, Global::Point[1]};
+        DrDictLookup::LookupFromKeyboard(word, caret);
+        posted = true;
+    }
+    if (!posted)
+    {
+        SendCurrentDataToClient(client_id, activation_epoch, request_id);
+        return;
+    }
+    if (ClientNegotiatedCompositionRestore(client_id))
+    {
+        ClearState();
+        Global::MsgTypeToTsf = Global::DataFromServerMsgType::CompositionRestored;
+        Global::candidate_ui.selected_text = L"\t\t\t0";
+    }
+    SendCurrentDataToClient(client_id, activation_epoch, request_id);
+}
+
+void DrDictLookupPreeditAndClear(uint64_t client_id, uint64_t activation_epoch, uint64_t request_id)
+{
+    Global::MsgTypeToTsf = Global::DataFromServerMsgType::NavigationIgnored;
+    if (!GetConfiguredDrDictLookupPreeditHotkey())
+    {
+        SendCurrentDataToClient(client_id, activation_epoch, request_id);
+        return;
+    }
+    const auto &composition = GlobalIme::composition;
+    std::wstring word = DrDictLookup::PreeditLookupText(
+        string_to_wstring(composition.creating_word.prefix_text),
+        string_to_wstring(composition.raw_input_with_cases), g_r_mode_triggered);
+    word = DrDictLookup::NormalizeWord(word);
+    if (word.empty())
+    {
+        SendCurrentDataToClient(client_id, activation_epoch, request_id);
+        return;
+    }
+    DrDictLookup::LookupFromKeyboard(std::move(word), std::nullopt);
+    ClearState();
+    if (ClientNegotiatedCompositionRestore(client_id))
+    {
+        Global::MsgTypeToTsf = Global::DataFromServerMsgType::CompositionRestored;
+        Global::candidate_ui.selected_text = L"\t\t\t0";
+    }
+    SendCurrentDataToClient(client_id, activation_epoch, request_id);
+}
+} // namespace
+
 void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t request_id)
 {
     const ScopedServerKeyLatency latency{client_id, activation_epoch, request_id};
@@ -1539,6 +1609,17 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         // reply for this locally consumed key.
         PostMessage(::global_hwnd, WM_HIDE_MAIN_WINDOW, 0, 0);
         ClearState();
+        return;
+    }
+
+    if (FanyImeDictionaryLookupKeys::IsCandidateLookupKey(Global::Keycode, Global::ModifiersDown))
+    {
+        DrDictLookupCandidateAndClear(client_id, activation_epoch, request_id);
+        return;
+    }
+    if (FanyImeDictionaryLookupKeys::IsPreeditLookupKey(Global::Keycode, Global::ModifiersDown))
+    {
+        DrDictLookupPreeditAndClear(client_id, activation_epoch, request_id);
         return;
     }
 

@@ -298,6 +298,8 @@ bool RequeryCandidatesPreservingOnline(const FanyImeIpc::CandidateUiOwner &owner
 void ApplyAiCandidate(const std::string &candidate, const std::string &identity, uint64_t generation,
                       const std::optional<metasequoia::OnlineQuery> &query);
 void ApplyEnglishCandidates(std::vector<WordItem> candidates, const std::string &input, uint64_t generation);
+// 英文候选模式下要停靠在候选窗旁的 DR Dict 弹窗显示哪个词（高亮英文候选的小写键）；不该显示时为空。
+std::string DrDictDockWord(const WordItem &highlighted);
 void ApplyCandidateTranslations(std::vector<EnglishIme::TranslationResult> results, uint64_t generation, bool merge);
 // 词库查回来的音标：写进缓存，候选窗开着就重组当前页。
 void ApplyCandidatePhonetics(std::vector<EnglishIme::Phonetic> phonetics);

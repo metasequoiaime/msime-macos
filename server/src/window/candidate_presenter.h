@@ -75,6 +75,7 @@ class CandidatePresenter
     std::unique_ptr<Impl> impl_;
     HWND hwnd_ = nullptr;
     bool bound_ = false;
+    std::wstring drDictDockWord_;
     bool hoverArmed_ = false;
     bool ignoreSelectionCallback_ = false;
     // Set while PlaceAndShow resizes the host; it presents right afterwards.

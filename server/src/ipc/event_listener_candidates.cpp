@@ -498,6 +498,13 @@ void PublishBuiltCandidatePage(const std::wstring &candidate_string)
             snapshot->expanded_words.push_back(
                 string_to_wstring(FanyImeIpc::QuickPhraseDisplayText(CandidateOutputText(ui.items[i]))));
     }
+    if (!ui.page_words.empty())
+    {
+        const int highlighted = ui.current_page_start() + ui.selected_index_in_page;
+        if (highlighted >= 0 && static_cast<size_t>(highlighted) < ui.items.size())
+            snapshot->dr_dict_dock_word =
+                string_to_wstring(FanyNamedPipe::DrDictDockWord(ui.items[static_cast<size_t>(highlighted)]));
+    }
     // Stamp before publishing so the UI thread can echo back exactly which page it painted.
     snapshot->generation = ++Global::candidate_page_generation;
     Global::PublishCandidatePageSnapshot(std::move(snapshot));

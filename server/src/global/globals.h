@@ -615,6 +615,8 @@ struct CandidatePageSnapshot
     // 第一个的绝对下标是 expanded_start。点选时连同文字一起交回工作线程核对。
     std::vector<std::wstring> expanded_words;
     int expanded_start = 0;
+    // 英文候选模式下停靠在候选窗旁的 DR Dict 弹窗要显示的词（空=收起）。
+    std::wstring dr_dict_dock_word;
     // Generation stamped by the worker at publish time. The UI thread echoes this exact value back
     // after painting, which is what lets a selection distinguish "what the user sees" from "what
     // the worker has just rebuilt".

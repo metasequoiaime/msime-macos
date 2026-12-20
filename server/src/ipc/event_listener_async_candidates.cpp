@@ -363,6 +363,19 @@ void ApplyCandidatePhonetics(std::vector<EnglishIme::Phonetic> phonetics)
     RefreshCandidatePageUi(true);
 }
 
+std::string DrDictDockWord(const WordItem &highlighted)
+{
+    if (!g_english_input_mode || !GetConfiguredDrDictEnglishPopup() || IsCandidateSubPageActive())
+        return {};
+    const WordItem &item = highlighted;
+    if (item.source != CandidateSource::EnglishDictionary && item.source != CandidateSource::Generated)
+        return {};
+    if (item.english_phrase)
+        return EnglishIme::PhraseDetailKey(item.word);
+    return EnglishIme::DetailKey(item.source == CandidateSource::EnglishDictionary && !item.pinyin.empty(), item.pinyin,
+                                 item.word);
+}
+
 void ApplyCandidateTranslations(std::vector<EnglishIme::TranslationResult> results, uint64_t generation, bool merge)
 {
     if (!EnglishIme::IsTranslationCurrent(generation) || !AnyCandidateTranslationsEnabled() ||

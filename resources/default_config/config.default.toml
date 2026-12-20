@@ -714,6 +714,12 @@ v_mode = true # V 模式：V 后接数字转中文（V123 → 一百二十三，
 # AI Assistant
 # AI 辅助
 #
+[dr_dict]
+enabled = false # 候选右键菜单增加「查词典」
+lookup_candidate_ctrl_shift_enter = false # Ctrl+Shift+Enter 查询高亮候选；需先开启 enabled
+lookup_preedit_ctrl_alt_enter = false # Ctrl+Alt+Enter 查询当前预编辑；需先开启 enabled
+english_popup = true # 英文候选模式下把 DR Dict 弹窗停靠在候选窗旁，显示高亮候选的词典释义；需先开启 enabled
+
 [ai_assistant]
 enabled = false
 provider = "deepseek"
