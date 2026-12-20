@@ -5,6 +5,7 @@
 #include "global/globals.h"
 #include "resource/resource.h"
 #include "settings/settings_launcher.h"
+#include "voice-input/mac/voice_platform_mac.h"
 #include "settings/api_credential_test.h"
 #include "settings/collocation_model.h"
 #include "settings/lattice_model.h"
@@ -687,6 +688,13 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"polish_prompt_custom_2", voice.polish_prompt_custom_2},
             {"polish_prompt_custom_3", voice.polish_prompt_custom_3},
             {"language", voice.language},
+            {"capture_device", voice.capture_device},
+            {"capture_devices", [] {
+                 nlohmann::json devices = nlohmann::json::array();
+                 for (const auto &device : VoiceInput::Platform::CaptureDevices())
+                     devices.push_back({{"uid", device.uid}, {"name", device.name}, {"isDefault", device.is_default}});
+                 return devices;
+             }()},
             {"start_sound", voice.start_sound},
             {"end_sound", voice.end_sound},
             {"mute_system_audio", voice.mute_system_audio},

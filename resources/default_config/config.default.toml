@@ -667,6 +667,8 @@ polish_prompt_custom_1 = ""
 polish_prompt_custom_2 = ""
 polish_prompt_custom_3 = ""
 language = "zh-cn"
+# 录音输入设备 CoreAudio UID；留空使用系统默认输入设备
+capture_device = ""
 # 开始和结束录音提示音可分别关闭
 start_sound = true
 end_sound = true

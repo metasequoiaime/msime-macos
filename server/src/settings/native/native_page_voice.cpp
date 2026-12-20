@@ -199,6 +199,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
     std::shared_ptr<Hideable> soundDetails;
 
     std::shared_ptr<Dropdown> asrProviderDropdown;
+    std::shared_ptr<Dropdown> captureDeviceDropdown;
     std::shared_ptr<Dropdown> authModeDropdown;
     std::shared_ptr<Hideable> authModeField;
     std::shared_ptr<Hideable> appKeyField;
@@ -497,6 +498,45 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
         // The endpoint stays free text, so mirror whatever it holds onto the picker.
         if (!Value(asrEndpoint).empty())
             doubaoEndpoint->SetValue(Value(asrEndpoint));
+        {
+            Dropdown::Options deviceOptions;
+            deviceOptions.minWidth = 132.0f;
+            deviceOptions.matchToggleWidth = true;
+            DropdownOption systemDefault;
+            systemDefault.value = "";
+            systemDefault.label = L"系统默认输入";
+            std::vector<DropdownOption> options;
+            options.push_back(systemDefault);
+            if (const Json *devices = model.Find("voice_input.capture_devices"); devices && devices->is_array())
+            {
+                for (const auto &device : *devices)
+                {
+                    if (!device.is_object() || !device.contains("uid") || !device["uid"].is_string())
+                        continue;
+                    const std::string uid = device["uid"].get<std::string>();
+                    const std::string name = device.contains("name") && device["name"].is_string()
+                                                 ? device["name"].get<std::string>()
+                                                 : uid;
+                    DropdownOption option;
+                    option.value = uid;
+                    option.label = Widen(name) + (device.value("isDefault", false) ? L"（系统默认）" : L"");
+                    options.push_back(std::move(option));
+                }
+            }
+            const std::string configured = model.GetString("voice_input.capture_device");
+            if (!configured.empty() &&
+                std::none_of(options.begin(), options.end(),
+                             [&](const DropdownOption &option) { return option.value == configured; }))
+            {
+                DropdownOption missing;
+                missing.value = configured;
+                missing.label = L"当前设备不可用（" + Widen(configured) + L"）";
+                options.push_back(std::move(missing));
+            }
+            captureDeviceDropdown->SetOptions(std::move(options));
+            captureDeviceDropdown->SetValue(configured);
+        }
+
         SyncAsrProviderUi();
 
         polishProvider = model.GetString("voice_input.polish_provider", "siliconflow");
@@ -909,6 +949,12 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
                                BindDropdown(context, "voice_input.language",
                                             Options({{"zh-cn", L"简体中文"}, {"en", L"English"}, {"auto", L"自动"}}),
                                             narrow)));
+            captureDeviceDropdown =
+                std::make_shared<Dropdown>(Options({{"", L"系统默认输入"}}), narrow);
+            captureDeviceDropdown->SetOnChanged([this](size_t, const DropdownOption &option) {
+                Write("voice_input.capture_device", option.value);
+            });
+            rows->Add(BasicRow(RowText(L"录音设备"), captureDeviceDropdown));
             rows->Add(BasicRow(
                 RowText(L"识别结果上屏方式"),
                 BindDropdown(context, "voice_input.commit_mode",

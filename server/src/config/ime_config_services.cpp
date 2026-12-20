@@ -119,6 +119,8 @@ bool SetConfiguredVoiceInputString(const std::string &key, const std::string &va
         target = &VoiceInputConfig::polish_prompt_custom_3;
     else if (key == "language")
         target = &VoiceInputConfig::language;
+    else if (key == "capture_device")
+        target = &VoiceInputConfig::capture_device;
     else if (key == "commit_mode")
         target = &VoiceInputConfig::commit_mode;
     if (!target || !WriteConfiguredValue("voice_input", key, EscapeTomlBasicString(value)))

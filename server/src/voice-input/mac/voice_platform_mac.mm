@@ -4,9 +4,11 @@
 
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <CoreAudio/CoreAudio.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -246,6 +248,70 @@ void RequestMicrophoneAccess()
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
                              completionHandler:^(BOOL) {
                              }];
+}
+
+std::vector<CaptureDeviceInfo> CaptureDevices()
+{
+    std::vector<CaptureDeviceInfo> result;
+    AudioObjectPropertyAddress devices_address{kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
+                                               kAudioObjectPropertyElementMain};
+    UInt32 bytes = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &devices_address, 0, nullptr, &bytes) != noErr ||
+        bytes == 0 || bytes % sizeof(AudioDeviceID) != 0)
+        return result;
+    const NSUInteger count = bytes / sizeof(AudioDeviceID);
+    std::vector<AudioDeviceID> ids(count);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &devices_address, 0, nullptr, &bytes, ids.data()) != noErr ||
+        bytes != count * sizeof(AudioDeviceID))
+        return result;
+    AudioDeviceID default_id = kAudioObjectUnknown;
+    UInt32 default_bytes = sizeof(default_id);
+    AudioObjectPropertyAddress default_address{kAudioHardwarePropertyDefaultInputDevice,
+                                               kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    (void)AudioObjectGetPropertyData(kAudioObjectSystemObject, &default_address, 0, nullptr, &default_bytes,
+                                     &default_id);
+    for (AudioDeviceID device : ids)
+    {
+        AudioObjectPropertyAddress streams_address{kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput,
+                                                   kAudioObjectPropertyElementMain};
+        UInt32 stream_bytes = 0;
+        if (AudioObjectGetPropertyDataSize(device, &streams_address, 0, nullptr, &stream_bytes) != noErr ||
+            stream_bytes < sizeof(AudioStreamID) || stream_bytes % sizeof(AudioStreamID))
+            continue;
+        AudioObjectPropertyAddress uid_address{kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal,
+                                               kAudioObjectPropertyElementMain};
+        CFStringRef uid_value = nullptr;
+        UInt32 uid_bytes = sizeof(uid_value);
+        if (AudioObjectGetPropertyData(device, &uid_address, 0, nullptr, &uid_bytes, &uid_value) != noErr ||
+            !uid_value)
+            continue;
+        std::string uid = [(__bridge NSString *)uid_value UTF8String] ?: "";
+        CFRelease(uid_value);
+        if (uid.empty())
+            continue;
+        std::string name;
+        AudioObjectPropertyAddress name_address{kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
+                                                kAudioObjectPropertyElementMain};
+        CFStringRef name_value = nullptr;
+        UInt32 name_bytes = sizeof(name_value);
+        if (AudioObjectGetPropertyData(device, &name_address, 0, nullptr, &name_bytes, &name_value) == noErr &&
+            name_value)
+        {
+            name = [(__bridge NSString *)name_value UTF8String] ?: "";
+            CFRelease(name_value);
+        }
+        if (name.empty())
+            name = "未命名录音设备";
+        result.push_back(CaptureDeviceInfo{std::move(uid), std::move(name), device == default_id});
+    }
+    std::sort(result.begin(), result.end(), [](const CaptureDeviceInfo &a, const CaptureDeviceInfo &b) {
+        if (a.is_default != b.is_default)
+            return a.is_default;
+        if (a.name != b.name)
+            return a.name < b.name;
+        return a.uid < b.uid;
+    });
+    return result;
 }
 
 std::wstring ResolveCuePath(const wchar_t *filename)

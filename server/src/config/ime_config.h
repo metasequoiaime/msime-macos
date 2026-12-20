@@ -61,6 +61,8 @@ struct VoiceInputConfig
     std::string polish_prompt_custom_2;
     std::string polish_prompt_custom_3;
     std::string language = "zh-cn";
+    // CoreAudio input device UID; empty selects the system default input.
+    std::string capture_device;
     bool start_sound = true;
     bool end_sound = true;
     // Temporarily mute other apps' playback while the microphone is recording.

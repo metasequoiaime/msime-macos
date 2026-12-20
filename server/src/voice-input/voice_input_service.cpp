@@ -1546,7 +1546,7 @@ bool StartRecording()
         AbortPendingStart("aborted before capture");
         return false;
     }
-    if (!g_capture.start(AudioCallback))
+    if (!g_capture.start(AudioCallback, config.capture_device))
     {
         AbortPendingStart("capture start failed");
         ShowVoiceNotice(L"无法启动麦克风。");

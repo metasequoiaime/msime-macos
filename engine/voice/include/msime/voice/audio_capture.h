@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <string>
 #include <functional>
 #include <memory>
 namespace metasequoia::voice
@@ -15,6 +16,8 @@ class AudioCapture
     // Host grants microphone permission first, and serializes start/stop/destruction.
     // Callback runs on the capture thread; never call stop or destroy from it.
     bool start(AudioCallback callback);
+    // macOS/CoreAudio: capture from the input device with this UID; empty selects the system default.
+    bool start(AudioCallback callback, const std::string &device_uid);
     void stop(); // idempotent; waits for the device callback before releasing it
     bool callback_failed() const;
 

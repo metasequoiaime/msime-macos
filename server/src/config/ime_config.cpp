@@ -1093,6 +1093,7 @@ bool LoadImeConfig()
         voice.polish_prompt_custom_2 = tbl["voice_input"]["polish_prompt_custom_2"].value_or(std::string());
         voice.polish_prompt_custom_3 = tbl["voice_input"]["polish_prompt_custom_3"].value_or(std::string());
         voice.language = tbl["voice_input"]["language"].value_or(std::string("zh-cn"));
+        voice.capture_device = tbl["voice_input"]["capture_device"].value_or(std::string());
         // notification_sound is retained as a fallback for configs written by older versions.
         const bool legacy_notification_sound = tbl["voice_input"]["notification_sound"].value_or(true);
         voice.start_sound = tbl["voice_input"]["start_sound"].value_or(legacy_notification_sound);

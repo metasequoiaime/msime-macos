@@ -1661,6 +1661,10 @@ AudioCapture::~AudioCapture() = default;
 
 bool AudioCapture::start(AudioCallback callback)
 {
+    return start(std::move(callback), std::string());
+}
+bool AudioCapture::start(AudioCallback callback, const std::string &)
+{
     std::unique_lock<std::mutex> lock(g_capture_mutex);
     g_capture_entered = true;
     g_capture_cv.notify_all();

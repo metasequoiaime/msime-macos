@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace VoiceInput::Platform
 {
@@ -47,6 +48,15 @@ enum class Permission
 Permission MicrophoneAccess();
 // Shows the TCC prompt (needs NSMicrophoneUsageDescription in the bundle); returns immediately.
 void RequestMicrophoneAccess();
+
+// --- capture devices -------------------------------------------------------------------------
+struct CaptureDeviceInfo
+{
+    std::string uid;
+    std::string name;
+    bool is_default = false;
+};
+std::vector<CaptureDeviceInfo> CaptureDevices();
 
 // --- assets ----------------------------------------------------------------------------------
 // <data dir>/assets/audios/<file>, else <bundle>/Contents/Resources/assets/audios/<file>, else
