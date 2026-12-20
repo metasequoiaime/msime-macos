@@ -4,7 +4,7 @@
   "models": [
     {
       "id": "x-asr-zh-en-streaming",
-      "title": "中英流式",
+      "title": "中英流式 (X-ASR)",
       "description": "边说边出字，自带标点，中英夹杂识别最好。支持用户词库热词。",
       "kind": "online_transducer",
       "default": true,
@@ -47,7 +47,7 @@
     },
     {
       "id": "sense-voice-small",
-      "title": "快速整句",
+      "title": "快速整句 (SenseVoice)",
       "description": "说完后整句识别，速度最快，支持中、英、日、韩、粤语。热词通过拼音近音替换生效。",
       "kind": "offline_sense_voice",
       "default": false,
@@ -91,7 +91,7 @@
     },
     {
       "id": "fun-asr-nano",
-      "title": "高精度",
+      "title": "高精度 (Fun-ASR-Nano)",
       "description": "大模型解码，专有名词与中英夹杂最准，约 1 GB，建议 16 GB 内存以上的电脑使用。支持用户词库热词。",
       "kind": "offline_funasr_nano",
       "default": false,
