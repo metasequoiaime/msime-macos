@@ -197,6 +197,7 @@ class PlainButton : public msimeui::Visual
 PlainButton::Style CredentialButtonStyle();
 // `.ai-model-fetch-button`.
 PlainButton::Style ModelFetchButtonStyle();
+PlainButton::Style ModelDeleteButtonStyle();
 // `.voice-prompt-reset`.
 PlainButton::Style PromptResetButtonStyle();
 

@@ -823,7 +823,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
                 PersistLocalModel();
                 context.model.Post("localAsrModelImport", Json{{"modelId", localModel}});
             });
-            localModelDelete = std::make_shared<PlainButton>(L"删除", ModelFetchButtonStyle());
+            localModelDelete = std::make_shared<PlainButton>(L"删除", ModelDeleteButtonStyle());
             localModelDelete->SetOnClick([this]() {
                 const std::string id = localModel;
                 const auto found = localCatalog.find(id);

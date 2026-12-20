@@ -882,6 +882,15 @@ PlainButton::Style ModelFetchButtonStyle()
     return style;
 }
 
+PlainButton::Style ModelDeleteButtonStyle()
+{
+    // <Button variant="outline" color="critical"> for destructive model deletion.
+    PlainButton::Style style = ModelFetchButtonStyle();
+    style.text = [](const Palette &p) { return p.fgCritical; };
+    style.hoverText = [](const Palette &p) { return p.fgCritical; };
+    return style;
+}
+
 PlainButton::Style PromptResetButtonStyle()
 {
     // <Button variant="ghost" color="primary">, medium: 28px tall, 12px padding.
