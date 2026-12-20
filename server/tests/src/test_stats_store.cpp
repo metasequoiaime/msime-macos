@@ -952,6 +952,10 @@ TEST_CASE(stats_capture_policy_counts_toward_first_word_selection)
     item.source = CandidateSource::Database;
     item.sentence_association = false;
     REQUIRE(CountsTowardFirstWordSelection(item));
+    // 首位的原样输入行（original_input）不是词库中文候选，和普通 Database 候选要分开。
+    item.original_input = true;
+    REQUIRE(!CountsTowardFirstWordSelection(item));
+    item.original_input = false;
     item.source = CandidateSource::UserDatabase;
     REQUIRE(CountsTowardFirstWordSelection(item));
     item.source = CandidateSource::CloudSuggestion;

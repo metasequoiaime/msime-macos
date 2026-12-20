@@ -17,6 +17,8 @@
 #include "platform/mac/named_lock.h"
 #include "platform/mac/string_convert.h"
 #include "platform/mac/system_settings.h"
+#include "statistics/stats_aggregate.h"
+#include "statistics/stats_frames.h"
 #include "utils/hanzi_pinyin.h"
 #include "utils/network_proxy.h"
 #include "utils/window_utils.h"
@@ -31,6 +33,7 @@
 #include <functional>
 #include <chrono>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -421,4 +424,67 @@ TEST_CASE(window_utils_keeps_rects_on_the_visible_screens)
     REQUIRE(GetMonitorAreasFromHandle(monitor, &area, &work));
     REQUIRE(outside.left >= work.left && outside.top >= work.top);
     REQUIRE(outside.right <= work.right && outside.bottom <= work.bottom);
+}
+
+namespace
+{
+struct ScopedTimezone
+{
+    bool hadPrevious = false;
+    std::string previous;
+    explicit ScopedTimezone(const char *zone)
+    {
+        if (const char *value = std::getenv("TZ"))
+        {
+            hadPrevious = true;
+            previous = value;
+        }
+        setenv("TZ", zone, 1);
+        tzset();
+    }
+    ~ScopedTimezone()
+    {
+        if (hadPrevious)
+            setenv("TZ", previous.c_str(), 1);
+        else
+            unsetenv("TZ");
+        tzset();
+    }
+};
+} // namespace
+
+TEST_CASE(stats_local_time_resolver_applies_system_timezone_and_dst)
+{
+    {
+        // 固定 UTC+8：UTC 17:30 已经是本地次日 01:30，和参考实现 SystemTimeToTzSpecificLocalTime 一样落到次日桶。
+        ScopedTimezone zone("CST-8");
+        const auto instant = MsimeStats::TimeFromUtcParts(2026, 12, 20, 17, 30, 0);
+        const auto local = MsimeStats::DefaultLocalTimeResolver(instant);
+        REQUIRE_EQ(local.year, 2026);
+        REQUIRE_EQ(local.month, 12);
+        REQUIRE_EQ(local.day, 21);
+        REQUIRE_EQ(local.hour, 1);
+
+        FanyImeStatsEvent event;
+        event.timestamp_utc_ft = MsimeStats::TimeToFiletime(instant);
+        event.cjk = 3;
+        MsimeStats::Accumulator accumulator;
+        const auto batch = accumulator.Add({event});
+        REQUIRE_EQ(batch.days.size(), static_cast<size_t>(1));
+        REQUIRE_EQ(batch.days[0].day_key, 20261221);
+        REQUIRE_EQ(batch.days[0].cjk, 3);
+        REQUIRE_EQ(batch.hours.size(), static_cast<size_t>(1));
+        REQUIRE_EQ(batch.hours[0].day_key, 20261221);
+        REQUIRE_EQ(batch.hours[0].hour, 1);
+    }
+    {
+        // 夏令时：同一 UTC 时刻在夏季/冬季分别按 UTC-4 / UTC-5 解释（Windows 时区转换同样含 DST）。
+        ScopedTimezone zone("EST5EDT,M3.2.0,M11.1.0");
+        const auto summer = MsimeStats::DefaultLocalTimeResolver(MsimeStats::TimeFromUtcParts(2026, 7, 1, 12, 0, 0));
+        REQUIRE_EQ(summer.day, 1);
+        REQUIRE_EQ(summer.hour, 8);
+        const auto winter = MsimeStats::DefaultLocalTimeResolver(MsimeStats::TimeFromUtcParts(2026, 1, 15, 12, 0, 0));
+        REQUIRE_EQ(winter.day, 15);
+        REQUIRE_EQ(winter.hour, 7);
+    }
 }

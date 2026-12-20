@@ -14,13 +14,15 @@
 namespace MsimeStats
 {
 // LocalTimeResolver maps a UTC instant to local calendar fields. Production
-// uses DefaultLocalTimeResolver (Win32, DST-aware); tests inject a fixed offset
-// so the bucketing assertions do not depend on the machine's timezone.
+// uses DefaultLocalTimeResolver (Win32 / macOS system timezone, DST-aware);
+// tests inject a fixed offset so the bucketing assertions do not depend on the
+// machine's timezone.
 using LocalTimeResolver = std::function<LocalTimeParts(TimePoint)>;
 
-// DefaultLocalTimeResolver resolves through SystemTimeToTzSpecificLocalTime,
-// which applies the current timezone including DST. When the conversion fails
-// the UTC fields are returned instead of dropping the event.
+// DefaultLocalTimeResolver resolves through SystemTimeToTzSpecificLocalTime on
+// Windows and localtime_r on macOS, applying the current timezone including DST.
+// When the conversion fails the UTC fields are returned instead of dropping the
+// event.
 LocalTimeParts DefaultLocalTimeResolver(TimePoint utc);
 
 // ActiveDeltaMs returns how much of the gap between two consecutive commits

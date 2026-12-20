@@ -7,6 +7,8 @@
 
 #ifdef _WIN32
 #include <Windows.h>
+#else
+#include <ctime>
 #endif
 
 namespace MsimeStats
@@ -45,9 +47,21 @@ LocalTimeParts DefaultLocalTimeResolver(TimePoint utc)
     parts.hour = resolved->wHour;
     return parts;
 #else
-    // Non-Windows builds only exist for the portable unit tests, which always
-    // inject their own resolver; UTC is the most honest fallback.
-    return UtcPartsOf(utc);
+    // macOS：平台 shim 的 GetLocalTime 同样走 localtime_r，按当前系统时区（含夏令时）取本地日期，
+    // 和参考实现 GetLocalTime / SystemTimeToTzSpecificLocalTime 的口径一致；转换失败才退回 UTC。
+    const auto seconds_point = std::chrono::floor<std::chrono::seconds>(utc);
+    const std::time_t seconds = std::chrono::system_clock::to_time_t(seconds_point);
+    std::tm local{};
+    if (localtime_r(&seconds, &local) == nullptr)
+    {
+        return UtcPartsOf(utc);
+    }
+    LocalTimeParts parts;
+    parts.year = local.tm_year + 1900;
+    parts.month = local.tm_mon + 1;
+    parts.day = local.tm_mday;
+    parts.hour = local.tm_hour;
+    return parts;
 #endif
 }
 
