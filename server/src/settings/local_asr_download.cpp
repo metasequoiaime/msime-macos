@@ -89,7 +89,12 @@ Json LoadCatalog()
 
 const Json *FindModel(const Json &catalog, const std::string &id)
 {
-    for (const auto &entry : catalog.value("models", Json::array()))
+    // Do not use catalog.value("models", ...) here: value() returns a copy, so a pointer
+    // to one of its elements dangles as soon as this function returns.
+    const auto models = catalog.find("models");
+    if (models == catalog.end() || !models->is_array())
+        return nullptr;
+    for (const auto &entry : *models)
     {
         if (entry.is_object() && entry.value("id", std::string()) == id)
             return &entry;
@@ -155,7 +160,13 @@ bool FileMatches(const fs::path &path, std::uint64_t size, const std::string &sh
 bool DownloadFile(const std::string &url, std::uint64_t expected_size, const std::string &sha256,
                   const fs::path &destination, const std::string &model_id, std::string &error)
 {
-    std::filesystem::create_directories(destination.parent_path());
+    std::error_code directory_error;
+    std::filesystem::create_directories(destination.parent_path(), directory_error);
+    if (directory_error)
+    {
+        error = "无法创建模型下载目录";
+        return false;
+    }
     const fs::path part = destination.string() + ".part";
     std::ofstream output(part, std::ios::binary | std::ios::trunc);
     if (!output)
@@ -506,30 +517,43 @@ bool StartDownload(const std::string &model_id)
     {
         std::thread([model_id] {
             std::string error;
-            const Json catalog = LoadCatalog();
-            const Json *entry = FindModel(catalog, model_id);
             bool ok = false;
-            if (!entry)
-                error = "未知的本地模型 id";
-            else
+            try
             {
-                const Json archive = entry->value("archive", Json::object());
-                const std::string url = archive.value("url", std::string());
-                const std::uint64_t size = archive.value("size", std::uint64_t{0});
-                const std::string sha = archive.value("sha256", std::string());
-                const fs::path cache_dir = ModelDirectory(model_id).parent_path() / ".downloads";
-                std::error_code cache_error;
-                fs::create_directories(cache_dir, cache_error);
-                const fs::path archive_path = cache_dir / (archive.value("name", std::string("model.tar.bz2")));
-                if (!DownloadFile(url, size, sha, archive_path, model_id, error))
-                    ok = false;
-                else if (!SafeTarArchive(archive_path))
-                {
-                    error = "模型压缩包路径不安全或无法读取";
-                    ok = false;
-                }
+                const Json catalog = LoadCatalog();
+                const Json *entry = FindModel(catalog, model_id);
+                if (!entry)
+                    error = "未知的本地模型 id";
                 else
-                    ok = InstallFromArchive(*entry, archive_path, model_id, false, error);
+                {
+                    const Json archive = entry->value("archive", Json::object());
+                    const std::string url = archive.value("url", std::string());
+                    const std::uint64_t size = archive.value("size", std::uint64_t{0});
+                    const std::string sha = archive.value("sha256", std::string());
+                    const fs::path cache_dir = ModelDirectory(model_id).parent_path() / ".downloads";
+                    std::error_code cache_error;
+                    fs::create_directories(cache_dir, cache_error);
+                    const fs::path archive_path = cache_dir / (archive.value("name", std::string("model.tar.bz2")));
+                    if (!DownloadFile(url, size, sha, archive_path, model_id, error))
+                        ok = false;
+                    else if (!SafeTarArchive(archive_path))
+                    {
+                        error = "模型压缩包路径不安全或无法读取";
+                        ok = false;
+                    }
+                    else
+                        ok = InstallFromArchive(*entry, archive_path, model_id, false, error);
+                }
+            }
+            catch (const std::exception &exception)
+            {
+                error = std::string("下载失败：") + exception.what();
+                ok = false;
+            }
+            catch (...)
+            {
+                error = "下载失败：未知错误";
+                ok = false;
             }
             SetStatus(model_id, ok ? "absent" : "error", 0, ok ? std::string() : error);
         }).detach();
@@ -558,7 +582,21 @@ bool Import(const std::string &model_id, const std::filesystem::path &source)
     {
         std::thread([model_id, source] {
             std::string error;
-            const bool ok = InstallModel(model_id, source, true, error);
+            bool ok = false;
+            try
+            {
+                ok = InstallModel(model_id, source, true, error);
+            }
+            catch (const std::exception &exception)
+            {
+                error = std::string("导入失败：") + exception.what();
+                ok = false;
+            }
+            catch (...)
+            {
+                error = "导入失败：未知错误";
+                ok = false;
+            }
             SetStatus(model_id, ok ? "absent" : "error", 0, ok ? std::string() : error);
         }).detach();
     }
