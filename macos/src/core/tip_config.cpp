@@ -338,6 +338,29 @@ bool ReadConfiguredCandidateTranslationsEnabled()
     return value && ParseTomlBool(*value, false);
 }
 
+namespace
+{
+bool ReadConfiguredDrDictSwitch(const char *key)
+{
+    const ConfigSnapshot config = Snapshot();
+    const std::string *enabled = Find(config, "dr_dict", "enabled");
+    if (!enabled || !ParseTomlBool(*enabled, false))
+        return false;
+    const std::string *value = Find(config, "dr_dict", key);
+    return value && ParseTomlBool(*value, false);
+}
+} // namespace
+
+bool ReadConfiguredDrDictLookupCandidateHotkey()
+{
+    return ReadConfiguredDrDictSwitch("lookup_candidate_ctrl_shift_enter");
+}
+
+bool ReadConfiguredDrDictLookupPreeditHotkey()
+{
+    return ReadConfiguredDrDictSwitch("lookup_preedit_ctrl_alt_enter");
+}
+
 bool VimModeConfig::EnabledForProcess(const std::string &configToml, const std::string &processName)
 {
     if (processName.empty())

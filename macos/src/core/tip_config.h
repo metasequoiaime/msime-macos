@@ -39,6 +39,9 @@ SwitchLanguageHotkeys ReadConfiguredSwitchLanguageHotkeys();
 bool ReadConfiguredVimMode(const std::string &hostIdentifier, const std::string &hostName);
 // general.candidate_translations
 bool ReadConfiguredCandidateTranslationsEnabled();
+// dr_dict.* 词典联动开关
+bool ReadConfiguredDrDictLookupCandidateHotkey();
+bool ReadConfiguredDrDictLookupPreeditHotkey();
 
 namespace VimModeConfig
 {

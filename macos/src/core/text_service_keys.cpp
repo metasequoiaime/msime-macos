@@ -126,6 +126,18 @@ bool IsTranslationDigitShortcut(UINT code, UINT modifiers)
            FanyUtils::ReadConfiguredCandidateTranslationsEnabled();
 }
 
+bool IsDrDictLookupShortcut(UINT code, UINT modifiers)
+{
+    if (code != VK_RETURN || IsWinKeyDown())
+        return false;
+    const unsigned mods = modifiers & 0b00000111u;
+    if (mods == 0b00000011u)
+        return FanyUtils::ReadConfiguredDrDictLookupCandidateHotkey();
+    if (mods == 0b00000110u)
+        return FanyUtils::ReadConfiguredDrDictLookupPreeditHotkey();
+    return false;
+}
+
 bool IsPinyinCommitShortcut(UINT code, UINT modifiers)
 {
     return ShouldCommitPinyinOnShiftEnter(FanyUtils::ReadConfiguredSwitchLanguageHotkeys().commit_pinyin_shift_enter,
@@ -599,6 +611,7 @@ BOOL TextService::_IsKeyEaten(UINT codeIn, WCHAR translatedWch, UINT *pCodeOut, 
         if (!freshCompositionState &&
             ((_candidateMode != CANDIDATE_NONE && (IsTranslationCommitShortcut(*pCodeOut, shortcutModifiers) ||
                                                    IsTranslationDigitShortcut(*pCodeOut, shortcutModifiers))) ||
+             (!_serverUnavailableFallbackActive && IsDrDictLookupShortcut(*pCodeOut, shortcutModifiers)) ||
              (!_serverUnavailableFallbackActive && pCompositionProcessorEngine->GetVirtualKeyLength() > 0 &&
               IsPinyinCommitShortcut(*pCodeOut, shortcutModifiers))))
         {
