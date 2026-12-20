@@ -333,23 +333,6 @@ bool InstallFromArchive(const Json &entry, const fs::path &archive, const std::s
         fs::remove_all(staging, ec);
         return false;
     }
-    if (entry.contains("files") && entry["files"].is_object())
-    {
-        for (auto it = entry["files"].begin(); it != entry["files"].end(); ++it)
-        {
-            if (!it.value().is_string())
-                continue;
-            const std::string relative = it.value().get<std::string>();
-            if (relative.empty())
-                continue;
-            if (!HasRegularFile(staging / relative))
-            {
-                error = "模型压缩包缺少 " + relative;
-                fs::remove_all(staging, ec);
-                return false;
-            }
-        }
-    }
     if (entry.contains("extra") && entry["extra"].is_array())
     {
         for (const auto &extra : entry["extra"])
@@ -394,6 +377,25 @@ bool InstallFromArchive(const Json &entry, const fs::path &archive, const std::s
                                          extra.value("sha256", std::string()))))
             {
                 error = "模型附加文件校验失败：" + name;
+                fs::remove_all(staging, ec);
+                return false;
+            }
+        }
+    }
+    // `extra` files (for example bpe.vocab copied from Resources or downloaded separately)
+    // are part of the installed file list, so validate the complete set after adding them.
+    if (entry.contains("files") && entry["files"].is_object())
+    {
+        for (auto it = entry["files"].begin(); it != entry["files"].end(); ++it)
+        {
+            if (!it.value().is_string())
+                continue;
+            const std::string relative = it.value().get<std::string>();
+            if (relative.empty())
+                continue;
+            if (!HasRegularFile(staging / relative))
+            {
+                error = "模型压缩包缺少 " + relative;
                 fs::remove_all(staging, ec);
                 return false;
             }
@@ -534,7 +536,9 @@ bool StartDownload(const std::string &model_id)
                     std::error_code cache_error;
                     fs::create_directories(cache_dir, cache_error);
                     const fs::path archive_path = cache_dir / (archive.value("name", std::string("model.tar.bz2")));
-                    if (!DownloadFile(url, size, sha, archive_path, model_id, error))
+                    // Reuse a verified archive left by an earlier interrupted or failed install.
+                    const bool cached = (size > 0 || !sha.empty()) && FileMatches(archive_path, size, sha);
+                    if (!cached && !DownloadFile(url, size, sha, archive_path, model_id, error))
                         ok = false;
                     else if (!SafeTarArchive(archive_path))
                     {
