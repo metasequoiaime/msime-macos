@@ -333,3 +333,21 @@
 - **窗口优化**：候选右键菜单避让屏幕边缘（`candidate_menu_placement.h`）与菜单/工具栏指针派发优化（#1657）未同步。
 - **工程清理**：Win32 风格类型/命名迁移、`Boost::headers` 的 `/opt/homebrew/include` 收敛、出厂配置模板字体默认值是否改为 `PingFang SC` / `SF Pro`。
 - **验证边界**：macOS 13 实机、注册后多应用 IMK 焦点切换、真实云 AI 服务、WebDAV / S3、自动更新全流程与公证尚未验证。
+
+
+### 异步候选策略与 DR Dict 联动继续对齐（2026-12-20 续）
+
+- **交互冻结改按已绘制代次**：`LatchCandidateUiInteraction` 改用 `candidate_interaction_latch_policy.h` 的 `ShouldLatchCandidateInteraction`，只认屏幕上真正画出的那一版候选。
+- **混输与重查策略**：移植 `candidate_mixed_english_preservation.h`、`candidate_requery_policy.h`、`candidate_rescore_budget.h`、`mixed_candidates_policy.h` 与 6 个对应策略用例；混输空结果仍回调以清掉残留 UI 行；`ApplyRescoredOrder` 受每输入 4 次预算限制并在组合边界重置；`RequeryCandidatesPreservingOnline` 用 `VisibleCandidatePageChanged` 决定是否重画；引擎重建候选时保留仍属于当前前缀的混输英文行。
+- **DR Dict 协议与配置**：
+  - 移植 `utils/dr_dict_lookup_policy.h` / `dr_dict_dock_policy.h`，并针对 macOS 32 位 `wchar_t` 调整 UTF-8 编码。
+  - 新增 `utils/dr_dict_lookup.{h,cpp}`、`utils/dr_dict_dock.{h,cpp}`：用 `CFMessagePort`（`com.yldm.drdict.lookup`，消息号 `DRLK` / `DOCK`）发送与 Windows `WM_COPYDATA` 相同的 UTF-8 JSON；查词未运行时按 bundle id `com.yldm.drdict` 启动并传 `--lookup` / `--caret` / `--keyboard`。
+  - 新增 `[dr_dict]` 配置键与读取/写入、设置页快照字段；候选窗右键菜单增加「查词典」；候选页快照记下英文候选停靠词，`CandidatePresenter` 在候选卡片显示/隐藏时调用 `DrDictDock::Show/Hide`；主键 Ctrl+Shift+Enter / Ctrl+Alt+Enter 经前端转给 server 查高亮候选 / 当前预编辑。
+- **DR Dict macOS 引擎**：`~/EDisk/CppCodes/dr-dict` 的 `macos-port` 分支提交 `45476e4`，`dr_engine` 与 `dr-dict-cli` 已可在 macOS 编译；WebView 主程序与桥接层仍待移植。
+
+### 仍然待办
+
+- `dr-dict` macOS 的 C++ + WKWebView 主程序 / 弹窗、资源协议与 web 前端桥接。
+- sherpa-onnx 本地语音模型下载、bz2 解包与流式识别（需要 macOS 运行库资产锁）。
+- 繁体写法记录：`traditional_variant_choice_policy.h` / journal 与服务端选词、置顶、删除、造词路径接线尚未移植。
+- 窗口优化（候选右键菜单避让屏幕边缘、指针派发合并）、工程命名与依赖头目录清理、真机验证项。
