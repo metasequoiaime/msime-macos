@@ -97,6 +97,7 @@ std::wstring KeyText(const std::wstring &normal, const std::wstring &shifted, WO
                                         : static_cast<wchar_t>(std::towlower(normal[0])));
     return useShift && !shifted.empty() ? shifted : normal;
 }
+
 } // namespace
 
 KeyboardPanel::KeyboardPanel(bool lightTheme) : lightTheme_(lightTheme)
@@ -374,15 +375,43 @@ void KeyboardPanel::ActivateKey(size_t target)
                     shiftActive_ && key.normal.size() == 1 && !key.shifted.empty() && key.shifted != key.normal;
                 const bool useShift = shiftedLabel || (letterKey && (capsActive_ != shiftActive_));
                 const bool includeStickyModifiers = !IsImeCommitKey(key.virtualKey);
-                if (!msime::panels::CanPostKeyEvents(true))
+                const auto character_for = [&]() -> wchar_t {
+                    if (key.virtualKey == VK_SPACE)
+                        return L' ';
+                    if (key.virtualKey == VK_RETURN)
+                        return L'\r';
+                    if (key.virtualKey == VK_TAB)
+                        return L'\t';
+                    if (key.virtualKey == VK_BACK)
+                        return 0x7F;
+                    if (key.virtualKey == VK_DELETE)
+                        return 0;
+                    if (key.normal.size() == 1)
+                    {
+                        if (std::iswalpha(key.normal[0]))
+                            return useShift ? static_cast<wchar_t>(std::towupper(key.normal[0]))
+                                            : static_cast<wchar_t>(std::towlower(key.normal[0]));
+                        return useShift && !key.shifted.empty() ? key.shifted[0] : key.normal[0];
+                    }
+                    return 0;
+                };
+                const auto ignoring_for = [&]() -> wchar_t {
+                    if (key.virtualKey == VK_SPACE)
+                        return L' ';
+                    if (key.normal.size() == 1)
+                        return std::iswalpha(key.normal[0]) ? static_cast<wchar_t>(std::towlower(key.normal[0]))
+                                                            : key.normal[0];
+                    return 0;
+                };
+                const bool delivered = SendKeyStroke(key.virtualKey, useShift && includeStickyModifiers,
+                                                     includeStickyModifiers, character_for(), ignoring_for());
+                if (!delivered && !(includeStickyModifiers && (ctrlActive_ || altActive_ || winActive_)))
                 {
-                    // 没有辅助功能权限：文字键直接上屏（粘滞的 Ctrl / Alt / Win 组合键无法表达，忽略）。
+                    // 进程内 IMK 会话和系统事件都不可用时的最后退路：文字键直接上屏。
                     const std::wstring text = KeyText(key.normal, key.shifted, key.virtualKey, useShift);
-                    if (!text.empty() && !(includeStickyModifiers && (ctrlActive_ || altActive_ || winActive_)))
+                    if (!text.empty())
                         msime::panels::CommitTextToActiveClient(text);
                 }
-                else
-                    SendKeyStroke(key.virtualKey, useShift && includeStickyModifiers, includeStickyModifiers);
                 if (shiftActive_)
                     shiftActive_ = false;
             }
@@ -391,23 +420,24 @@ void KeyboardPanel::ActivateKey(size_t target)
     }
 }
 
-void KeyboardPanel::SendKeyStroke(WORD virtualKey, bool withShift, bool includeStickyModifiers)
+bool KeyboardPanel::SendKeyStroke(WORD virtualKey, bool withShift, bool includeStickyModifiers, wchar_t character,
+                                  wchar_t characterIgnoringModifiers)
 {
     // VK_SPACE is 0x20; compare explicitly to zero instead of using !virtualKey.
     if (virtualKey == 0 || !CanSendToForeground())
     {
-        return;
+        return false;
     }
 
-    // macOS：SendInput 换成 CGEventPost。粘滞修饰键按参考实现的顺序包住这次按键；Ctrl 对应 Command
-    // （msimeui 的 GetKeyState 同样把 Command 报告成 VK_CONTROL，参考实现的 Ctrl+C/V 在 macOS 上是
-    // Command+C/V），Alt 对应 Option，Win 对应 Control。
+    // macOS：先走输入法进程内的 IMK 会话（中文输入照常起候选窗，不需要辅助功能权限）；没有活动
+    // 会话或键未被处理时退回 CGEventPost。粘滞修饰键按参考实现的顺序包住这次按键；Ctrl 对应
+    // Command，Alt 对应 Option，Win 对应 Control。
     msime::panels::KeyStrokeModifiers modifiers;
     modifiers.shift = withShift;
     modifiers.command = includeStickyModifiers && ctrlActive_;
     modifiers.option = includeStickyModifiers && altActive_;
     modifiers.control = includeStickyModifiers && winActive_;
-    msime::panels::PostKeyStroke(virtualKey, modifiers);
+    return msime::panels::PostKeyStroke(virtualKey, modifiers, character, characterIgnoringModifiers);
 }
 
 HCURSOR KeyboardPanel::GetCursor() const

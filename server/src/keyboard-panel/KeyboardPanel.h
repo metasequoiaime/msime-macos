@@ -36,7 +36,8 @@ class KeyboardPanel final : public Visual
     size_t HitKey(const PointF &point) const;
     void RebuildLayout();
     void ActivateKey(size_t index);
-    void SendKeyStroke(WORD virtualKey, bool withShift, bool includeStickyModifiers);
+    bool SendKeyStroke(WORD virtualKey, bool withShift, bool includeStickyModifiers, wchar_t character,
+                       wchar_t characterIgnoringModifiers);
     bool CanSendToForeground() const;
     void RememberInputTargetWindow();
     bool IsKeyActive(const Key &key) const;

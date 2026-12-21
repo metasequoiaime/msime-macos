@@ -254,8 +254,46 @@ bool CanPostKeyEvents(bool prompt)
     return false;
 }
 
-bool PostKeyStroke(unsigned virtualKey, const KeyStrokeModifiers &modifiers)
+namespace
 {
+ImeKeyInjector &KeyInjector()
+{
+    static ImeKeyInjector injector;
+    return injector;
+}
+} // namespace
+
+void SetImeKeyInjector(ImeKeyInjector injector)
+{
+    KeyInjector() = std::move(injector);
+}
+
+void ClearImeKeyInjector()
+{
+    KeyInjector() = nullptr;
+}
+
+bool HasImeKeyInjector()
+{
+    return static_cast<bool>(KeyInjector());
+}
+
+bool PostKeyStroke(unsigned virtualKey, const KeyStrokeModifiers &modifiers, wchar_t character,
+                   wchar_t characterIgnoringModifiers)
+{
+    if (const ImeKeyInjector &injector = KeyInjector(); injector)
+    {
+        ImeKeyStroke stroke;
+        stroke.virtualKey = virtualKey;
+        stroke.character = character;
+        stroke.characterIgnoringModifiers = characterIgnoringModifiers;
+        stroke.shift = modifiers.shift;
+        stroke.command = modifiers.command;
+        stroke.option = modifiers.option;
+        stroke.control = modifiers.control;
+        if (injector(stroke))
+            return true;
+    }
     if (!CanPostKeyEvents(false))
         return false;
     const int keyCode = msimeui::mac::MacKeyCodeFromVirtualKey(virtualKey);

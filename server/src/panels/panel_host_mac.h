@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #include "msimeui/Theme.h"
+#include "panels/panel_key_injector_mac.h"
 #include "msimeui/Window.h"
 
 #include <functional>
@@ -75,8 +76,11 @@ struct KeyStrokeModifiers
     bool control = false;
 };
 // 一次完整的按键（按下 + 抬起），修饰键先按下、后抬起。virtualKey 是逻辑键值（VK_*），经
-// msimeui::mac::MacKeyCodeFromVirtualKey 换成 kVK_*。没有权限或没有对应键码时返回 false。
-bool PostKeyStroke(unsigned virtualKey, const KeyStrokeModifiers &modifiers);
+// msimeui::mac::MacKeyCodeFromVirtualKey 换成 kVK_*。先交给进程内 IMK 会话；没有活动
+// 会话或键未被 IMK 处理时再走 CGEventPost（有辅助功能权限时）。返回 false 表示两条路都
+// 没接住，调用方可退回到直接上屏。
+bool PostKeyStroke(unsigned virtualKey, const KeyStrokeModifiers &modifiers, wchar_t character = 0,
+                   wchar_t characterIgnoringModifiers = 0);
 // 前台应用不是输入法进程自己（对应参考实现「前台窗口不是键盘面板本身」的检查）。
 bool ForegroundIsAnotherApplication();
 

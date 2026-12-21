@@ -27,6 +27,7 @@ class ImkTextClient final : public TextClient
     std::wstring TextAfterCaret(std::size_t count) override;
     bool ReadTextBesideCaret(bool before, std::size_t count, std::wstring &text) override;
     bool ReplaceTextBeforeCaret(std::size_t count, const std::wstring &replacement) override;
+    bool DeleteForward();
     bool MoveCaret(int delta) override;
     std::string BundleIdentifier() override;
     std::string ApplicationName() override;

@@ -335,6 +335,24 @@ bool ImkTextClient::ReplaceTextBeforeCaret(std::size_t count, const std::wstring
     return true;
 }
 
+bool ImkTextClient::DeleteForward()
+{
+    if (client_ == nil)
+        return false;
+    const NSRange marked = [client_ markedRange];
+    if (IsValidRange(marked) && marked.length > 0)
+        return false;
+    const NSRange selected = [client_ selectedRange];
+    if (!IsValidRange(selected) || selected.length != 0)
+        return false;
+    const std::wstring after = TextAfterCaret(1);
+    if (after.empty())
+        return true;
+    const NSUInteger units = static_cast<NSUInteger>(msime::text::WideToUtf16(after).size());
+    [client_ insertText:@"" replacementRange:NSMakeRange(selected.location, units)];
+    return true;
+}
+
 bool ImkTextClient::MoveCaret(int delta)
 {
     if (client_ == nil || delta == 0)

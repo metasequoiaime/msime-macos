@@ -15,7 +15,12 @@
 #import "imk/imk_text_client.h"
 #include "imk/ime_session.h"
 #include "imk/menu_actions.h"
+#include "panels/panel_key_injector_mac.h"
 #include "voice-input/voice_input_service.h"
+
+@interface MSInputController (ScreenKeyboard)
+- (BOOL)msimeInjectKeyStroke:(const msime::panels::ImeKeyStroke &)stroke;
+@end
 
 namespace
 {
@@ -98,6 +103,55 @@ namespace
 // 的系统提示（水杉 logo + 水杉）。所有文本客户端共享同一个模式。
 bool gSharedImeOpen = true;
 bool gSharedImeOpenKnown = false;
+
+// The currently focused IMK controller. The in-process screen keyboard injects
+// keys straight into this session so typing Chinese shows candidates without
+// requiring Accessibility permission for CGEventPost.
+__weak MSInputController *gScreenKeyboardTarget = nil;
+
+unsigned MacKeyCodeForVirtualKey(unsigned vk)
+{
+    if (vk >= 'A' && vk <= 'Z')
+    {
+        static constexpr unsigned kLetterKeyCodes[] = {0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46,
+                                                       45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6};
+        return kLetterKeyCodes[vk - 'A'];
+    }
+    if (vk >= '0' && vk <= '9')
+    {
+        static constexpr unsigned kDigitKeyCodes[] = {29, 18, 19, 20, 21, 23, 22, 26, 28, 25};
+        return kDigitKeyCodes[vk - '0'];
+    }
+    switch (vk)
+    {
+    case 0xC0: return 50; // VK_OEM_3 ` ~
+    case 0xBD: return 27; // VK_OEM_MINUS - _
+    case 0xBB: return 24; // VK_OEM_PLUS = +
+    case 0xDB: return 33; // VK_OEM_4 [ {
+    case 0xDD: return 30; // VK_OEM_6 ] }
+    case 0xDC: return 42; // VK_OEM_5 \ |
+    case 0xBA: return 41; // VK_OEM_1 ; :
+    case 0xDE: return 39; // VK_OEM_7 ' "
+    case 0xBC: return 43; // VK_OEM_COMMA , <
+    case 0xBE: return 47; // VK_OEM_PERIOD . >
+    case 0xBF: return 44; // VK_OEM_2 / ?
+    case 0x20: return 49; // VK_SPACE
+    case 0x0D: return 36; // VK_RETURN
+    case 0x09: return 48; // VK_TAB
+    case 0x08: return 51; // VK_BACK
+    case 0x2E: return 117; // VK_DELETE (forward delete)
+    case 0x1B: return 53; // VK_ESCAPE
+    default: return 0xFFFF;
+    }
+}
+
+bool InjectScreenKeyboardStroke(const msime::panels::ImeKeyStroke &stroke)
+{
+    MSInputController *target = gScreenKeyboardTarget;
+    if (target == nil)
+        return false;
+    return [target msimeInjectKeyStroke:stroke] ? true : false;
+}
 } // namespace
 
 @implementation MSInputController
@@ -119,14 +173,116 @@ bool gSharedImeOpenKnown = false;
         _session->SetStatusObserver([weakSelf] { [weakSelf rememberSessionMode]; });
         [LiveControllers() addObject:self];
         EnsureInputSourceObserver();
+        static bool injectorInstalled = false;
+        if (!injectorInstalled)
+        {
+            injectorInstalled = true;
+            msime::panels::SetImeKeyInjector(&InjectScreenKeyboardStroke);
+        }
     }
     return self;
 }
 
 - (void)dealloc
 {
+    if (gScreenKeyboardTarget == self)
+        gScreenKeyboardTarget = nil;
     _session.reset();
     _textClient.reset();
+}
+
+- (BOOL)msimeInjectKeyStroke:(const msime::panels::ImeKeyStroke &)stroke
+{
+    if (!_session || !_active || !_textClient)
+        return NO;
+    const unsigned keyCode = MacKeyCodeForVirtualKey(stroke.virtualKey);
+    if (keyCode == 0xFFFF)
+        return NO;
+    const double timestamp = NSProcessInfo.processInfo.systemUptime;
+    const auto send = [&](RawKeyEvent::Type type, unsigned macKeyCode, std::uint64_t flags, wchar_t character,
+                          wchar_t ignoring) -> bool {
+        RawKeyEvent raw;
+        raw.type = type;
+        raw.macKeyCode = static_cast<std::uint16_t>(macKeyCode);
+        raw.modifierFlags = flags;
+        if (type != RawKeyEvent::Type::FlagsChanged)
+        {
+            if (character != 0)
+            {
+                raw.characters.assign(1, static_cast<char16_t>(character));
+                raw.charactersIgnoringModifiers.assign(1, static_cast<char16_t>(ignoring ? ignoring : character));
+            }
+        }
+        raw.timestamp = timestamp;
+        raw.selfGenerated = false;
+        return _session->HandleEvent(raw);
+    };
+    struct ModifierStep
+    {
+        bool active;
+        unsigned macKeyCode;
+        std::uint64_t flag;
+    };
+    const ModifierStep modifiers[] = {
+        {stroke.command, kVK_Command, RawModifierFlag::kCommand},
+        {stroke.option, kVK_Option, RawModifierFlag::kOption},
+        {stroke.control, kVK_Control, RawModifierFlag::kControl},
+        {stroke.shift, kVK_Shift, RawModifierFlag::kShift},
+    };
+    std::uint64_t flags = 0;
+    for (const ModifierStep &modifier : modifiers)
+    {
+        if (!modifier.active)
+            continue;
+        flags |= modifier.flag;
+        (void)send(RawKeyEvent::Type::FlagsChanged, modifier.macKeyCode, flags, 0, 0);
+    }
+    const bool consumed =
+        send(RawKeyEvent::Type::KeyDown, keyCode, flags, stroke.character, stroke.characterIgnoringModifiers);
+    (void)send(RawKeyEvent::Type::KeyUp, keyCode, flags, stroke.character, stroke.characterIgnoringModifiers);
+    for (auto it = std::rbegin(modifiers); it != std::rend(modifiers); ++it)
+    {
+        if (!it->active)
+            continue;
+        flags &= ~it->flag;
+        (void)send(RawKeyEvent::Type::FlagsChanged, it->macKeyCode, flags, 0, 0);
+    }
+    if (consumed)
+        return YES;
+
+    // The key was not eaten by the IME (English mode, or a key the host owns).
+    // Deliver it through the focused IMK text client so the screen keyboard
+    // still works without Accessibility permission. Sticky Command/Option/
+    // Control chords stay with the system event path.
+    if (stroke.command || stroke.option || stroke.control)
+        return NO;
+    if (stroke.virtualKey == 0x08) // VK_BACK
+    {
+        (void)_textClient->ReplaceTextBeforeCaret(1, L"");
+        return YES;
+    }
+    if (stroke.virtualKey == 0x2E) // VK_DELETE
+    {
+        (void)_textClient->DeleteForward();
+        return YES;
+    }
+    if (stroke.virtualKey == 0x0D) // VK_RETURN
+    {
+        _textClient->InsertText(L"\n");
+        return YES;
+    }
+    if (stroke.virtualKey == 0x09) // VK_TAB
+    {
+        _textClient->InsertText(L"\t");
+        return YES;
+    }
+    if (stroke.character != 0 && stroke.character != 0x7F && stroke.character != L'\r' &&
+        stroke.character != L'\t')
+    {
+        _textClient->InsertText(std::wstring(1, stroke.character));
+        return YES;
+    }
+    return NO;
 }
 
 - (NSUInteger)recognizedEvents:(id)sender
@@ -220,6 +376,7 @@ bool gSharedImeOpenKnown = false;
     }
     _textClient->SetSender(sender);
     _active = YES;
+    gScreenKeyboardTarget = self;
     _activating = YES;
     _session->Activate();
     if (!gSharedImeOpenKnown)
@@ -242,6 +399,8 @@ bool gSharedImeOpenKnown = false;
         _session->Deactivate();
     }
     _active = NO;
+    if (gScreenKeyboardTarget == self)
+        gScreenKeyboardTarget = nil;
     [super deactivateServer:sender];
 }
 
@@ -262,6 +421,8 @@ bool gSharedImeOpenKnown = false;
         _session->TerminalDeactivate();
     }
     _active = NO;
+    if (gScreenKeyboardTarget == self)
+        gScreenKeyboardTarget = nil;
 }
 
 // ---------------------------------------------------------------------------------------------------
