@@ -1235,9 +1235,10 @@ struct TranslationServicePanel
 
     static std::string KnownProvider(const std::string &value)
     {
-        return value == "aliyun" || value == "niutrans" || value == "custom" || value == "ai" || value == "bilibili"
+        return value == "aliyun" || value == "niutrans" || value == "custom" || value == "ai" || value == "bilibili" ||
+                       value == "tencent"
                    ? value
-                   : "tencent";
+                   : "bilibili";
     }
 
     // 与「整句与云候选」页的 AI 联想共用同一份解析：分槽优先、单值键只在它就是当前服务商时作数，

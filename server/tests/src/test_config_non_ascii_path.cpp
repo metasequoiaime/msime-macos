@@ -647,8 +647,8 @@ TEST_CASE(ai_provider_retired_default_model_follows_new_default)
     fs::remove_all(unique_root, ec);
 }
 
-// [translation].provider 是候选词翻译的唯一来源；旧配置只有三个 enabled 布尔，升级时按
-// niutrans > custom > tencent 推导，并把布尔按 provider 归一，降级回旧版时选择不丢。
+// [translation].provider 是候选词翻译的唯一来源；旧配置只有几个 enabled 布尔，升级时按
+// niutrans > aliyun > custom > tencent > bilibili 推导，并把布尔按 provider 归一，降级回旧版时选择不丢。
 TEST_CASE(translation_provider_migrates_from_legacy_enabled_flags)
 {
     namespace fs = std::filesystem;
@@ -710,22 +710,22 @@ TEST_CASE(translation_provider_migrates_from_legacy_enabled_flags)
         REQUIRE(!GetConfiguredNiuTrans().enabled);
         REQUIRE(!GetConfiguredAliyunMt().enabled);
 
-        // 旧的 enabled 开关改为切换 provider；关掉当前服务回落到腾讯云，并显式打开腾讯云门禁。
+        // 旧的 enabled 开关改为切换 provider；关掉当前服务回落到免费的哔哩哔哩。
         REQUIRE(SetConfiguredNiuTransBool("enabled", true));
         REQUIRE_EQ(GetConfiguredTranslation()->provider, std::string("niutrans"));
         REQUIRE(SetConfiguredCustomTranslationBool("enabled", false));
         REQUIRE_EQ(GetConfiguredTranslation()->provider, std::string("niutrans"));
         REQUIRE(SetConfiguredNiuTransBool("enabled", false));
         InitImeConfig();
-        REQUIRE_EQ(GetConfiguredTranslation()->provider, std::string("tencent"));
-        REQUIRE(GetConfiguredTencentTmt().enabled);
+        REQUIRE_EQ(GetConfiguredTranslation()->provider, std::string("bilibili"));
+        REQUIRE(!GetConfiguredTencentTmt().enabled);
     }
     fs::remove_all(unique_root, ec);
 }
 
-// 旧版只有 tencent_tmt.enabled = true 时才向腾讯云发请求。三个布尔都关的旧配置升级后推导为
-// 腾讯云，但门禁保持关闭，不能因为升级就把候选词发出去。
-TEST_CASE(translation_provider_migration_keeps_tencent_gate)
+// 旧版只有 tencent_tmt.enabled = true 时才向腾讯云发请求。所有旧布尔都关的配置升级后
+// 落到免费的哔哩哔哩，不会把候选词发给未配置的腾讯云；旧配置明确开着腾讯云时仍保留它。
+TEST_CASE(translation_provider_migration_defaults_to_bilibili_without_legacy_provider)
 {
     namespace fs = std::filesystem;
     const fs::path unique_root = MakeProfileRoot() / L"translation-tencent-gate";
@@ -739,12 +739,13 @@ TEST_CASE(translation_provider_migration_keeps_tencent_gate)
     {
         ScopedConfigLocation location(unique_root);
         InitImeConfig();
-        REQUIRE_EQ(GetConfiguredTranslation()->provider, std::string("tencent"));
+        REQUIRE_EQ(GetConfiguredTranslation()->provider, std::string("bilibili"));
         REQUIRE(!GetConfiguredTranslation()->tencent.enabled);
 
         // 用户在设置页明确选择腾讯云后才打开。
         REQUIRE(SetConfiguredTranslationString("provider", "tencent"));
         InitImeConfig();
+        REQUIRE_EQ(GetConfiguredTranslation()->provider, std::string("tencent"));
         REQUIRE(GetConfiguredTranslation()->tencent.enabled);
     }
     fs::remove_all(unique_root, ec);

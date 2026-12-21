@@ -1,5 +1,6 @@
 #include "../contracts/assets/assets.h"
 #include "english_dictionary.h"
+#include "character_glosses.h"
 #include "../core/data_path.h"
 
 #include <algorithm>
@@ -150,6 +151,10 @@ std::string EnglishDictionary::query_english_gloss(const std::string &chinese)
     const auto custom = custom_zh_en_.find(chinese);
     if (custom != custom_zh_en_.end())
         return custom->second;
+    // english.db intentionally has no single-character Chinese keys; use the
+    // bundled Unihan character definitions before falling back to learned rows.
+    if (const auto builtin = english_character_glosses::Lookup(chinese); !builtin.empty())
+        return std::string(builtin);
     return chinese.empty() || !ensure_gloss_statements() ? std::string{} : QueryGloss(zh_en_statement_, chinese);
 }
 

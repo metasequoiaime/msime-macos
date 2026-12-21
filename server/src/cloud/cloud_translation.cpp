@@ -68,8 +68,8 @@ enum class Provider
 
 Provider ProviderNamed(const std::string &name)
 {
-    if (name == "bilibili")
-        return Provider::Bilibili;
+    if (name == "tencent")
+        return Provider::Tencent;
     if (name == "ai")
         return Provider::Ai;
     if (name == "niutrans")
@@ -78,7 +78,9 @@ Provider ProviderNamed(const std::string &name)
         return Provider::Aliyun;
     if (name == "custom")
         return Provider::Custom;
-    return Provider::Tencent;
+    // bilibili is the factory default; an empty or unknown value must never
+    // silently fall back to a credential-gated provider.
+    return Provider::Bilibili;
 }
 
 // 中文候选的提供方由 [translation].provider 决定，英文候选的由 [translation].english_provider 决定；

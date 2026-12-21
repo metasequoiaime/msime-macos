@@ -304,9 +304,9 @@ AliyunMtConfig g_aliyun_mt;
 CustomTranslationConfig g_custom_translation;
 NiuTransConfig g_niutrans;
 BilibiliTranslateConfig g_bilibili_translate;
-std::string g_translation_provider = "tencent";
+std::string g_translation_provider = "bilibili";
 std::string g_translation_english_target_language = "zh";
-std::string g_translation_english_provider = "tencent";
+std::string g_translation_english_provider = "bilibili";
 bool g_translation_english_provider_explicit = false;
 std::mutex g_network_proxy_mutex;
 NetworkProxyConfig g_network_proxy;
@@ -1253,15 +1253,20 @@ bool LoadImeConfig()
         else
         {
             // 推导出腾讯云时保留 tencent_tmt.enabled 原值：旧版要它为 true 才会发请求，
-            // 升级不能替用户把候选词发给腾讯云。
+            // 升级不能替用户把候选词发给腾讯云。旧配置没开任何在线服务时落到免费的
+            // 哔哩哔哩（出厂默认），不再推导成一个未配置凭据的腾讯云。
             if (g_niutrans.enabled)
                 g_translation_provider = "niutrans";
             else if (g_aliyun_mt.enabled)
                 g_translation_provider = "aliyun";
             else if (g_custom_translation.enabled)
                 g_translation_provider = "custom";
-            else
+            else if (g_tencent_tmt.enabled)
                 g_translation_provider = "tencent";
+            else
+                g_translation_provider = "bilibili";
+            if (g_translation_provider != "tencent")
+                g_tencent_tmt.enabled = false;
         }
         g_niutrans.enabled = g_translation_provider == "niutrans";
         g_aliyun_mt.enabled = g_translation_provider == "aliyun";

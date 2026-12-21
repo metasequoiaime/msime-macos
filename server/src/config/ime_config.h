@@ -209,14 +209,14 @@ struct BilibiliTranslateConfig
 // 候选线程只读快照，不直接读会被重载改写的各段全局字符串。
 struct TranslationConfig
 {
-    // tencent | aliyun | niutrans | custom | ai | bilibili
-    std::string provider = "tencent";
+    // bilibili | tencent | aliyun | niutrans | custom | ai
+    std::string provider = "bilibili";
     // 英文候选（英文候选模式与中文里混输的英文）译成的语种，来自 [translation].english_target_language：
     // zh / fr / ja / es / ru / de / ko / th / vi / it。中文候选的目标语种仍是 tencent.target_language。
     std::string english_target_language = "zh";
     // 英文候选用的在线翻译服务，来自 [translation].english_provider，取值同 provider。配置里没有或不合法时
     // 跟着 provider 走（english_provider_explicit 为假，腾讯云的旧门禁也跟着中文那边）。
-    std::string english_provider = "tencent";
+    std::string english_provider = "bilibili";
     bool english_provider_explicit = false;
     TencentTmtConfig tencent;
     AliyunMtConfig aliyun;

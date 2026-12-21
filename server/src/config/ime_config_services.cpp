@@ -306,15 +306,15 @@ const CustomTranslationConfig &GetConfiguredCustomTranslation()
     return g_custom_translation;
 }
 
-// 旧的 enabled 开关不再单独落盘，改成切换 [translation].provider：打开即选中该服务，关掉当前
-// 生效的服务回落到腾讯云，和旧版两个布尔都为 false 时的效果一致。
+// 旧的 enabled 开关不再单独落盘，改成切换 [translation].provider：打开即选中该服务，
+// 关掉当前生效的服务回落到免费的哔哩哔哩（出厂默认）。
 static bool SetTranslationProviderFromLegacyBool(const std::string &provider, bool enabled)
 {
     if (enabled)
         return SetConfiguredTranslationString("provider", provider);
     if (g_translation_provider != provider)
         return true;
-    return SetConfiguredTranslationString("provider", "tencent");
+    return SetConfiguredTranslationString("provider", "bilibili");
 }
 
 bool SetConfiguredCustomTranslationBool(const std::string &key, bool value)

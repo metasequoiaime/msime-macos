@@ -249,6 +249,16 @@ TEST_CASE(EnglishDictionaryQueriesBothGlossDirections)
     REQUIRE(dictionary.query_chinese_gloss("missing").empty());
 }
 
+TEST_CASE(EnglishDictionaryHasLocalSingleCharacterGlosses)
+{
+    TemporaryEnglishDatabase database;
+    EnglishDictionary dictionary(test::Utf8(database.path()));
+
+    REQUIRE_EQ(dictionary.query_english_gloss("你"), std::string("you, second person pronoun"));
+    REQUIRE_EQ(dictionary.query_english_gloss("长"), std::string("long; length"));
+    REQUIRE(dictionary.query_english_gloss("你好").empty());
+}
+
 TEST_CASE(EnglishDictionaryPrefersSiblingCustomTranslations)
 {
     TemporaryEnglishDatabase database;
