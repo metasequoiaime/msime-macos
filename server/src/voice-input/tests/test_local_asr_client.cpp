@@ -54,6 +54,15 @@ int main()
         client.PushFloatSamples(samples.data(), samples.size());
         client.Cancel();
         CHECK(client.Finish().empty());
+        // A cancelled helper acknowledges cancel and can be reused without
+        // spawning/reloading another process.
+        CHECK(client.PrepareIdle(std::chrono::milliseconds(800)));
+        CHECK(client.IsReusable());
+        CHECK(client.Start());
+        samples.assign(500, 0.25f);
+        client.PushFloatSamples(samples.data(), samples.size());
+        CHECK(client.Finish() == "final 500");
+        CHECK(client.LastError().empty());
     }
 
     {

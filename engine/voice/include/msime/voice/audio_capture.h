@@ -23,6 +23,7 @@ class AudioCapture
 
   private:
     struct Impl;
+    void shutdown_device();
     std::unique_ptr<Impl> impl_;
 };
 } // namespace metasequoia::voice

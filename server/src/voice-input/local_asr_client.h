@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,10 @@ class LocalAsrClient
     bool WaitStarted();
     void SetTranscriptCallback(TranscriptCallback transcript_callback);
     bool IsReusable() const;
+    // After Cancel(), wait until the helper acknowledges the cancellation and
+    // return the process to the idle state so the next session can reuse it
+    // without reloading the model.
+    bool PrepareIdle(std::chrono::milliseconds timeout = std::chrono::milliseconds(800));
     void PushFloatSamples(const float *samples, std::size_t count);
     std::string Finish();
     std::string LastError() const;
@@ -59,6 +64,7 @@ class LocalAsrClient
     bool started_ = false;
     bool final_received_ = false;
     bool cancelled_ = false;
+    bool cancel_acked_ = false;
     std::string result_;
     std::string error_;
     std::thread reader_;

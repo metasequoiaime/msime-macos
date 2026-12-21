@@ -193,6 +193,7 @@ bool LocalAsrClient::Launch()
         started_ = false;
         final_received_ = false;
         cancelled_ = false;
+        cancel_acked_ = false;
         result_.clear();
         error_.clear();
         write_queue_.clear();
@@ -252,6 +253,26 @@ bool LocalAsrClient::IsReusable() const
     return ::waitpid(static_cast<pid_t>(pid_), nullptr, WNOHANG) == 0;
 }
 
+bool LocalAsrClient::PrepareIdle(std::chrono::milliseconds timeout)
+{
+    std::unique_lock lock(mutex_);
+    if (cancelled_)
+    {
+        if (!cancel_acked_ && !final_received_ && error_.empty())
+            cv_.wait_for(lock, timeout, [this] { return cancel_acked_ || final_received_ || !error_.empty(); });
+        if ((!cancel_acked_ && !final_received_) || !error_.empty())
+            return false;
+        cancelled_ = false;
+        cancel_acked_ = false;
+        final_received_ = true;
+        started_ = false;
+        result_.clear();
+    }
+    if (pid_ <= 0 || writer_stopping_ || !final_received_ || !error_.empty())
+        return false;
+    return ::waitpid(static_cast<pid_t>(pid_), nullptr, WNOHANG) == 0;
+}
+
 bool LocalAsrClient::WriteAll(const std::string &line)
 {
     const char *bytes = line.data();
@@ -290,17 +311,17 @@ void LocalAsrClient::WriterLoop()
     std::unique_lock lock(mutex_);
     for (;;)
     {
-        cv_.wait(lock, [this] { return writer_stopping_ || cancelled_ || !write_queue_.empty(); });
+        cv_.wait(lock, [this] { return writer_stopping_ || !write_queue_.empty(); });
         if (writer_stopping_ && write_queue_.empty())
             break;
         if (write_queue_.empty())
-            break;
+            continue;
         std::string line = std::move(write_queue_.front());
         write_queue_.pop_front();
         lock.unlock();
         const bool ok = WriteAll(line);
         lock.lock();
-        if (!ok || (cancelled_ && write_queue_.empty()))
+        if (!ok)
             break;
     }
 }
@@ -356,6 +377,7 @@ void LocalAsrClient::ReaderLoop()
                 {
                     std::lock_guard lock(mutex_);
                     cancelled_ = true;
+                    cancel_acked_ = true;
                     cv_.notify_all();
                 }
                 else if (type == "error")
@@ -373,7 +395,7 @@ void LocalAsrClient::ReaderLoop()
     }
     {
         std::lock_guard lock(mutex_);
-        if (!final_received_ && !cancelled_ && error_.empty())
+        if (!final_received_ && !cancel_acked_ && error_.empty())
             error_ = "本地识别进程意外退出。";
         cv_.notify_all();
     }
@@ -438,6 +460,7 @@ void LocalAsrClient::Cancel()
         if (cancelled_ || final_received_)
             return;
         cancelled_ = true;
+        cancel_acked_ = false;
         write_queue_.clear();
         write_queue_.push_back(nlohmann::json{{"op", "cancel"}}.dump() + "\n");
     }

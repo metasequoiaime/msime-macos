@@ -136,7 +136,7 @@ std::condition_variable g_control_cv;
 std::deque<ControlRequest> g_control_commands;
 std::atomic<std::uint64_t> g_voice_session{1}, g_dismissed_overlay_session{0};
 std::atomic<bool> g_recording{true}, g_starting{false}, g_abort_start{false}, g_stream_inline_this_session{false},
-    g_ime_active{true};
+    g_ime_active{true}, g_session_active{true};
 std::atomic<std::uintptr_t> g_lock_state{0};
 std::atomic<std::size_t> g_recorded_frames{kSampleRate};
 VoiceInput::Target g_inline_owner, g_target;
@@ -161,12 +161,27 @@ struct LocalAsrClient
     std::string LastError() const { return {}; }
     void Cancel() {}
 };
-std::unique_ptr<LocalAsrClient> g_local_asr;
+std::shared_ptr<LocalAsrClient> g_local_asr;
 std::string ResolveLocalModelPath(const VoiceInputConfig &)
 {
     return {};
 }
-void ReleaseLocalAsrClient(std::unique_ptr<LocalAsrClient>, const std::string &, const std::string &)
+void SetActiveLocalRecognition(const std::shared_ptr<LocalAsrClient> &)
+{
+}
+void ClearActiveLocalRecognition(const std::shared_ptr<LocalAsrClient> &)
+{
+}
+void CancelActiveLocalRecognition()
+{
+}
+void MarkLocalRecycling()
+{
+}
+void FinishLocalRecycling(std::shared_ptr<LocalAsrClient>, const std::string &, const std::string &)
+{
+}
+void RecycleLocalAsrClient(std::shared_ptr<LocalAsrClient>, const std::string &, const std::string &, bool)
 {
 }
 namespace msime::voice
@@ -303,6 +318,7 @@ void Reset()
     g_voice_session = 1;
     g_recording = true;
     g_starting = g_abort_start = g_stream_inline_this_session = false;
+    g_session_active = true;
     g_lock_state = 0;
     g_lock_state = 0;
     g_recorded_frames = kSampleRate;
