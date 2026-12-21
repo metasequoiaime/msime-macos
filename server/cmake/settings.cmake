@@ -26,6 +26,7 @@ set(MSIME_SETTINGS_SOURCES
     settings/mac/settings_app_mac.mm
     settings/mac/settings_dialogs_mac.mm
     settings/native/native_settings_bindings.cpp
+    settings/native/native_color_picker.cpp
     settings/native/native_settings_controls.cpp
     settings/native/native_settings_model.cpp
     settings/native/native_settings_search.cpp

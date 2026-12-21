@@ -59,6 +59,7 @@ struct Palette
     QUARTZ_COLOR_F bgNeutral;            // background-neutral
     QUARTZ_COLOR_F bgNeutralFaded;       // background-neutral-faded
     QUARTZ_COLOR_F bgNeutralHighlighted; // background-neutral-highlighted
+    QUARTZ_COLOR_F bgNeutralHighlightedFaded; // background-neutral-highlighted-faded
     QUARTZ_COLOR_F bgDisabled;           // background-disabled
     QUARTZ_COLOR_F bgDisabledFaded;      // background-disabled-faded
     QUARTZ_COLOR_F bgPrimary;            // background-primary

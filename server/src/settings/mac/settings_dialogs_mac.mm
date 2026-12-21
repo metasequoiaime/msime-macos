@@ -53,22 +53,6 @@ void RestoreOwner(HWND owner)
 }
 } // namespace
 
-@interface MSSettingsColorPanelDelegate : NSObject <NSWindowDelegate>
-@property(nonatomic) BOOL cancelled;
-@end
-
-@implementation MSSettingsColorPanelDelegate
-- (void)windowWillClose:(NSNotification *)notification
-{
-    [NSApp stopModal];
-}
-- (void)cancelOperation:(id)sender
-{
-    self.cancelled = YES;
-    [[NSColorPanel sharedColorPanel] close];
-}
-@end
-
 namespace settings_mac
 {
 std::filesystem::path PromptOpenFile(HWND owner, const std::wstring &title, const std::vector<std::string> &extensions)
@@ -154,41 +138,6 @@ std::filesystem::path PromptFolder(HWND owner, const std::wstring &title)
         const NSModalResponse response = [panel runModal];
         RestoreOwner(owner);
         return response == NSModalResponseOK ? PathOf(panel.URL) : std::filesystem::path();
-    }
-}
-
-std::optional<std::uint32_t> ChooseColor(HWND owner, std::uint32_t initial_rgb)
-{
-    @autoreleasepool
-    {
-        NSColorPanel *panel = [NSColorPanel sharedColorPanel];
-        MSSettingsColorPanelDelegate *delegate = [[MSSettingsColorPanelDelegate alloc] init];
-        id<NSWindowDelegate> previous = panel.delegate;
-        panel.delegate = delegate;
-        panel.showsAlpha = NO;
-        panel.color = [NSColor colorWithSRGBRed:((initial_rgb >> 16) & 0xFF) / 255.0
-                                          green:((initial_rgb >> 8) & 0xFF) / 255.0
-                                           blue:(initial_rgb & 0xFF) / 255.0
-                                          alpha:1.0];
-        [panel center];
-        [NSApp runModalForWindow:panel];
-        panel.delegate = previous;
-        RestoreOwner(owner);
-        if (delegate.cancelled)
-            return std::nullopt;
-        NSColor *color = [panel.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-        if (!color)
-            return std::nullopt;
-        const auto channel = [](CGFloat value) {
-            return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
-        };
-        const std::uint32_t picked =
-            (channel(color.redComponent) << 16) | (channel(color.greenComponent) << 8) | channel(color.blueComponent);
-        // The panel has no OK button: closing it confirms a changed color, but opening and closing it
-        // unchanged must keep "auto" instead of freezing the current resolved color into the config.
-        if (picked == initial_rgb)
-            return std::nullopt;
-        return picked;
     }
 }
 

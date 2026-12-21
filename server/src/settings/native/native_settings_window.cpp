@@ -480,16 +480,12 @@ class NavItem : public msimeui::Visual
     bool pressed_ = false;
 };
 
-// One suggestion under the search box: the page icon, the row title, and the page it is on.
-// Clicking it jumps to the row. The keyboard selection is marked like a Fluent list item, with a
-// short accent pill on the left.
+// One suggestion under the search box: the page icon and the row title on a single compact line.
 class SearchResultItem : public msimeui::Visual
 {
   public:
-    SearchResultItem(std::wstring title, std::wstring pageTitle, std::string_view icon,
-                     std::function<void()> onActivate)
-        : onActivate_(std::move(onActivate)), title_(std::move(title)), page_(std::move(pageTitle)),
-          icon_(std::move(icon))
+    SearchResultItem(std::wstring title, std::string_view icon, std::function<void()> onActivate)
+        : onActivate_(std::move(onActivate)), title_(std::move(title)), icon_(std::move(icon))
     {
         SetMargin({0.0f, 1.0f, 0.0f, 1.0f});
     }
@@ -507,32 +503,27 @@ class SearchResultItem : public msimeui::Visual
         onHoverChanged_ = std::move(handler);
     }
 
-    // Whether either line is cut at the item's edge, so the full text needs a tooltip.
+    // Whether the title is cut at the item's edge, so the full text needs a tooltip.
     bool IsTruncated() const
     {
-        const float width = TextWidth();
-        return MeasureTextWidth(title_, BodyStyle()) > width + 0.5f ||
-               MeasureTextWidth(page_, PageStyle()) > width + 0.5f;
+        return MeasureTextWidth(title_, BodyStyle()) > TextWidth() + 0.5f;
     }
 
-    // The tooltip text: the full title, and the page name too when that is what got cut.
     std::wstring ToolTipText() const
     {
-        if (MeasureTextWidth(page_, PageStyle()) > TextWidth() + 0.5f)
-            return title_ + L"\n" + page_;
         return title_;
     }
 
     // Where the text starts, for lining the tooltip up with it.
     float TextX() const
     {
-        return bounds_.x + 12.0f + 16.0f + 12.0f;
+        return bounds_.x + 8.0f + 16.0f + 8.0f;
     }
 
     SizeF Measure(const SizeF &availableSize) override
     {
-        // Two stacked lines with 6px above and below, never shorter than a Fluent list item.
-        return {availableSize.width, std::max(40.0f, LineHeight(BodyStyle()) + LineHeight(PageStyle()) + 12.0f)};
+        // .search-item: min-height 30px, padding 4px 8px, one 18px body-2 line.
+        return {availableSize.width, std::max(30.0f, LineHeight(BodyStyle()) + 8.0f)};
     }
 
     void Arrange(const RectF &finalRect) override
@@ -543,30 +534,24 @@ class SearchResultItem : public msimeui::Visual
     void Render(msimeui::DeviceResources &dr) override
     {
         const Palette &p = CurrentPalette();
-        // Like the menu items of a Select: neutral-faded under the pointer or the keyboard.
         if (pressed_ && hovered_)
             FillRounded(dr, bounds_, 4.0f, p.bgNeutral);
         else if (hovered_ || highlighted_)
             FillRounded(dr, bounds_, 4.0f, p.bgNeutralFaded);
         if (highlighted_)
-            FillRounded(dr, {bounds_.x, bounds_.y + (bounds_.height - 16.0f) * 0.5f, 3.0f, 16.0f}, 1.5f, p.bgPrimary);
+            FillRounded(dr, {bounds_.x, bounds_.y + (bounds_.height - 14.0f) * 0.5f, 3.0f, 14.0f}, 1.5f,
+                        p.bgPrimary);
 
-        const float iconX = bounds_.x + 12.0f;
-        DrawIcon(dr, icon_, {iconX, bounds_.y + (bounds_.height - 16.0f) * 0.5f, 16.0f, 16.0f}, p.fgNeutral, 0.9f);
+        DrawIcon(dr, icon_, {bounds_.x + 8.0f, bounds_.y + (bounds_.height - 16.0f) * 0.5f, 16.0f, 16.0f},
+                 p.fgNeutral, 0.9f);
         const float textX = TextX();
         const float textWidth = TextWidth();
-        // Clipped to the item: a long title is cut at the edge rather than drawn over the list.
-        const float titleHeight = LineHeight(BodyStyle());
-        const float pageHeight = LineHeight(PageStyle());
-        const float blockY = bounds_.y + (bounds_.height - (titleHeight + pageHeight)) * 0.5f;
         if (fittedWidth_ != textWidth)
         {
             fittedWidth_ = textWidth;
             fittedTitle_ = Ellipsize(title_, BodyStyle(), textWidth);
-            fittedPage_ = Ellipsize(page_, PageStyle(), textWidth);
         }
-        DrawTextInRect(dr, fittedTitle_, BodyStyle(), {textX, blockY, textWidth, titleHeight}, p.text);
-        DrawTextInRect(dr, fittedPage_, PageStyle(), {textX, blockY + titleHeight, textWidth, pageHeight}, p.textMuted);
+        DrawTextInRect(dr, fittedTitle_, BodyStyle(), {textX, bounds_.y, textWidth, bounds_.height}, p.fgNeutral);
     }
 
     bool OnMouseDown(const POINT &point, WPARAM) override
@@ -615,28 +600,20 @@ class SearchResultItem : public msimeui::Visual
 
     HCURSOR GetCursor() const override
     {
-        return LoadCursor(nullptr, IDC_HAND);
+        return LoadCursor(nullptr, IDC_ARROW);
     }
 
   private:
-    static TextStyle PageStyle()
-    {
-        TextStyle style;
-        style.size = kFontCaption;
-        return style;
-    }
-
     float TextWidth() const
     {
         return std::max(0.0f, bounds_.x + bounds_.width - 8.0f - TextX());
     }
 
-    // `text` as it fits in `width`, ending in "…" when it does not (Fluent's character trimming).
+    // `text` as it fits in `width`, ending in "…" when it does not (CSS text-overflow: ellipsis).
     static std::wstring Ellipsize(const std::wstring &text, const TextStyle &style, float width)
     {
         if (MeasureTextWidth(text, style) <= width + 0.5f)
             return text;
-        // Longest prefix that still fits with the ellipsis after it.
         size_t low = 0;
         size_t high = text.size();
         while (low < high)
@@ -647,18 +624,14 @@ class SearchResultItem : public msimeui::Visual
             else
                 high = mid - 1;
         }
-        // Never split a surrogate pair. macOS：wchar_t 是 UTF-32，一个码点一个元素，不存在半个代理对。
         return text.substr(0, low) + L"\x2026";
     }
 
     std::function<void()> onActivate_;
     std::function<void(SearchResultItem *item, bool hovered)> onHoverChanged_;
-    // The lines as drawn at `fittedWidth_`, trimmed once per width rather than every frame.
     std::wstring fittedTitle_;
-    std::wstring fittedPage_;
     float fittedWidth_ = -1.0f;
     std::wstring title_;
-    std::wstring page_;
     std::string_view icon_;
     bool highlighted_ = false;
     bool hovered_ = false;
@@ -723,11 +696,11 @@ class SearchResultsList : public msimeui::Visual
         dr.PopClip();
         if (MaxOffset() <= 0.0f)
             return;
-        // A thin Fluent scroll indicator; the wheel and the arrow keys do the scrolling.
-        const float track = bounds_.height - 4.0f;
-        const float thumb = std::max(24.0f, track * bounds_.height / contentHeight_);
-        const float y = bounds_.y + 2.0f + (track - thumb) * (offset_ / MaxOffset());
-        FillRounded(dr, {bounds_.x + bounds_.width - 4.0f, y, 2.0f, thumb}, 1.0f, CurrentPalette().scrollbarThumb);
+        // .search-list::-webkit-scrollbar: 4px wide, 2px-radius thumb in foreground-neutral-faded.
+        const float thumb = std::max(20.0f, bounds_.height * bounds_.height / contentHeight_);
+        const float y = bounds_.y + (bounds_.height - thumb) * (offset_ / MaxOffset());
+        FillRounded(dr, {bounds_.x + bounds_.width - 4.0f, y, 4.0f, thumb}, 2.0f,
+                    CurrentPalette().fgNeutralFaded);
     }
 
     void Attach(msimeui::Window *window) override
@@ -801,8 +774,6 @@ class SearchPopup : public msimeui::Popup
         SetBackgroundFill(p.bgElevationOverlay);
         SetBorderColor(p.borderNeutralFaded);
         SetShadowEnabled(true);
-        SetShadowPasses({{p.menuShadow[0].sigma, p.menuShadow[0].alpha, 0.0f, p.menuShadow[0].offsetY},
-                         {p.menuShadow[1].sigma, p.menuShadow[1].alpha, 0.0f, p.menuShadow[1].offsetY}});
     }
 
     void SetAnchor(const RectF &anchor)
@@ -813,19 +784,27 @@ class SearchPopup : public msimeui::Popup
 
     SizeF Measure(const SizeF &availableSize) override
     {
-        // Measured at the width it is shown at, so the rows know where their text gets cut.
-        const float width = std::min(std::max(kWidth, anchor_.width), availableSize.width);
+        // .search-popup { width: calc(100% - 16px) } relative to the 200px sidebar-search:
+        // the same 184px width as the search field above it.
+        const float width = std::min(anchor_.width, availableSize.width);
         const SizeF size = msimeui::Popup::Measure({width, availableSize.height});
         return {width, size.height};
     }
 
     void LayoutOverlay(const SizeF &viewportSize) override
     {
-        // As tall as the room below the box, so the list scrolls instead of being flipped above
-        // the box or running off the window.
-        const float below = viewportSize.height - (anchor_.y + anchor_.height + 4.0f) - 8.0f - 8.0f;
-        list_->SetMaxHeight(std::clamp(below, 120.0f, 440.0f));
+        // .search-list { max-height: 320px }, and never taller than the room below the field.
+        const float below = viewportSize.height - (anchor_.y + anchor_.height + 4.0f) - 8.0f;
+        list_->SetMaxHeight(std::clamp(below, 0.0f, 320.0f));
         msimeui::Popup::LayoutOverlay(viewportSize);
+    }
+
+    void RenderChrome(msimeui::DeviceResources &dr) override
+    {
+        // var(--rs-shadow-overlay): three layers, including their negative spread.
+        shadow_.Render(dr, bounds_, cornerRadius(), CurrentPalette().shadowOverlay, 3);
+        FillRounded(dr, bounds_, cornerRadius(), CurrentPalette().bgElevationOverlay);
+        StrokeRounded(dr, bounds_, cornerRadius(), CurrentPalette().borderNeutralFaded, CssBorder());
     }
 
     void Render(msimeui::DeviceResources &dr) override
@@ -845,10 +824,14 @@ class SearchPopup : public msimeui::Popup
     }
 
   private:
-    static constexpr float kWidth = 320.0f;
+    float cornerRadius() const
+    {
+        return 6.0f;
+    }
 
     SearchResultsList *list_ = nullptr;
     RectF anchor_ = {};
+    BoxShadow shadow_;
 };
 
 // Fluent tooltip with the full text of a suggestion that does not fit. It sits in the popup layer
@@ -860,6 +843,7 @@ class SearchToolTip : public msimeui::Visual
     {
         TextStyle style;
         style.size = kFontCaption;
+        style.lineHeight = 1.5f;
         style.wrap = true;
         text_.Set(text, style);
         anchor_ = anchor;
@@ -871,10 +855,11 @@ class SearchToolTip : public msimeui::Visual
 
     SizeF Measure(const SizeF &availableSize) override
     {
-        textWidth_ = std::max(0.0f, std::min(kMaxWidth, availableSize.width) - kPaddingX * 2.0f);
+        const float border = CssBorder();
+        textWidth_ = std::max(0.0f, std::min(kMaxWidth, availableSize.width) - kPaddingX * 2.0f - border * 2.0f);
         const SizeF text = text_.Measure(textWidth_);
         textWidth_ = std::min(textWidth_, std::ceil(text.width));
-        return {textWidth_ + kPaddingX * 2.0f, text.height + kPaddingY * 2.0f};
+        return {textWidth_ + kPaddingX * 2.0f + border * 2.0f, text.height + kPaddingY * 2.0f + border * 2.0f};
     }
 
     void Arrange(const RectF &finalRect) override
@@ -900,9 +885,11 @@ class SearchToolTip : public msimeui::Visual
         if (fade_.IsRunning(now) && window_)
             window_->RequestAnimationFrame();
         PushOpacity(dr, opacity);
+        shadow_.Render(dr, bounds_, 4.0f, p.shadowOverlay, 3);
         FillRounded(dr, bounds_, 4.0f, p.tooltipBg);
         StrokeRounded(dr, bounds_, 4.0f, p.tooltipBorder, CssBorder());
-        text_.Draw(dr, {bounds_.x + kPaddingX, bounds_.y + kPaddingY}, p.tooltipText, textWidth_);
+        const float border = CssBorder();
+        text_.Draw(dr, {bounds_.x + kPaddingX + border, bounds_.y + kPaddingY + border}, p.tooltipText, textWidth_);
         PopOpacity(dr);
     }
 
@@ -930,6 +917,7 @@ class SearchToolTip : public msimeui::Visual
     RectF anchor_ = {};
     float textWidth_ = 0.0f;
     msimeui::Tween fade_{0.0f};
+    BoxShadow shadow_;
 };
 
 class SidebarHeader : public msimeui::Visual
@@ -1111,7 +1099,8 @@ class SidebarSearch : public msimeui::Panel
         if (!scene || !open_ || !tipItem_)
             return;
         const RectF item = tipItem_->GetBounds();
-        tip_->Show(tipItem_->ToolTipText(), {tipItem_->TextX(), item.y, item.width, item.height});
+        // #design-tip: left = anchor(left) - 9px (8px padding + 1px border), top = anchor(bottom) + 4px.
+        tip_->Show(tipItem_->ToolTipText(), {tipItem_->TextX() - 9.0f, item.y, item.width, item.height});
         // Re-added so it lands on top of the flyout.
         scene->RemovePopup(tip_.get(), false);
         scene->AddPopup(tip_);
@@ -1194,7 +1183,7 @@ class SidebarSearch : public msimeui::Panel
         auto column = std::make_shared<Column>(0.0f);
         for (const SettingsIndexEntry &entry : results_)
         {
-            auto item = std::make_shared<SearchResultItem>(entry.title, entry.pageTitle, PageIcon(entry.pageId),
+            auto item = std::make_shared<SearchResultItem>(entry.title, PageIcon(entry.pageId),
                                                            [this, entry]() { Activate(entry); });
             item->SetHighlighted(static_cast<int>(items_.size()) == highlighted_);
             item->SetOnHoverChanged([this](SearchResultItem *hovered, bool entered) { OnItemHover(hovered, entered); });
@@ -1203,10 +1192,11 @@ class SidebarSearch : public msimeui::Panel
         }
         if (results_.empty())
         {
-            TextStyle style;
-            style.size = kFontCaption;
+            TextStyle style = CaptionStyle();
+            style.wrap = false;
             auto empty = std::make_shared<Label>(L"找不到相关设置", style, TextRole::Muted);
-            empty->SetMargin({12.0f, 10.0f, 12.0f, 10.0f});
+            // .search-empty { margin: 6px 8px; }
+            empty->SetMargin({8.0f, 6.0f, 8.0f, 6.0f});
             column->Add(empty);
         }
         auto list = std::make_shared<SearchResultsList>(column);
@@ -1232,7 +1222,10 @@ class SidebarSearch : public msimeui::Panel
                 KillTimer(window_->GetHandle(), kSearchTipTimer);
         });
         if (!wasOpen)
-            popup_->BeginAppearAnimation(140.0, -3.0f, 0.985f);
+        {
+            popup_->SetAppearOrigin(0.0f, 0.0f);
+            popup_->BeginAppearAnimation(140.0, -3.0f, 0.985f, msimeui::Easing{0.1f, 0.9f, 0.2f, 1.0f});
+        }
         open_ = true;
         scene->RelayoutPopups();
         window_->Invalidate();

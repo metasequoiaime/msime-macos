@@ -138,16 +138,23 @@ void Popup::SetTopHighlight(const QUARTZ_COLOR_F &color)
     InvalidateVisual();
 }
 
-void Popup::BeginAppearAnimation(double durationMs, float fromOffsetY, float fromScale)
+void Popup::BeginAppearAnimation(double durationMs, float fromOffsetY, float fromScale, Easing easing)
 {
     appearStartMs_ = NowMs();
     appearDurationMs_ = durationMs;
     appearOffsetY_ = fromOffsetY;
     appearScale_ = fromScale;
+    appearEasing_ = easing;
     if (window_)
     {
         window_->RequestAnimationFrame();
     }
+}
+
+void Popup::SetAppearOrigin(float originX, float originY)
+{
+    appearOriginX_ = originX;
+    appearOriginY_ = originY;
 }
 
 void Popup::RenderChrome(DeviceResources &deviceResources)
@@ -208,7 +215,7 @@ void Popup::Render(DeviceResources &deviceResources)
     if (appearDurationMs_ > 0.0 && window_)
     {
         const double elapsed = window_->GetFrameTime() - appearStartMs_;
-        progress = Easing::EaseOut()(static_cast<float>(std::clamp(elapsed / appearDurationMs_, 0.0, 1.0)));
+        progress = appearEasing_(static_cast<float>(std::clamp(elapsed / appearDurationMs_, 0.0, 1.0)));
         if (elapsed < appearDurationMs_)
         {
             window_->RequestAnimationFrame();
@@ -231,8 +238,8 @@ void Popup::Render(DeviceResources &deviceResources)
         }
         target->GetTransform(&previous);
         const float scale = Lerp(appearScale_, 1.0f, progress);
-        const float centerX = bounds_.x + bounds_.width * 0.5f;
-        const float centerY = bounds_.y + bounds_.height * 0.5f;
+        const float centerX = bounds_.x + bounds_.width * appearOriginX_;
+        const float centerY = bounds_.y + bounds_.height * appearOriginY_;
         target->SetTransform(Quartz::Matrix3x2F::Scale(scale, scale, Quartz::Point2F(centerX, centerY)) *
                              Quartz::Matrix3x2F::Translation(0.0f, appearOffsetY_ * (1.0f - progress)) * previous);
         if (layer_)

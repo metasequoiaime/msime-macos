@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Layout.h"
+#include "msimeui/Animation.h"
 
 #include <functional>
 #include <memory>
@@ -229,8 +230,11 @@ class Popup : public Visual
     // A 1 DIP line just inside the top edge, like `box-shadow: inset 0 1px color`.
     void SetTopHighlight(const QUARTZ_COLOR_F &color);
     // Fades in from transparent while sliding by `fromOffsetY` and scaling up from
-    // `fromScale` about the popup's center. Call right after adding it to the scene.
-    void BeginAppearAnimation(double durationMs, float fromOffsetY, float fromScale);
+    // `fromScale` about the popup's appear origin (center by default). Call right after
+    // adding it to the scene.
+    void BeginAppearAnimation(double durationMs, float fromOffsetY, float fromScale,
+                              Easing easing = Easing::EaseOut());
+    void SetAppearOrigin(float originX, float originY);
 
     SizeF Measure(const SizeF &availableSize) override;
     void Arrange(const RectF &finalRect) override;
@@ -244,7 +248,7 @@ class Popup : public Visual
     void LayoutOverlay(const SizeF &viewportSize) override;
 
   protected:
-    void RenderChrome(DeviceResources &deviceResources);
+    virtual void RenderChrome(DeviceResources &deviceResources);
 
   private:
     std::shared_ptr<Visual> child_;
@@ -265,6 +269,9 @@ class Popup : public Visual
     double appearDurationMs_ = 0.0;
     float appearOffsetY_ = 0.0f;
     float appearScale_ = 1.0f;
+    Easing appearEasing_ = Easing::EaseOut();
+    float appearOriginX_ = 0.5f;
+    float appearOriginY_ = 0.5f;
     msimeui::apple::AppleRef<QuartzLayer> layer_;
     msimeui::apple::AppleRef<QuartzRenderTarget> layerTarget_;
 };

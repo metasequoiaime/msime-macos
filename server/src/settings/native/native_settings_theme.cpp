@@ -9,6 +9,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <sstream>
 
 namespace native_settings
 {
@@ -97,6 +99,7 @@ Palette MakeDesignDark()
     p.bgNeutral = Hex(0x3A3A3A);
     p.bgNeutralFaded = Rgba(255, 255, 255, 0.039f);
     p.bgNeutralHighlighted = Hex(0x424242);
+    p.bgNeutralHighlightedFaded = Rgba(255, 255, 255, 0.05f);
     p.bgDisabled = Hex(0x333333);
     p.bgDisabledFaded = Hex(0x282828);
     p.bgPrimary = Hex(0x2F68DF);
@@ -152,6 +155,7 @@ Palette MakeDesignLight()
     p.bgNeutral = Hex(0xEBEBEB);
     p.bgNeutralFaded = Rgba(0, 0, 0, 0.031f);
     p.bgNeutralHighlighted = Hex(0xE2E2E2);
+    p.bgNeutralHighlightedFaded = Rgba(0, 0, 0, 0.03f);
     p.bgDisabled = Hex(0xEEEEEE);
     p.bgDisabledFaded = Hex(0xF8F8F8);
     p.bgPrimary = Hex(0x1860FA);
@@ -262,7 +266,55 @@ QUARTZ_COLOR_F Over(const QUARTZ_COLOR_F &top, const QUARTZ_COLOR_F &bottom)
 
 bool ParseCssColor(const std::string &text, QUARTZ_COLOR_F &color)
 {
-    std::string value = text;
+    const std::string trimmed = [&] {
+        size_t begin = 0, end = text.size();
+        while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])) != 0)
+            ++begin;
+        while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])) != 0)
+            --end;
+        return text.substr(begin, end - begin);
+    }();
+    if (const size_t open = trimmed.find('('); open != std::string::npos && trimmed.back() == ')')
+    {
+        std::string prefix = trimmed.substr(0, open);
+        for (char &c : prefix)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (prefix != "rgb" && prefix != "rgba")
+            return false;
+        std::string inner = trimmed.substr(open + 1, trimmed.size() - open - 2);
+        std::replace(inner.begin(), inner.end(), ',', ' ');
+        std::replace(inner.begin(), inner.end(), '/', ' ');
+        std::istringstream stream(inner);
+        float channels[3] = {};
+        std::string token;
+        for (int i = 0; i < 3; ++i)
+        {
+            if (!(stream >> token))
+                return false;
+            char *end = nullptr;
+            const double value = std::strtod(token.c_str(), &end);
+            if (end == token.c_str() || *end != '\0' || !std::isfinite(value))
+                return false;
+            channels[i] = static_cast<float>(std::clamp(value, 0.0, 255.0)) / 255.0f;
+        }
+        float alpha = 1.0f;
+        if (stream >> token)
+        {
+            const bool percent = token.back() == '%';
+            if (percent)
+                token.pop_back();
+            char *end = nullptr;
+            const double value = std::strtod(token.c_str(), &end);
+            if (end == token.c_str() || *end != '\0' || !std::isfinite(value))
+                return false;
+            alpha = static_cast<float>(std::clamp(percent ? value / 100.0 : value, 0.0, 1.0));
+        }
+        if (stream >> token)
+            return false;
+        color = {channels[0], channels[1], channels[2], alpha};
+        return true;
+    }
+    std::string value = trimmed;
     value.erase(std::remove_if(value.begin(), value.end(), [](unsigned char c) { return std::isspace(c) != 0; }),
                 value.end());
     if (value.size() < 4 || value[0] != '#')

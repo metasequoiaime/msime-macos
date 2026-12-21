@@ -573,6 +573,10 @@ LRESULT Window::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         {
             return 0;
         }
+        if (wParam == VK_ESCAPE && scene_ && scene_->DismissPopupsOnEscape())
+        {
+            return 0;
+        }
         if (wParam == VK_ESCAPE && focusedVisual_)
         {
             SetFocusedVisual(nullptr);

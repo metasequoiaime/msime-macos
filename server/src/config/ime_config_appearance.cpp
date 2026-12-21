@@ -3,6 +3,9 @@
 #include "config/ime_config_internal.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -175,12 +178,62 @@ bool IsValidCandidateTextColor(const std::string &color)
 {
     if (color.empty() || color == "auto")
         return true;
-    if (color.size() != 7 || color[0] != '#')
-        return false;
-    for (size_t i = 1; i < color.size(); ++i)
+    if (color[0] == '#')
     {
-        const unsigned char ch = static_cast<unsigned char>(color[i]);
-        if (!std::isxdigit(ch))
+        if (color.size() != 7 && color.size() != 9)
+            return false;
+        for (size_t i = 1; i < color.size(); ++i)
+        {
+            const unsigned char ch = static_cast<unsigned char>(color[i]);
+            if (!std::isxdigit(ch))
+                return false;
+        }
+        return true;
+    }
+    std::string lowered = color;
+    for (char &ch : lowered)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const bool rgba = lowered.rfind("rgba(", 0) == 0;
+    const bool rgb = lowered.rfind("rgb(", 0) == 0;
+    if (!rgba && !rgb)
+        return false;
+    const size_t open = color.find('(');
+    if (open == std::string::npos || color.back() != ')')
+        return false;
+    std::string inner = color.substr(open + 1, color.size() - open - 2);
+    for (char &ch : inner)
+    {
+        if (ch == ',' || ch == '/')
+            ch = ' ';
+    }
+    std::istringstream stream(inner);
+    std::vector<std::string> tokens;
+    for (std::string token; stream >> token;)
+        tokens.push_back(std::move(token));
+    if (tokens.size() != 3 && tokens.size() != 4)
+        return false;
+    auto parse = [](std::string token, bool percentAllowed, double &value) {
+        const bool percent = percentAllowed && !token.empty() && token.back() == '%';
+        if (percent)
+            token.pop_back();
+        char *end = nullptr;
+        value = std::strtod(token.c_str(), &end);
+        if (end == token.c_str() || *end != '\0' || !std::isfinite(value))
+            return false;
+        if (percent)
+            value /= 100.0;
+        return true;
+    };
+    for (size_t i = 0; i < 3; ++i)
+    {
+        double value = 0.0;
+        if (!parse(tokens[i], false, value) || value < 0.0 || value > 255.0)
+            return false;
+    }
+    if (tokens.size() == 4)
+    {
+        double alpha = 1.0;
+        if (!parse(tokens[3], true, alpha) || alpha < 0.0 || alpha > 1.0)
             return false;
     }
     return true;

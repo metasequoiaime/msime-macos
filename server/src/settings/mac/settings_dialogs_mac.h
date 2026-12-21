@@ -1,8 +1,8 @@
 #pragma once
 
 // 设置 app 用到的系统对话框（macOS 新增）。参考实现在调用点直接用 IFileOpenDialog / IFileSaveDialog、
-// ChooseColorW、MessageBoxW；这里是它们的 AppKit 对应物（NSOpenPanel / NSSavePanel / NSColorPanel /
-// NSAlert），全部模态运行、只在主线程调用。owner 是设置窗口（msimeui 宿主窗口句柄），可以为空。
+// MessageBoxW；这里是它们的 AppKit 对应物（NSOpenPanel / NSSavePanel / NSAlert），全部模态运行、
+// 只在主线程调用。owner 是设置窗口（msimeui 宿主窗口句柄），可以为空。
 //
 // 设置页面 A、B 两部分共用（见 docs/porting-log.md「settings」）。
 
@@ -27,8 +27,6 @@ std::filesystem::path PromptSaveFile(HWND owner, const std::wstring &title, cons
 // 「选择文件夹」。
 std::filesystem::path PromptFolder(HWND owner, const std::wstring &title);
 
-// 取色（ChooseColorW 的对应物）：模态显示系统颜色面板，关闭面板即确定。返回 0xRRGGBB；用户按 Esc 取消时返回空。
-std::optional<std::uint32_t> ChooseColor(HWND owner, std::uint32_t initial_rgb);
 
 enum class AlertButtons
 {

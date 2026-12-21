@@ -249,6 +249,16 @@ void Scene::ClearPopups(bool notify)
     InvalidateVisual();
 }
 
+bool Scene::DismissPopupsOnEscape()
+{
+    if (popups_.empty())
+    {
+        return false;
+    }
+    ClearPopups(true);
+    return true;
+}
+
 bool Scene::DismissPopupsForClick(const PointF &point, Visual *target)
 {
     if (popups_.empty())

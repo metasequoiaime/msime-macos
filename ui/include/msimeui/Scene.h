@@ -28,6 +28,8 @@ class Scene
     void AddPopup(std::shared_ptr<Visual> popup, std::function<void()> onClose = {});
     void RemovePopup(Visual *popup, bool notify = true);
     void ClearPopups(bool notify = true);
+    // Escape closes an open flyout (search suggestions, color picker, dropdown).
+    bool DismissPopupsOnEscape();
     bool DismissPopupsForClick(const PointF &point, Visual *target);
     void RelayoutPopups();
     void InvalidateMeasure();

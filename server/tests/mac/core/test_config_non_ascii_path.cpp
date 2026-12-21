@@ -206,9 +206,12 @@ TEST_CASE(first_candidate_appearance_round_trips_independently)
     REQUIRE(SetConfiguredCandidateTextColor("#007AFF"));
     REQUIRE(SetConfiguredFirstCandidateTextColor("#FF3300"));
     REQUIRE(!SetConfiguredFirstCandidateTextColor("#FF33"));
+    REQUIRE(!SetConfiguredFirstCandidateTextColor("rgba(999,0,0,1)"));
+    REQUIRE(SetConfiguredCandidateTextColor("rgba(26,26,26,0.5)"));
+    REQUIRE(SetConfiguredFirstCandidateTextColor("#FF3300"));
     REQUIRE(SetConfiguredFirstCandidateBackground(false));
     InitImeConfig();
-    REQUIRE_EQ(GetConfiguredCandidateTextColor(), std::string("#007AFF"));
+    REQUIRE_EQ(GetConfiguredCandidateTextColor(), std::string("rgba(26,26,26,0.5)"));
     REQUIRE_EQ(GetConfiguredFirstCandidateTextColor(), std::string("#FF3300"));
     REQUIRE(!GetConfiguredFirstCandidateBackground());
     REQUIRE(SetConfiguredFirstCandidateTextColor("auto"));

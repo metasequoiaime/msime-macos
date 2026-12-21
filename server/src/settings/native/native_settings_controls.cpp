@@ -3181,9 +3181,11 @@ QUARTZ_COLOR_F Button::FillColor() const
     case ButtonKind::Link:
         return Quartz::ColorF(0, 0.0f);
     case ButtonKind::Soft:
-        if (active_)
-            return p.bgPrimaryFaded;
-        [[fallthrough]];
+        // Reshaped small outline Button: elevation-base with a neutral-highlighted-faded
+        // overlay when hovered or `highlighted` (SetActive).
+        if ((disabled_ || InDisabledSubtree()))
+            return p.bgDisabledFaded;
+        return hot || active_ ? Over(p.bgNeutralHighlightedFaded, p.bgElevationBase) : p.bgElevationBase;
     default:
         // variant outline: elevation-base, with neutral-faded laid over it under the pointer.
         if ((disabled_ || InDisabledSubtree()))
@@ -3204,9 +3206,6 @@ QUARTZ_COLOR_F Button::BorderColor() const
     case ButtonKind::Danger:
         return (disabled_ || InDisabledSubtree()) ? p.borderDisabled : p.borderCriticalFaded;
     case ButtonKind::Soft:
-        if (active_)
-            return p.borderPrimaryFaded;
-        [[fallthrough]];
     default:
         return (disabled_ || InDisabledSubtree()) ? p.borderDisabled : p.borderNeutral;
     }
@@ -3224,7 +3223,7 @@ QUARTZ_COLOR_F Button::TextColor() const
     case ButtonKind::Danger:
         return p.fgCritical;
     case ButtonKind::Soft:
-        return active_ ? p.fgPrimary : p.fgNeutral;
+        return p.fgNeutral;
     case ButtonKind::Link:
         return p.fgPrimary;
     default:

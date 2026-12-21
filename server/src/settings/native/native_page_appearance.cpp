@@ -5,7 +5,7 @@
 #include "msimeui/Fonts.h"
 #include "msimeui/Window.h"
 
-#include "settings/mac/settings_dialogs_mac.h"
+#include "settings/native/native_color_picker.h"
 #include "platform/mac/system_settings.h"
 #include "platform/mac/screen_coords.h"
 
@@ -394,69 +394,6 @@ class FallbackFontEditor
     std::vector<std::wstring> fontList_;
     bool adding_ = false;
     bool rendered_ = false;
-};
-
-// ---------------------------------------------------------------------------------
-// 候选文字颜色: <input type="color"> + 跟随主题.
-// ---------------------------------------------------------------------------------
-class ColorSwatch : public msimeui::Visual
-{
-  public:
-    void SetColor(QUARTZ_COLOR_F color)
-    {
-        color_ = color;
-        InvalidateVisual();
-    }
-    void SetOnClick(std::function<void()> handler)
-    {
-        onClick_ = std::move(handler);
-    }
-    SizeF Measure(const SizeF &) override
-    {
-        return {36.0f, 28.0f};
-    }
-    void Arrange(const RectF &finalRect) override
-    {
-        bounds_ = finalRect;
-    }
-    void Render(msimeui::DeviceResources &dr) override
-    {
-        // border 1px var(--control-border), radius 6; the swatch wrapper pads 4px 2px and
-        // the swatch has Chrome's 1px #777 border.
-        StrokeRounded(dr, bounds_, 6.0f, CurrentPalette().controlBorder, 1.0f);
-        const float b = CssBorder();
-        const RectF swatch = {bounds_.x + b + 2.0f, bounds_.y + b + 4.0f, bounds_.width - 2.0f * (b + 2.0f),
-                              bounds_.height - 2.0f * (b + 4.0f)};
-        FillRect(dr, swatch, color_);
-        StrokeRounded(dr, swatch, 0.0f, Hex(0x777777), 1.0f);
-    }
-    bool OnMouseDown(const POINT &, WPARAM) override
-    {
-        pressed_ = true;
-        return true;
-    }
-    bool OnMouseUp(const POINT &point, WPARAM) override
-    {
-        if (!pressed_)
-            return false;
-        pressed_ = false;
-        if (window_ && HitTest(window_->ClientPixelsToDips(point)) && onClick_)
-        {
-            // A handler may tear down the visual that owns onClick_ while it runs.
-            const auto handler = onClick_;
-            handler();
-        }
-        return true;
-    }
-    HCURSOR GetCursor() const override
-    {
-        return LoadCursor(nullptr, IDC_HAND);
-    }
-
-  private:
-    QUARTZ_COLOR_F color_ = Hex(0xE9E8E8);
-    std::function<void()> onClick_;
-    bool pressed_ = false;
 };
 
 // ---------------------------------------------------------------------------------
@@ -949,35 +886,16 @@ VisualPtr BuildAppearancePage(PageContext &context)
         };
         auto addColorRow = [&](const wchar_t *title, const char *key, const char *fallbackKey,
                                const wchar_t *resetText) {
-            auto swatch = std::make_shared<ColorSwatch>();
-            auto reset = std::make_shared<Button>(resetText, ButtonKind::Soft);
-            auto colorControl = std::make_shared<Row>(10.0f);
-            colorControl->Add(swatch);
-            colorControl->Add(reset);
-            addRow(MakeRow(title, L"", colorControl));
-            swatch->SetOnClick([model, host, key, fallbackKey, effectiveColor]() {
-                QUARTZ_COLOR_F color{};
-                effectiveColor(*model, key, fallbackKey, color);
-                // macOS：ChooseColorW → NSColorPanel（settings/mac/settings_dialogs_mac.h），关闭面板即确定。
-                const std::uint32_t initial = (static_cast<std::uint32_t>(std::lround(color.r * 255.0f)) << 16) |
-                                              (static_cast<std::uint32_t>(std::lround(color.g * 255.0f)) << 8) |
-                                              static_cast<std::uint32_t>(std::lround(color.b * 255.0f));
-                const std::optional<std::uint32_t> picked = settings_mac::ChooseColor(host->Hwnd(), initial);
-                if (!picked)
-                    return;
-                const QUARTZ_COLOR_F chosen = {((*picked >> 16) & 0xFF) / 255.0f, ((*picked >> 8) & 0xFF) / 255.0f,
-                                               (*picked & 0xFF) / 255.0f, 1.0f};
-                model->Update(key, ToCssHex(chosen));
-            });
-            reset->SetOnClick([model, key]() { model->Update(key, "auto"); });
-            context.OnConfig([model, key, fallbackKey, effectiveColor, weakSwatch = std::weak_ptr<ColorSwatch>(swatch),
-                              weakReset = std::weak_ptr<Button>(reset)]() {
+            auto picker = std::make_shared<ColorPickerControl>(resetText);
+            addRow(MakeRow(title, L"", picker));
+            picker->SetOnChange([model, key](const std::string &css) { model->Update(key, css); });
+            picker->SetOnReset([model, key]() { model->Update(key, "auto"); });
+            context.OnConfig([model, key, fallbackKey, effectiveColor,
+                              weakPicker = std::weak_ptr<ColorPickerControl>(picker)]() {
                 QUARTZ_COLOR_F parsed{};
                 const bool automatic = effectiveColor(*model, key, fallbackKey, parsed);
-                if (auto swatch = weakSwatch.lock())
-                    swatch->SetColor(parsed);
-                if (auto reset = weakReset.lock())
-                    reset->SetActive(automatic);
+                if (auto control = weakPicker.lock())
+                    control->SetColor(parsed, automatic);
             });
         };
         addColorRow(L"候选文字颜色", "appearance.cand_text_color", nullptr, L"跟随主题");
