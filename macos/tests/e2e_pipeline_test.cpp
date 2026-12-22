@@ -15,6 +15,7 @@
 
 #include "core/text_service.h"
 #include "imk/key_translation.h"
+#include "imk/kitty_text_rewrite.h"
 #include "config/ime_config.h"
 #include "config/ime_config_internal.h"
 #include "config/paging_helpcode_groups.h"
@@ -192,6 +193,9 @@ bool IsCjk(wchar_t ch)
 
 int RunPipeline(bool checkReload)
 {
+    CHECK(msime::imk::IsKittyBundleIdentifier("net.kovidgoyal.kitty"));
+    CHECK(!msime::imk::IsKittyBundleIdentifier("com.apple.Terminal"));
+    CHECK((msime::imk::BuildKittyDeleteRewriteText(L'。') == std::wstring(L" \x7f\x7f。")));
     if (!std::getenv("METASEQUOIA_IME_CONFIG_DIR") || !std::getenv("METASEQUOIA_IME_DATA_DIR"))
         return 2;
     ImeServiceOptions options;

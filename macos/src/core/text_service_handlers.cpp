@@ -1870,7 +1870,14 @@ bool TextService::_RewritePrecedingCharInPlace(WCHAR expected, WCHAR replacement
         return false;
     }
     const std::wstring before = _client->TextBeforeCaret(1);
-    if (before.size() != 1 || before[0] != expected)
+    if (!before.empty())
+    {
+        if (before.size() != 1 || before[0] != expected)
+        {
+            return false;
+        }
+    }
+    else if (!_client->CanRewriteWithoutDocumentReadback())
     {
         return false;
     }

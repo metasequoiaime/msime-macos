@@ -166,7 +166,7 @@
 - **settings**：`msime_settings`（update_download）不存在时，`macos/` 用临时的 `src/app/update_download_stub.cpp` 满足 update_check 的引用（不下载）。目标出现后自动不用。
 - **voice**：输入法进程链接 `msime_voice`（也经 ipc.cmake 的推迟链接）；`MSIME_VOICE_OVERLAYS` 在本地构建里要关（`d2d1.h` 未就绪），`scripts/build.sh` 传了 `-DMSIME_VOICE_OVERLAYS=OFF`。
 - 菜单（IMK `menu`）与自绘托盘菜单共用同一组入口，依次为悬浮工具栏、输入方案、表情/符号面板、手写识别板、屏幕键盘、语音输入、设置和关于。输入方案包含全拼、双拼、五笔和词库可用或已选中的注音。
-- 差距：成对标点把光标放回两半之间先试 `insertText:@"" replacementRange:{目标,0}`，不行再合成方向键（需要辅助功能授权），都不行就不补右半边的跟进；`ImkTextClient` 的文档读写依赖宿主实现 `attributedSubstringFromRange`（终端类宿主读不到，智能标点退回普通插入）；UpdateInstallerReady 只记日志不弹框；`StopImeService` 后进程退出时 server-core 的静态单例析构顺序可能报 mutex 错（e2e 用 `_Exit` 绕开，IMK 进程正常运行时不触发）；只有一个输入模式 `.Chinese`（英文 / 日文靠输入法内部切换）。
+- 差距：成对标点把光标放回两半之间先试 `insertText:@"" replacementRange:{目标,0}`，不行再合成方向键（需要辅助功能授权），都不行就不补右半边的跟进；`ImkTextClient` 的文档读写依赖宿主实现 `attributedSubstringFromRange`（终端类宿主读不到，智能标点退回普通插入）。`kitty` 的 `insertText:replacementRange:` 会忽略 `replacementRange`，因此对 bundle id `net.kovidgoyal.kitty` 的原地改写走 `insertText` 文本序列：可打印空格 + 两个 DEL(0x7f) + 替换字符，让 pty 侧终端行编辑器先删掉旧字符再补中文标点（`macos/src/imk/kitty_text_rewrite.h`）；不合成键盘事件、不需要辅助功能授权，但在不把 DEL 当退格处理的全屏应用里依赖宿主自身行为；UpdateInstallerReady 只记日志不弹框；`StopImeService` 后进程退出时 server-core 的静态单例析构顺序可能报 mutex 错（e2e 用 `_Exit` 绕开，IMK 进程正常运行时不触发）；只有一个输入模式 `.Chinese`（英文 / 日文靠输入法内部切换）。
 - 命名：前端从参考实现搬来的代码仍用 Win32 风格类型（BOOL、UINT、VK_*、HRESULT），等全仓机械改名；新写的 IMK 层不含这些名字（`KeyCode::kKey*`）。
 
 ## voice

@@ -56,6 +56,11 @@ class TextClient
     }
     // 把光标前 count 个字符换成 replacement，光标留在 replacement 之后。宿主不支持时返回 false。
     virtual bool ReplaceTextBeforeCaret(std::size_t count, const std::wstring &replacement) = 0;
+    // 宿主既不暴露文档读回、又需要走删除再补字方案时返回 true（目前仅 kitty 的替换绕行）。
+    virtual bool CanRewriteWithoutDocumentReadback()
+    {
+        return false;
+    }
     // 光标左右移动 delta 个字符（成对标点把光标放回两半之间）。宿主不支持时返回 false。
     virtual bool MoveCaret(int delta) = 0;
 

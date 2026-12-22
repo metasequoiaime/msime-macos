@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "imk/kitty_text_rewrite.h"
 #include "imk/raw_key_event.h"
 #include "platform/mac/screen_coords.h"
 #include "platform/mac/string_convert.h"
@@ -322,6 +323,18 @@ bool ImkTextClient::ReplaceTextBeforeCaret(std::size_t count, const std::wstring
         return false;
     }
     const std::wstring before = TextBeforeCaret(count);
+    const bool kitty = msime::imk::IsKittyBundleIdentifier(BundleIdentifier());
+    if (kitty && count == 1 && replacement.size() == 1)
+    {
+        const wchar_t replacementChar = replacement[0];
+        if (replacementChar < 0x20 || replacementChar == 0x7f || (before.empty() && selected.location == 0))
+        {
+            return false;
+        }
+        [client_ insertText:ToNSString(msime::imk::BuildKittyDeleteRewriteText(replacementChar))
+            replacementRange:NotFoundRange()];
+        return true;
+    }
     if (before.size() != count)
     {
         return false;
@@ -333,6 +346,11 @@ bool ImkTextClient::ReplaceTextBeforeCaret(std::size_t count, const std::wstring
     }
     [client_ insertText:ToNSString(replacement) replacementRange:NSMakeRange(selected.location - units, units)];
     return true;
+}
+
+bool ImkTextClient::CanRewriteWithoutDocumentReadback()
+{
+    return msime::imk::IsKittyBundleIdentifier(BundleIdentifier());
 }
 
 bool ImkTextClient::DeleteForward()
