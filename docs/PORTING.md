@@ -19,7 +19,7 @@
 | Server 的 worker 线程（任务队列） | 原样保留 |
 | Server 的 UI 线程（Win32 消息循环） | AppKit 主线程（和 IMK 控制器同一个线程） |
 | `PostMessage(hwnd, WM_xxx)` 投递到 UI 线程 | `msime::mac::PostToMainThread(std::function<void()>)`（`dispatch_async` 到主队列） |
-| 设置窗口 MetasequoiaImeSettings.exe | 独立 app `MetasequoiaImeSettings.app`（内嵌在输入法 bundle 里） |
+| 设置窗口 MetasequoiaImeSettings.exe | 独立 app `水杉输入法.app`（内嵌在输入法 bundle 的 `Contents/Helpers` 里，可执行文件仍为 `MetasequoiaImeSettings`） |
 | 表情面板 / 手写板 / 屏幕键盘（独立 exe） | 输入法进程内的非激活 NSPanel，直接通过当前 IMK client 上屏 |
 | Watchdog | 不需要：IMK 进程由系统按需拉起 |
 | Aux pipe（设置进程 → Server 的文本通知） | `CFMessagePort`，名字见 `platform/mac/aux_channel.h` |

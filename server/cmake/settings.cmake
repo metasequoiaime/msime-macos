@@ -91,10 +91,17 @@ endif()
 # Contents/Resources：设置页的图片（assets/settings）、OpenCC 与 cpp-pinyin（导入词库标注拼音用）、
 # msimeui 的分词词表（Cmd+Backspace）、出厂皮肤（皮肤页预览）。
 set(_msime_settings_res $<TARGET_BUNDLE_CONTENT_DIR:MetasequoiaImeSettings>/Resources)
+# Dock / 应用切换器读取本地化的应用名；设置窗口的 Dock 提示必须是「水杉输入法」。
+set(MSIME_SETTINGS_LOCALIZED_NAMES
+    "${MSIME_SERVER_DIR}/src/settings/mac/resources/en.lproj/InfoPlist.strings"
+    "${MSIME_SERVER_DIR}/src/settings/mac/resources/zh_CN.lproj/InfoPlist.strings"
+    "${MSIME_SERVER_DIR}/src/settings/mac/resources/zh-Hans.lproj/InfoPlist.strings")
+set_property(TARGET MetasequoiaImeSettings APPEND PROPERTY LINK_DEPENDS ${MSIME_SETTINGS_LOCALIZED_NAMES})
 add_custom_command(TARGET MetasequoiaImeSettings POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${_msime_settings_res} ${_msime_settings_res}/assets/settings ${_msime_settings_res}/assets/opencc
     COMMAND sips -z 512 512 -s format icns ${MSIME_SERVER_DIR}/assets/settings/msime-settings-icon.png --out ${_msime_settings_res}/msime.icns
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_SERVER_DIR}/assets/settings ${_msime_settings_res}/assets/settings
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_SERVER_DIR}/src/settings/mac/resources ${_msime_settings_res}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_REPO_ROOT}/resources/local-asr-models.json ${_msime_settings_res}/local-asr-models.json
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MSIME_REPO_ROOT}/resources/voice-models ${_msime_settings_res}/voice-models
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_REPO_ROOT}/ui/assets/dict.txt ${_msime_settings_res}/assets

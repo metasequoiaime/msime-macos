@@ -60,6 +60,10 @@ set_property(TARGET MetasequoiaIME APPEND PROPERTY LINK_DEPENDS
     "${MSIME_MACOS_DIR}/resources/en.lproj/InfoPlist.strings"
     "${MSIME_MACOS_DIR}/resources/zh_CN.lproj/InfoPlist.strings"
     "${MSIME_MACOS_DIR}/resources/zh-Hans.lproj/InfoPlist.strings"
+    "${MSIME_REPO_ROOT}/server/src/settings/mac/Info.plist.in"
+    "${MSIME_REPO_ROOT}/server/src/settings/mac/resources/en.lproj/InfoPlist.strings"
+    "${MSIME_REPO_ROOT}/server/src/settings/mac/resources/zh_CN.lproj/InfoPlist.strings"
+    "${MSIME_REPO_ROOT}/server/src/settings/mac/resources/zh-Hans.lproj/InfoPlist.strings"
     "${MSIME_APP_INFO_PLIST}"
     "${MSIME_REPO_ROOT}/resources/default_config/config.default.toml"
     "${MSIME_REPO_ROOT}/engine/radical/decomposition.txt")
@@ -85,8 +89,8 @@ add_custom_command(TARGET MetasequoiaIME POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${_res}/app_data/radical ${_res}/app_data/assets ${_res}/assets/opencc
         ${_res}/skins ${_icons}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${_helpers}
-    COMMAND ${CMAKE_COMMAND} -E rm -rf ${_helpers}/MetasequoiaImeSettings.app
-    COMMAND ${CMAKE_COMMAND} -E copy_directory $<TARGET_BUNDLE_DIR:MetasequoiaImeSettings> ${_helpers}/MetasequoiaImeSettings.app
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${_helpers}/MetasequoiaImeSettings.app ${_helpers}/水杉输入法.app
+    COMMAND ${CMAKE_COMMAND} -E copy_directory $<TARGET_BUNDLE_DIR:MetasequoiaImeSettings> ${_helpers}/水杉输入法.app
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_REPO_ROOT}/ui/assets/dict.txt ${_res}/assets
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MSIME_REPO_ROOT}/server/assets/tables/pinyin.txt
         ${MSIME_REPO_ROOT}/server/assets/tables/helpcode.txt

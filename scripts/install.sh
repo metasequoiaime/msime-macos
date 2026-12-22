@@ -34,6 +34,7 @@ codesign --verify --deep --strict "$stage/new.app"
 if [ -d "$dest" ]; then
     pkill -f "^$dest/Contents/MacOS/msime-macos( |$)" 2>/dev/null || true
     pkill -f "^$dest/Contents/Helpers/MetasequoiaImeSettings.app/Contents/MacOS/MetasequoiaImeSettings( |$)" 2>/dev/null || true
+    pkill -f "^$dest/Contents/Helpers/水杉输入法.app/Contents/MacOS/MetasequoiaImeSettings( |$)" 2>/dev/null || true
     mv "$dest" "$stage/previous"
 fi
 mv "$stage/new.app" "$dest"

@@ -3,8 +3,8 @@
 #include <functional>
 #include <string>
 
-// macOS：设置窗口是独立 app MetasequoiaImeSettings.app（bundle id
-// com.metasequoiaime.MetasequoiaImeSettings，内嵌在输入法 bundle 的 Contents/Applications 下）。
+// macOS：设置窗口是内嵌 app 水杉输入法.app（bundle id
+// com.metasequoiaime.MetasequoiaImeSettings，内嵌在输入法 bundle 的 Contents/Helpers 下）。
 // 已在运行时不再起新进程，而是发分布式通知让它自己处理（参考实现是 PostMessage 给它的窗口）：
 //   com.metasequoiaime.MetasequoiaImeSettings.activate  —— kActivateSettings（WM_APP + 1）
 //   com.metasequoiaime.MetasequoiaImeSettings.about     —— kOpenSettingsAbout（WM_APP + 2）

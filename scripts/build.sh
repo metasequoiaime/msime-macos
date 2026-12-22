@@ -44,7 +44,7 @@ fi
 cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.txt" "$resources/"
 # Seal resources after staging dictionaries. Sign nested code first.
 identity="${SIGN_IDENTITY:--}"
-codesign --force --timestamp=none --sign "$identity" "$app/Contents/Helpers/MetasequoiaImeSettings.app"
+codesign --force --timestamp=none --sign "$identity" "$app/Contents/Helpers/水杉输入法.app"
 codesign --force --timestamp=none --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 echo "built: $app"

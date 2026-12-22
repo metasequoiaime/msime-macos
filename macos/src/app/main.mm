@@ -36,7 +36,7 @@ int main(int argc, const char *argv[])
         {
             NSString *controller = [bundle objectForInfoDictionaryKey:@"InputMethodServerControllerClass"];
             const auto helper = std::filesystem::path(bundle.bundlePath.fileSystemRepresentation) /
-                                "Contents/Helpers/MetasequoiaImeSettings.app";
+                                "Contents/Helpers/水杉输入法.app";
             std::error_code ec;
             if (!dictionaries || !controller || !NSClassFromString(controller) ||
                 !std::filesystem::equivalent(FindSettingsApplicationPath(), helper, ec))

@@ -38,10 +38,16 @@ std::vector<std::string> TrustedApplications()
     if (bundle.empty())
         return paths;
     std::error_code ec;
-    // 设置 app 内嵌在输入法 bundle 的 Contents/Applications 下。
-    const std::filesystem::path embedded = bundle / "Contents" / "Applications" / "MetasequoiaImeSettings.app";
-    if (std::filesystem::exists(embedded, ec))
-        paths.push_back(embedded.string());
+    // 设置 app 内嵌在输入法 bundle 的 Contents/Helpers 下。
+    for (const char *name : {"水杉输入法.app", "MetasequoiaImeSettings.app"})
+    {
+        const std::filesystem::path embedded = bundle / "Contents" / "Helpers" / name;
+        if (std::filesystem::exists(embedded, ec))
+        {
+            paths.push_back(embedded.string());
+            break;
+        }
+    }
     // 反过来，设置 app 往上两级就是输入法 bundle。
     const std::filesystem::path host = bundle.parent_path().parent_path().parent_path();
     if (host.extension() == ".app" && std::filesystem::exists(host, ec))

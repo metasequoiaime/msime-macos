@@ -13,7 +13,8 @@
 
 namespace
 {
-constexpr char kSettingsAppName[] = "MetasequoiaImeSettings.app";
+// 内嵌的 .app 以本地化显示名分发，Dock / 应用切换器直接用 bundle 文件名作为提示。
+constexpr const char *kSettingsAppNames[] = {"水杉输入法.app", "MetasequoiaImeSettings.app"};
 
 struct PanelHandlers
 {
@@ -76,14 +77,20 @@ std::string FindSettingsApplicationPath()
     {
         for (const char *folder : {"Applications", "Helpers", "Resources", "MacOS"})
         {
-            const std::filesystem::path candidate = bundle / "Contents" / folder / kSettingsAppName;
-            if (std::filesystem::exists(candidate, ec))
-                return candidate.string();
+            for (const char *name : kSettingsAppNames)
+            {
+                const std::filesystem::path candidate = bundle / "Contents" / folder / name;
+                if (std::filesystem::exists(candidate, ec))
+                    return candidate.string();
+            }
         }
     }
-    const std::filesystem::path sibling = msime::mac::ExecutableDirectory() / kSettingsAppName;
-    if (std::filesystem::exists(sibling, ec))
-        return sibling.string();
+    for (const char *name : kSettingsAppNames)
+    {
+        const std::filesystem::path sibling = msime::mac::ExecutableDirectory() / name;
+        if (std::filesystem::exists(sibling, ec))
+            return sibling.string();
+    }
     return msime::mac::workspace::ApplicationPathForBundleId(kSettingsBundleId);
 }
 

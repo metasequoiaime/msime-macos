@@ -5,7 +5,7 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 build="$(cd "${BUILD_DIR:-$repo/build-release}" && pwd)"
 app="${APP_DIR:-$build/app}/msime-macos.app"
 ime="$app/Contents/MacOS/msime-macos"
-settings="$app/Contents/Helpers/MetasequoiaImeSettings.app/Contents/MacOS/MetasequoiaImeSettings"
+settings="$app/Contents/Helpers/水杉输入法.app/Contents/MacOS/MetasequoiaImeSettings"
 panels="$build/server/msime_panels_snapshot.app/Contents/MacOS/msime_panels_snapshot"
 for file in "$ime" "$settings" "$panels" "$build/bin/msime_window_smoke"; do
     [ -x "$file" ] || { echo "Missing $file. Run BUILD_TESTS=1 BUNDLE_DICTIONARIES=1 scripts/build.sh" >&2; exit 1; }
@@ -14,7 +14,7 @@ for file in "$ime" "$settings" "$panels" "$build/bin/msime_window_smoke"; do
         exit 1
     fi
 done
-plutil -lint "$app/Contents/Info.plist" "$app/Contents/Helpers/MetasequoiaImeSettings.app/Contents/Info.plist"
+plutil -lint "$app/Contents/Info.plist" "$app/Contents/Helpers/水杉输入法.app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
 /usr/bin/python3 -I - "$app" <<'PY'
 from pathlib import Path
@@ -69,6 +69,14 @@ assert modes[info['CFBundleIdentifier'] + '.English']['tsInputModeIsVisibleKey']
 assert modes[info['CFBundleIdentifier'] + '.Chinese']['tsInputModeIsVisibleKey'] is True
 assert (contents / 'Resources' / 'Logo.tiff').is_file()
 assert_tiff_dpi(contents / 'Resources' / 'Logo.tiff')
+settings = contents / 'Helpers' / '水杉输入法.app'
+settings_info = plistlib.loads((settings / 'Contents' / 'Info.plist').read_bytes())
+assert settings_info['CFBundleDisplayName'] == '水杉输入法', settings_info.get('CFBundleDisplayName')
+assert settings_info['CFBundleName'] == '水杉输入法', settings_info.get('CFBundleName')
+assert settings_info.get('LSHasLocalizedDisplayName') is True
+for lang in ('en', 'zh_CN', 'zh-Hans'):
+    strings = settings / 'Contents' / 'Resources' / f'{lang}.lproj' / 'InfoPlist.strings'
+    assert strings.is_file() and '水杉输入法' in strings.read_text(encoding='utf-8'), strings
 PY
 for file in "$ime" "$settings" "$(dirname "$app")/msime-input-source"; do
     [ "$(lipo -archs "$file")" = arm64 ] || { echo "Expected arm64 only in $file" >&2; exit 1; }

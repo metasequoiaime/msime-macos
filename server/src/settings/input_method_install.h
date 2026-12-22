@@ -5,7 +5,7 @@
 // macOS：把输入法注册给系统并启用它的输入源（TISRegisterInputSource + TISEnableInputSource，
 // bundle id com.metasequoiaime.inputmethod.MetasequoiaIME），对应参考实现把 TSF profile 写进当前用户
 // 键盘列表（InstallLayoutOrTip）。安装脚本以当前用户身份运行
-// MetasequoiaImeSettings.app/Contents/MacOS/MetasequoiaImeSettings --register-profile 来做这一步。
+// 水杉输入法.app/Contents/MacOS/MetasequoiaImeSettings --register-profile 来做这一步。
 // 只能在主线程调用（HIToolbox）。
 
 namespace input_method_install
