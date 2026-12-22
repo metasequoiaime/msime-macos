@@ -24,6 +24,8 @@ constexpr UINT kHideDelayMs = 1500;
 constexpr int kCaretGapDip = 6;
 constexpr int kCaretLineHeightDip = 24;
 constexpr int kFontSizeDip = 20;
+// 与设计稿 `.caret-badge { border-radius: 7px }` 对齐。
+constexpr float kCaretBadgeCornerRadiusDip = 7.0f;
 
 struct PaletteCache
 {
@@ -233,11 +235,18 @@ void Paint(HWND hwnd)
         return;
 
     target->BeginDraw();
-    const QUARTZ_RECT_F full{0.0f, 0.0f, static_cast<float>(rc.right), static_cast<float>(rc.bottom)};
-    target->FillRectangle(&full, background.Get());
-    // FrameRect：内侧 1 像素的边框。
-    const QUARTZ_RECT_F frame{0.5f, 0.5f, static_cast<float>(rc.right) - 0.5f, static_cast<float>(rc.bottom) - 0.5f};
-    target->DrawRectangle(&frame, border.Get(), 1.0f);
+    target->Clear(Quartz::ColorF(0, 0.0f));
+    const float width = static_cast<float>(rc.right);
+    const float height = static_cast<float>(rc.bottom);
+    const QUARTZ_RECT_F full{0.0f, 0.0f, width, height};
+    target->FillRoundedRectangle(Quartz::RoundedRect(full, kCaretBadgeCornerRadiusDip, kCaretBadgeCornerRadiusDip),
+                                 background.Get());
+    // FrameRect：内侧 1 像素的边框，同样跟随 7 点外圆角。
+    constexpr float kBorderInset = 0.5f;
+    const QUARTZ_RECT_F frame{kBorderInset, kBorderInset, (std::max)(width - kBorderInset, kBorderInset),
+                              (std::max)(height - kBorderInset, kBorderInset)};
+    const float borderRadius = (std::max)(kCaretBadgeCornerRadiusDip - kBorderInset, 0.0f);
+    target->DrawRoundedRectangle(Quartz::RoundedRect(frame, borderRadius, borderRadius), border.Get(), 1.0f);
 
     const FanyImeUi::CaretStateBadge &badge = g_state.badge;
     if (badge.HasModeSlot())
