@@ -89,7 +89,54 @@ class CssButton : public msimeui::Visual
     std::function<void()> onClick_;
 };
 
-// A paragraph with inline links (`<a class="help-link">` inside a <p>).
+// `.doc-icon-tile`: 32px rounded square with a muted 16px icon.
+class DocIconTile : public msimeui::Visual
+{
+  public:
+    enum class Surface
+    {
+        Card,          // directly on an elevation-base card
+        Resource,      // on a `.doc-resource` neutral-faded fill
+        ResourceHover, // on the same card while hovered (background-neutral)
+        Note,          // on a neutral-faded note card over the page
+    };
+
+    DocIconTile(std::string icon, float size = 32.0f, float iconSize = 16.0f, float radius = 8.0f,
+                Surface surface = Surface::Card);
+    void SetSurface(Surface surface);
+
+    SizeF Measure(const SizeF &availableSize) override;
+    void Arrange(const RectF &finalRect) override;
+    void Render(msimeui::DeviceResources &dr) override;
+
+  private:
+    std::string icon_;
+    float size_ = 32.0f;
+    float iconSize_ = 16.0f;
+    float radius_ = 8.0f;
+    Surface surface_ = Surface::Card;
+};
+
+// A padded document row (`.doc-row`, `.doc-link-row`, `.feedback-row`): optional 1px divider on
+// top, CSS padding, a minimum height, and its content vertically centered.
+class PaddedRow : public msimeui::Panel
+{
+  public:
+    PaddedRow(VisualPtr content, Thickness padding, float minHeight, bool topBorder);
+
+    SizeF Measure(const SizeF &availableSize) override;
+    void Arrange(const RectF &finalRect) override;
+    void Render(msimeui::DeviceResources &dr) override;
+
+  private:
+    VisualPtr content_;
+    Thickness padding_;
+    float minHeight_ = 0.0f;
+    bool topBorder_ = false;
+    SizeF contentSize_ = {};
+};
+
+// A paragraph with inline links (`<a class="help-link">` inside a <p>) and `<code>` runs.
 class RichParagraph : public msimeui::Visual
 {
   public:
@@ -97,6 +144,7 @@ class RichParagraph : public msimeui::Visual
     {
         std::wstring text;
         std::string url; // empty for plain text
+        bool code = false;
     };
 
     RichParagraph(std::vector<Run> runs, TextStyle style, std::function<QUARTZ_COLOR_F()> color,
@@ -112,6 +160,7 @@ class RichParagraph : public msimeui::Visual
     HCURSOR GetCursor() const override;
 
   private:
+    CoreTextLayout *Layout(float maxWidth);
     int LinkAt(const POINT &point);
 
     struct Range
@@ -120,8 +169,17 @@ class RichParagraph : public msimeui::Visual
         UINT32 length = 0;
         std::string url;
     };
-    TextLayout layout_;
+    struct CodeRange
+    {
+        UINT32 start = 0;
+        UINT32 length = 0;
+    };
+    std::wstring text_;
+    TextStyle style_;
     std::vector<Range> links_;
+    std::vector<CodeRange> codes_;
+    float width_ = -1.0f;
+    msimeui::apple::AppleRef<CoreTextLayout> layout_;
     std::function<QUARTZ_COLOR_F()> color_;
     std::function<void(const std::string &)> onLink_;
     int hovered_ = -1;

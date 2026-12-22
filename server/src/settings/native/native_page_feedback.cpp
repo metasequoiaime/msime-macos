@@ -1,52 +1,80 @@
 #include "settings/native/native_page_help_widgets.h"
+#include "settings/native/native_settings_icons.h"
 
 #include "msimeui/DeviceResources.h"
 #include "msimeui/Window.h"
 
-// partials/feedback-settings.html + modules/feedback-settings.ts; styles in
-// styles/modules/document-settings.css (.document-hero, .feedback-*, .document-note).
+// 设计稿：一个 hero 卡片、一个渠道列表卡片（GitHub / QQ / Telegram）和一条提示卡片。
 namespace native_settings
 {
 namespace
 {
+enum class FeedbackBrand
+{
+    GitHub,
+    QQ,
+    Telegram,
+};
 
-// `.feedback-icon`: 38px accent-soft tile with a two-letter Consolas label.
-class FeedbackIcon : public msimeui::Visual
+// `.feedback-brand`: 42px tile, 1px neutral-faded border, 10px radius, colored brand mark.
+class FeedbackBrandIcon : public msimeui::Visual
 {
   public:
-    explicit FeedbackIcon(std::wstring text) : text_(std::move(text))
+    explicit FeedbackBrandIcon(FeedbackBrand brand) : brand_(brand)
     {
     }
+
     SizeF Measure(const SizeF &) override
     {
-        return {38.0f, 38.0f};
+        return {42.0f, 42.0f};
     }
+
     void Arrange(const RectF &finalRect) override
     {
         bounds_ = finalRect;
     }
+
     void Render(msimeui::DeviceResources &dr) override
     {
         const Palette &p = CurrentPalette();
-        FillRounded(dr, bounds_, 8.0f, p.accentSoft);
-        DrawTextInRect(dr, text_, MonoStyle(12.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD), bounds_, p.accentStrong, true);
+        FillRounded(dr, bounds_, 10.0f, Over(p.bgNeutralFaded, p.bgElevationBase));
+        StrokeRounded(dr, bounds_, 10.0f, p.borderNeutralFaded, CssBorder());
+        if (brand_ == FeedbackBrand::QQ)
+        {
+            static const std::string logo = LoadAssetSvg(L"qq-logo.svg");
+            constexpr float kHeight = 27.0f;
+            constexpr float kWidth = kHeight * 120.99969f / 143.88988f;
+            const RectF box = {bounds_.x + (bounds_.width - kWidth) * 0.5f,
+                               bounds_.y + (bounds_.height - kHeight) * 0.5f, kWidth, kHeight};
+            DrawSvg(dr, logo, box);
+            return;
+        }
+        constexpr float kIcon = 22.0f;
+        const RectF box = {bounds_.x + (bounds_.width - kIcon) * 0.5f,
+                           bounds_.y + (bounds_.height - kIcon) * 0.5f, kIcon, kIcon};
+        if (brand_ == FeedbackBrand::GitHub)
+            DrawIcon(dr, icons::kGithub, box, p.fgNeutral);
+        else
+            DrawIcon(dr, icons::kTelegram, box, Rgba(0x22, 0x9E, 0xD9));
     }
 
   private:
-    std::wstring text_;
+    FeedbackBrand brand_;
 };
 
-// The channel detail: caption-1 in the mono font, single line with ellipsis.
+// Channel detail: caption-1 in the monospace font, single line with ellipsis.
 class MonoLine : public msimeui::Visual
 {
   public:
     MonoLine(std::wstring text, std::function<void()> onClick) : onClick_(std::move(onClick))
     {
-        layout_.Set(std::move(text), MonoStyle(11.5f));
+        TextStyle style = MonoStyle(kFontCaption);
+        style.lineHeight = kLineHeightCaption;
+        layout_.Set(std::move(text), style);
     }
     SizeF Measure(const SizeF &availableSize) override
     {
-        return {availableSize.width, LineHeight(MonoStyle(11.5f))};
+        return {availableSize.width, 16.0f};
     }
     void Arrange(const RectF &finalRect) override
     {
@@ -72,10 +100,13 @@ class MonoLine : public msimeui::Visual
                 layout->SetTrimming(&trimming, sign);
                 sign->Release();
             }
+            trimming_ = true;
         }
         QuartzRenderTarget *target = dr.GetRenderTarget();
+        if (!target)
+            return;
         target->PushAxisAlignedClip(ToD2D(bounds_), QUARTZ_ANTIALIAS_MODE_ALIASED);
-        layout_.Draw(dr, {bounds_.x, bounds_.y}, hot ? p.accentStrong : p.textMuted, bounds_.width);
+        layout_.Draw(dr, {bounds_.x, bounds_.y}, hot ? p.fgNeutral : p.fgNeutralFaded, bounds_.width);
         target->PopAxisAlignedClip();
     }
     bool OnMouseDown(const POINT &point, WPARAM) override
@@ -126,48 +157,6 @@ CssButton::Style FeedbackActionStyle()
     style.compact = true;
     return style;
 }
-
-// The closing note card: caption-1 bold label, then the faded caption wrapping beside it (gap 16px).
-class DocumentNote : public msimeui::Panel
-{
-  public:
-    DocumentNote(std::wstring title, std::wstring text)
-    {
-        TextStyle titleStyle = CaptionStyle();
-        titleStyle.weight = CORETEXT_FONT_WEIGHT_BOLD;
-        title_ = MakeLabel(std::move(title), titleStyle, TextRole::Primary);
-        TextStyle textStyle = CaptionStyle();
-        textStyle.wrap = true;
-        text_ = MakeLabel(std::move(text), textStyle, TextRole::Muted);
-        AddChild(title_);
-        AddChild(text_);
-    }
-    SizeF Measure(const SizeF &availableSize) override
-    {
-        titleSize_ = title_->MeasureInLayout(availableSize);
-        textSize_ = text_->MeasureInLayout(
-            {std::max(availableSize.width - titleSize_.width - 16.0f, 0.0f), availableSize.height});
-        return {availableSize.width, std::max(titleSize_.height, textSize_.height)};
-    }
-    void Arrange(const RectF &finalRect) override
-    {
-        bounds_ = finalRect;
-        title_->ArrangeInLayout({finalRect.x, finalRect.y, titleSize_.width, titleSize_.height});
-        text_->ArrangeInLayout({finalRect.x + titleSize_.width + 16.0f, finalRect.y,
-                                std::max(finalRect.width - titleSize_.width - 16.0f, 0.0f), textSize_.height});
-    }
-    void Render(msimeui::DeviceResources &dr) override
-    {
-        title_->Render(dr);
-        text_->Render(dr);
-    }
-
-  private:
-    std::shared_ptr<Label> title_;
-    std::shared_ptr<Label> text_;
-    SizeF titleSize_ = {};
-    SizeF textSize_ = {};
-};
 } // namespace
 
 VisualPtr BuildFeedbackPage(PageContext &context)
@@ -177,14 +166,18 @@ VisualPtr BuildFeedbackPage(PageContext &context)
     SettingsModel *model = &context.model;
     const auto openUrl = [model](const std::string &url) { model->Post("openExternalUrl", Json(url)); };
 
-    auto hero = std::make_shared<PaddedSection>(
-        MakeDocumentHero(L"反馈与交流", L"告诉我们你的想法", L"遇到问题或有功能建议时，可以通过以下渠道提交和交流。"),
-        Thickness{24.0f, 20.0f, 24.0f, 20.0f});
-    page.AddRaw(hero);
+    {
+        auto hero = std::make_shared<PaddedSection>(
+            MakeDocumentHero(L"反馈与交流", L"告诉我们你的想法",
+                             L"遇到问题或有功能建议时，可以通过以下渠道提交和交流。"),
+            Thickness{24.0f, 20.0f, 24.0f, 20.0f});
+        hero->SetClipToRounded(true);
+        page.AddRaw(hero, kPageGap);
+    }
 
     struct Channel
     {
-        const wchar_t *icon;
+        FeedbackBrand brand;
         const wchar_t *title;
         const wchar_t *text;
         const wchar_t *detail;
@@ -193,23 +186,23 @@ VisualPtr BuildFeedbackPage(PageContext &context)
         const char *copy;
     };
     const Channel channels[] = {
-        {L"GH", L"GitHub Issues", L"适合提交可复现的问题、功能建议和开发讨论。",
+        {FeedbackBrand::GitHub, L"GitHub Issues", L"适合提交可复现的问题、功能建议和开发讨论。",
          L"github.com/metasequoiaime/MSIME-Windows/issues", "https://github.com/metasequoiaime/MSIME-Windows/issues",
          L"查看 Issues", nullptr},
-        {L"QQ", L"QQ 交流群", L"适合中文用户进行日常交流、测试反馈和使用讨论。", L"群号：829919142", nullptr,
+        {FeedbackBrand::QQ, L"QQ 交流群", L"适合中文用户进行日常交流、测试反馈和使用讨论。", L"群号：829919142", nullptr,
          L"复制群号", "829919142"},
-        {L"TG", L"Telegram 群组", L"面向国际用户和开发者的即时讨论频道。", L"t.me/msimegroup",
+        {FeedbackBrand::Telegram, L"Telegram 群组", L"面向国际用户和开发者的即时讨论频道。", L"t.me/msimegroup",
          "https://t.me/msimegroup", L"打开群组", nullptr},
     };
-    for (const Channel &channel : channels)
+    auto rows = std::make_shared<Column>(0.0f);
+    for (size_t i = 0; i < std::size(channels); ++i)
     {
-        // <View gap={2}>: body-2 semibold title, caption-1 text, caption-1 mono detail.
-        auto body = std::make_shared<Column>(8.0f);
-        TextStyle titleStyle = DocStyle(13.0f, CORETEXT_FONT_WEIGHT_SEMI_BOLD);
-        body->Add(MakeLabel(channel.title, titleStyle, TextRole::Primary));
-        TextStyle textStyle = CaptionStyle();
-        textStyle.wrap = true;
-        body->Add(MakeLabel(channel.text, textStyle, TextRole::Muted));
+        const Channel &channel = channels[i];
+        auto body = std::make_shared<Column>(2.0f);
+        auto title = MakeLabel(channel.title, DocStyle(kFontBody, kWeightMedium, kLineHeightBody), TextRole::Primary);
+        IndexSettingTitle(title, title->GetText(), channel.text);
+        body->Add(title);
+        body->Add(MakeLabel(channel.text, DocStyle(kFontBody, kWeightRegular, 1.6f, true), TextRole::Muted));
         std::function<void()> linkClick;
         if (channel.url)
         {
@@ -243,16 +236,34 @@ VisualPtr BuildFeedbackPage(PageContext &context)
             action->SetOnClick(linkClick);
         }
 
-        auto row = std::make_shared<Row>(18.0f);
+        auto row = std::make_shared<Row>(16.0f);
         row->SetAlign(Row::Align::Center);
-        row->Add(std::make_shared<FeedbackIcon>(channel.icon));
+        row->Add(std::make_shared<FeedbackBrandIcon>(channel.brand));
         row->Add(body, 1.0f);
         row->Add(action);
-        page.AddSection(row);
+        rows->Add(std::make_shared<PaddedRow>(row, Thickness{20.0f, 14.0f, 20.0f, 14.0f}, 0.0f, i > 0));
     }
+    auto channelsCard = std::make_shared<PaddedSection>(rows, Thickness{0.0f, 0.0f, 0.0f, 0.0f});
+    channelsCard->SetClipToRounded(true);
+    page.AddRaw(channelsCard, kPageGap);
 
-    page.AddSection(std::make_shared<DocumentNote>(
-        L"提交问题时建议附上", L"系统版本、输入方案、复现步骤、相关截图，以及 Debug 输出中的关键日志。"));
+    {
+        auto body = std::make_shared<Column>(2.0f);
+        body->Add(MakeLabel(L"提交问题时建议附上", DocStyle(kFontBody, kWeightMedium, kLineHeightBody), TextRole::Primary));
+        body->Add(MakeLabel(L"系统版本、输入方案、复现步骤、相关截图，以及 Debug 输出中的关键日志。",
+                            DocStyle(kFontBody, kWeightRegular, 1.6f, true), TextRole::Muted));
+        auto row = std::make_shared<Row>(12.0f);
+        row->SetAlign(Row::Align::Start);
+        row->Add(std::make_shared<DocIconTile>(std::string(icons::kInfo), 32.0f, 16.0f, 8.0f,
+                                               DocIconTile::Surface::Note));
+        row->Add(body, 1.0f);
+        auto note = std::make_shared<PaddedSection>(
+            std::make_shared<PaddedRow>(row, Thickness{16.0f, 14.0f, 16.0f, 14.0f}, 0.0f, false),
+            Thickness{0.0f, 0.0f, 0.0f, 0.0f});
+        note->SetNeutralCard(true);
+        note->SetClipToRounded(true);
+        page.AddRaw(note, kPageGap);
+    }
     return page.Build();
 }
 } // namespace native_settings

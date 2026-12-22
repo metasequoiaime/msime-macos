@@ -377,13 +377,6 @@ VisualPtr BuildAdvancedPage(PageContext &context)
     page.AddSection(MakeRow(L"启动动画",
                             L"打开设置窗口时先在窗口中央显示齿轮图标，再淡入主界面。关闭后只短暂显示纯色背景。",
                             BindToggle(context, "appearance.settings_launch_animation")));
-    page.AddSection(
-        MakeRow(L"输入法诊断日志",
-                L"排查输入法"
-                L"通信和输入延迟时开启。记录慢请求阶段、候选窗、悬浮工具栏、菜单、焦点会话和通信状态，不记录按键、输入"
-                L"内容或候选文本。日志写到数据目录的 logs 文件夹，文件名带生成时间，例如 "
-                L"水杉IME诊断日志-server-20261029-153012.log。",
-                BindToggle(context, "general.diagnostic_log")));
     {
         auto openLogs = std::make_shared<Button>(L"打开日志目录", ButtonKind::Secondary);
         openLogs->SetOnClick([model]() { model->Post("openLogDirectory"); });

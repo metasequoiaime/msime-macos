@@ -1,4 +1,5 @@
 #include "settings/native/native_page_help_widgets.h"
+#include "settings/native/native_settings_icons.h"
 
 #include "msime_version.h"
 #include "settings/native/native_settings_update_download.h"
@@ -11,6 +12,7 @@
 #include "utils/http_client.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <regex>
@@ -89,77 +91,124 @@ std::string HttpGet(const std::string &url)
     return response.ok() ? response.body : std::string();
 }
 
-// `.about-link-row`: min-height 66px with a hairline under every row but the last.
-class AboutRow : public msimeui::Panel
+// `.doc-mark`: 52px tile with a 42px logo.
+class AboutMark : public msimeui::Visual
 {
-    static constexpr float kRowPaddingY = 12.0f;
-
   public:
-    AboutRow(VisualPtr left, VisualPtr right, bool last) : left_(std::move(left)), right_(std::move(right)), last_(last)
+    SizeF Measure(const SizeF &) override
     {
-        AddChild(left_);
-        if (right_)
-            AddChild(right_);
+        return {52.0f, 52.0f};
+    }
+    void Arrange(const RectF &finalRect) override
+    {
+        bounds_ = finalRect;
+    }
+    void Render(msimeui::DeviceResources &dr) override
+    {
+        const Palette &p = CurrentPalette();
+        FillRounded(dr, bounds_, 12.0f, Over(p.bgNeutralFaded, p.bgElevationBase));
+        StrokeRounded(dr, bounds_, 12.0f, p.borderNeutralFaded, 1.0f);
+        DrawSvg(dr, std::string(icons::kLogo), {bounds_.x + 5.0f, bounds_.y + 5.0f, 42.0f, 42.0f});
+    }
+};
+
+// `.doc-chip`: 22px tall, 8px side padding, 6px radius, caption-1 neutral-faded.
+class DocChip : public msimeui::Visual
+{
+  public:
+    explicit DocChip(std::wstring text) : text_(std::move(text)), style_(DocStyle(kFontCaption))
+    {
+        width_ = std::ceil(MeasureTextWidth(text_, style_)) + 16.0f;
+    }
+    SizeF Measure(const SizeF &) override
+    {
+        return {width_, 22.0f};
+    }
+    void Arrange(const RectF &finalRect) override
+    {
+        bounds_ = finalRect;
+    }
+    void Render(msimeui::DeviceResources &dr) override
+    {
+        const Palette &p = CurrentPalette();
+        FillRounded(dr, bounds_, 6.0f, Over(p.bgNeutralFaded, p.bgElevationBase));
+        DrawTextInRect(dr, text_, style_, {bounds_.x + 8.0f, bounds_.y, bounds_.width - 16.0f, bounds_.height},
+                       p.fgNeutralFaded, true);
     }
 
-    void SetOnClick(std::function<void()> handler, std::shared_ptr<Label> title)
+  private:
+    std::wstring text_;
+    TextStyle style_;
+    float width_ = 0.0f;
+};
+
+// `.doc-link-row`: icon tile, title (+ detail), external-link arrow; hover fill, whole row clickable.
+class DocLinkRow : public msimeui::Panel
+{
+  public:
+    DocLinkRow(std::string icon, std::wstring title, std::wstring detail, bool topBorder, std::function<void()> onClick)
+        : topBorder_(topBorder), onClick_(std::move(onClick)), detailText_(std::move(detail))
     {
-        onClick_ = std::move(handler);
-        title_ = std::move(title);
+        tile_ = std::make_shared<DocIconTile>(std::move(icon));
+        title_ = MakeLabel(std::move(title), DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary);
+        IndexSettingTitle(title_, title_->GetText(), detailText_);
+        AddChild(tile_);
+        AddChild(title_);
+        if (!detailText_.empty())
+        {
+            detail_ = MakeLabel(detailText_, DocStyle(kFontCaption), TextRole::Muted);
+            AddChild(detail_);
+        }
     }
 
     SizeF Measure(const SizeF &availableSize) override
     {
-        rightSize_ = right_ ? right_->MeasureInLayout(availableSize) : SizeF{};
-        leftSize_ = left_->MeasureInLayout(
-            {std::max(availableSize.width - (right_ ? rightSize_.width + 20.0f : 0.0f), 0.0f), availableSize.height});
-        const float border = last_ ? 0.0f : CssBorder();
-        const float content = std::max(leftSize_.height, rightSize_.height) + kRowPaddingY * 2.0f;
-        return {availableSize.width, std::max(66.0f, content + border)};
+        const float innerWidth = std::max(availableSize.width - 20.0f * 2.0f, 0.0f);
+        bodyWidth_ = std::max(innerWidth - 32.0f - 16.0f - 14.0f * 2.0f, 0.0f);
+        tile_->MeasureInLayout({32.0f, availableSize.height});
+        titleSize_ = title_->MeasureInLayout({bodyWidth_, availableSize.height});
+        detailSize_ = detail_ ? detail_->MeasureInLayout({bodyWidth_, availableSize.height}) : SizeF{};
+        bodyHeight_ = titleSize_.height + (detail_ ? 2.0f + detailSize_.height : 0.0f);
+        contentHeight_ = std::max(32.0f, bodyHeight_);
+        const float border = topBorder_ ? CssBorder() : 0.0f;
+        return {availableSize.width, std::max(54.0f, contentHeight_ + 22.0f) + border};
     }
 
     void Arrange(const RectF &finalRect) override
     {
         bounds_ = finalRect;
-        const float border = last_ ? 0.0f : CssBorder();
-        const float height = finalRect.height - border;
-        left_->ArrangeInLayout(
-            {finalRect.x, finalRect.y + (height - leftSize_.height) * 0.5f, leftSize_.width, leftSize_.height});
-        if (right_)
-            right_->ArrangeInLayout({finalRect.x + finalRect.width - rightSize_.width,
-                                     finalRect.y + (height - rightSize_.height) * 0.5f, rightSize_.width,
-                                     rightSize_.height});
+        const float border = topBorder_ ? CssBorder() : 0.0f;
+        const float innerWidth = std::max(finalRect.width - 40.0f, 0.0f);
+        const float innerHeight = std::max(finalRect.height - border - 22.0f, 0.0f);
+        const float contentY = finalRect.y + border + 11.0f + std::max((innerHeight - contentHeight_) * 0.5f, 0.0f);
+        const float contentX = finalRect.x + 20.0f;
+        const float bodyY = contentY + std::max((contentHeight_ - bodyHeight_) * 0.5f, 0.0f);
+        tile_->ArrangeInLayout({contentX, contentY + (contentHeight_ - 32.0f) * 0.5f, 32.0f, 32.0f});
+        title_->ArrangeInLayout({contentX + 32.0f + 14.0f, bodyY, bodyWidth_, titleSize_.height});
+        if (detail_)
+            detail_->ArrangeInLayout(
+                {contentX + 32.0f + 14.0f, bodyY + titleSize_.height + 2.0f, bodyWidth_, detailSize_.height});
+        arrowRect_ = {contentX + innerWidth - 16.0f, contentY + (contentHeight_ - 16.0f) * 0.5f, 16.0f, 16.0f};
     }
 
     void Render(msimeui::DeviceResources &dr) override
     {
-        if (title_)
-        {
-            const QUARTZ_COLOR_F color = hovered_ ? CurrentPalette().accentStrong : CurrentPalette().text;
-            if (!titleColorSet_ || color.r != titleColor_.r || color.g != titleColor_.g || color.b != titleColor_.b ||
-                color.a != titleColor_.a)
-            {
-                titleColor_ = color;
-                titleColorSet_ = true;
-                title_->SetColor(color);
-            }
-        }
-        left_->Render(dr);
-        if (right_)
-            right_->Render(dr);
-        if (!last_)
-        {
-            const float border = CssBorder();
-            FillRect(dr, {bounds_.x, bounds_.y + bounds_.height - border, bounds_.width, border},
-                     CurrentPalette().border);
-        }
+        const Palette &p = CurrentPalette();
+        if (hovered_)
+            FillRect(dr, {bounds_.x, bounds_.y, bounds_.width, bounds_.height},
+                     Over(p.bgNeutralFaded, p.bgElevationBase));
+        if (topBorder_)
+            FillRect(dr, {bounds_.x, bounds_.y, bounds_.width, CssBorder()}, p.borderDivider);
+        tile_->Render(dr);
+        title_->Render(dr);
+        if (detail_)
+            detail_->Render(dr);
+        DrawIcon(dr, icons::kArrowUpRight, arrowRect_, hovered_ ? p.fgNeutral : p.fgNeutralFaded);
     }
 
     msimeui::Visual *FindVisualAt(const PointF &point) override
     {
-        if (onClick_)
-            return HitTest(point) ? this : nullptr;
-        return msimeui::Panel::FindVisualAt(point);
+        return HitTest(point) ? this : nullptr;
     }
 
     bool OnMouseDown(const POINT &point, WPARAM) override
@@ -175,7 +224,6 @@ class AboutRow : public msimeui::Panel
         pressed_ = false;
         if (window_ && HitTest(window_->ClientPixelsToDips(point)) && onClick_)
         {
-            // A handler that closes the dialog destroys this row and onClick_ mid-call.
             const auto handler = onClick_;
             handler();
         }
@@ -201,43 +249,20 @@ class AboutRow : public msimeui::Panel
     }
 
   private:
-    VisualPtr left_;
-    VisualPtr right_;
-    bool last_ = false;
-    SizeF leftSize_ = {};
-    SizeF rightSize_ = {};
-    std::function<void()> onClick_;
+    std::shared_ptr<DocIconTile> tile_;
     std::shared_ptr<Label> title_;
+    std::shared_ptr<Label> detail_;
+    std::wstring detailText_;
+    bool topBorder_ = false;
+    std::function<void()> onClick_;
+    float bodyWidth_ = 0.0f;
+    float bodyHeight_ = 0.0f;
+    float contentHeight_ = 0.0f;
+    SizeF titleSize_ = {};
+    SizeF detailSize_ = {};
+    RectF arrowRect_ = {};
     bool hovered_ = false;
     bool pressed_ = false;
-    QUARTZ_COLOR_F titleColor_ = {};
-    bool titleColorSet_ = false;
-};
-
-// `.about-mark`: 52px tile with the 32px logo.
-class AboutMark : public msimeui::Visual
-{
-  public:
-    SizeF Measure(const SizeF &) override
-    {
-        return {52.0f, 52.0f};
-    }
-    void Arrange(const RectF &finalRect) override
-    {
-        bounds_ = finalRect;
-    }
-    void Render(msimeui::DeviceResources &dr) override
-    {
-        const Palette &p = CurrentPalette();
-        // <View borderRadius="large" border borderColor="neutral-faded" backgroundColor="neutral-faded">
-        FillRounded(dr, bounds_, 8.0f, Over(p.bgNeutralFaded, p.bgElevationBase));
-        StrokeRounded(dr, bounds_, 8.0f, p.borderNeutralFaded, 1.0f);
-        logo_.Arrange({bounds_.x + 10.0f, bounds_.y + 10.0f, 32.0f, 32.0f});
-        logo_.Render(dr);
-    }
-
-  private:
-    BitmapImage logo_{AssetPath(L"msime.png"), 32.0f, 32.0f};
 };
 
 CssButton::Style DialogButtonStyle(bool primary)
@@ -570,32 +595,49 @@ VisualPtr BuildAboutPage(PageContext &context)
     SettingsModel *model = &context.model;
     const auto openUrl = [model](const std::string &url) { model->Post("openExternalUrl", Json(url)); };
 
-    // .about-hero: mark, then eyebrow / title / text, gap 20px. The eyebrow is uppercased.
-    auto heroRow = std::make_shared<Row>(20.0f);
-    heroRow->SetAlign(Row::Align::Center);
-    heroRow->Add(std::make_shared<AboutMark>());
-    heroRow->Add(MakeDocumentHero(L"msime-macos", L"水杉", L"为现代 macOS 桌面体验打造的开放中文输入法。"),
-                 1.0f);
-    page.AddRaw(std::make_shared<PaddedSection>(heroRow, Thickness{24.0f, 20.0f, 24.0f, 20.0f}));
-
-    // .about-links: no vertical padding, rows of 66px.
-    auto state = std::make_shared<AboutState>();
-    auto links = std::make_shared<Column>(0.0f);
+    // `.doc-card.doc-hero`: 52px mark, then eyebrow / title / text / chips, gap 20px.
     {
-        auto left = std::make_shared<Column>(0.0f);
-        left->Add(MakeLabel(L"当前版本", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary));
-        auto version = MakeLabel(Widen(kShownVersion), CaptionStyle(), TextRole::Muted);
-        version->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
-        left->Add(version);
-        state->status = MakeLabel(L"", CaptionStyle(), TextRole::Muted);
-        state->status->SetMinHeight(16.0f);
+        auto body = std::make_shared<Column>(4.0f);
+        TextStyle eyebrowStyle = DocStyle(kFontCaption, kWeightBold, kLineHeightCaption);
+        eyebrowStyle.letterSpacing = eyebrowStyle.size * 0.08f;
+        body->Add(MakeLabel(L"MSIME For MacOS", eyebrowStyle, TextRole::Muted));
+        auto title = MakeLabel(L"水杉输入法", DocStyle(20.0f, kWeightBold, 24.0f / 20.0f), TextRole::Primary);
+        IndexSettingTitle(title, title->GetText());
+        body->Add(title);
+        body->Add(MakeLabel(L"为现代 macOS 桌面体验打造的开放中文输入法。",
+                            DocStyle(kFontBody, kWeightRegular, kLineHeightBody, true), TextRole::Muted));
+        auto badges = std::make_shared<msimeui::WrapPanel>(6.0f, 6.0f);
+        badges->AddChild(std::make_shared<DocChip>(L"版本 " + Widen(kShownVersion)));
+        badges->AddChild(std::make_shared<DocChip>(L"Apple Silicon"));
+        badges->AddChild(std::make_shared<DocChip>(L"macOS 13+"));
+        badges->SetMargin({0.0f, 6.0f, 0.0f, 0.0f});
+        body->Add(badges);
+        auto heroRow = std::make_shared<Row>(20.0f);
+        heroRow->SetAlign(Row::Align::Center);
+        heroRow->Add(std::make_shared<AboutMark>());
+        heroRow->Add(body, 1.0f);
+        auto heroCard = std::make_shared<PaddedSection>(heroRow, Thickness{24.0f, 20.0f, 24.0f, 20.0f});
+        heroCard->SetClipToRounded(true);
+        page.AddRaw(heroCard, kPageGap);
+    }
+
+    auto state = std::make_shared<AboutState>();
+    auto rows = std::make_shared<Column>(0.0f);
+    {
+        auto left = std::make_shared<Column>(4.0f);
+        auto title = MakeLabel(L"当前版本", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary);
+        IndexSettingTitle(title, title->GetText());
+        left->Add(title);
+        auto meta = std::make_shared<Row>(8.0f);
+        meta->SetAlign(Row::Align::Center);
+        meta->Add(MakeLabel(Widen(kShownVersion), DocStyle(kFontCaption), TextRole::Muted));
+        state->status = MakeLabel(L"", DocStyle(kFontCaption), TextRole::Muted);
         state->statusBox = std::make_shared<Hideable>(state->status, false);
-        state->statusBox->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
-        left->Add(state->statusBox);
-        // <Button variant="outline" rounded size="small">
+        meta->Add(state->statusBox);
+        left->Add(meta);
+        // <Button variant="outline" size="small">
         CssButton::Style style;
         style.compact = true;
-        style.rounded = true;
         style.transitionMs = 150.0;
         state->check = std::make_shared<CssButton>(L"检查更新", style);
         PageContext *ctx = &context;
@@ -604,23 +646,26 @@ VisualPtr BuildAboutPage(PageContext &context)
             if (auto locked = weak.lock())
                 DownloadUpdate(*ctx, locked);
         });
-        links->Add(std::make_shared<AboutRow>(left, state->check, false));
+        rows->Add(std::make_shared<PaddedRow>(std::make_shared<SettingRow>(left, state->check),
+                                              Thickness{20.0f, 14.0f, 20.0f, 14.0f}, 64.0f, false));
     }
     // 自动下载是一个独立设置行，不塞进上面的按钮行：它改的是后台行为，和「现在检查一次」
     // 是两件事。只有正式版参与自动更新，dev 与 nightly 渲染出来只会是个勾了也没用的开关。
     if (update_download::IsReleaseVersion(MSIME_PRODUCT_VERSION))
     {
-        auto left = std::make_shared<Column>(0.0f);
-        left->Add(MakeLabel(L"自动下载更新", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary));
+        auto left = std::make_shared<Column>(4.0f);
+        auto title = MakeLabel(L"自动下载更新", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary);
+        const std::wstring detailText =
+            L"发现新版本时由输入法后台下载并校验，下载完成后在这里提示安装，不会弹窗打扰";
+        IndexSettingTitle(title, title->GetText(), detailText);
+        left->Add(title);
         auto detail =
-            MakeLabel(L"发现新版本时由输入法后台下载并校验，下载完成后在这里提示安装，不会弹窗打扰", CaptionStyle(), TextRole::Muted);
-        detail->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
+            MakeLabel(detailText, DocStyle(kFontCaption, kWeightRegular, 1.55f, true), TextRole::Muted);
         left->Add(detail);
         // 后台进度：Server 每收到一块数据就更新一次 progress.txt，这里定时读。
         // 页面不显示时定时器也会继续跑，但只读一个小文件，不值得为它做启停。
-        auto progressLabel = MakeLabel(L"", CaptionStyle(), TextRole::Muted);
+        auto progressLabel = MakeLabel(L"", DocStyle(kFontCaption), TextRole::Muted);
         auto progressBox = std::make_shared<Hideable>(progressLabel, false);
-        progressBox->SetMargin({0.0f, 3.0f, 0.0f, 0.0f});
         left->Add(progressBox);
         // 下载好之后的「立即安装」。走和「检查更新」同一条路：重新取清单拿摘要，发现
         // 数据目录里已有这一版就直接核对、拉起安装程序，不会再下一遍。清单在这期间换成
@@ -629,7 +674,6 @@ VisualPtr BuildAboutPage(PageContext &context)
         installStyle.look = CssButton::Look::Accent;
         // 比「检查更新」小一号：它挂在说明文字下面，是行内的次级动作。
         installStyle.compact = true;
-        installStyle.rounded = true;
         installStyle.transitionMs = 150.0;
         state->install = std::make_shared<CssButton>(L"立即安装", installStyle);
         {
@@ -642,16 +686,14 @@ VisualPtr BuildAboutPage(PageContext &context)
             });
         }
         auto installBox = std::make_shared<Hideable>(state->install, false);
-        installBox->SetMargin({0.0f, 6.0f, 0.0f, 0.0f});
-        auto installRow = std::make_shared<Row>(0.0f);
-        installRow->Add(installBox);
-        left->Add(installRow);
+        installBox->SetMargin({0.0f, 4.0f, 0.0f, 0.0f});
+        left->Add(installBox);
         // 只持有弱引用：timer 每跑一次就拿一次标签，页面没了就不再碰它，也不会拖住页面。
         std::weak_ptr<Label> weakLabel = progressLabel;
         std::weak_ptr<Hideable> weakBox = progressBox;
         std::weak_ptr<Hideable> weakInstallBox = installBox;
-        SettingsModel *model = &context.model;
-        const auto refresh = [model, weakLabel, weakBox, weakInstallBox]() {
+        SettingsModel *modelPtr = &context.model;
+        const auto refresh = [modelPtr, weakLabel, weakBox, weakInstallBox]() {
             const std::shared_ptr<Label> label = weakLabel.lock();
             const std::shared_ptr<Hideable> box = weakBox.lock();
             const std::shared_ptr<Hideable> install = weakInstallBox.lock();
@@ -661,7 +703,7 @@ VisualPtr BuildAboutPage(PageContext &context)
             if (progress.state != update_channel::DownloadProgress::State::Idle &&
                 !IsNewerThanCurrent(progress.version))
                 progress.state = update_channel::DownloadProgress::State::Idle;
-            if (!model->GetBool("appearance.auto_download_update", false))
+            if (!modelPtr->GetBool("appearance.auto_download_update", false))
                 progress.state = update_channel::DownloadProgress::State::Idle;
             install->SetVisible(progress.state == update_channel::DownloadProgress::State::Ready);
             std::wstring text;
@@ -701,37 +743,38 @@ VisualPtr BuildAboutPage(PageContext &context)
         refresh();
         state->progressTimer = std::make_unique<UiTimer>(context.host.Hwnd(), 1000, [refresh]() { refresh(); });
         context.OnConfig([refresh]() { refresh(); });
-        links->Add(std::make_shared<AboutRow>(
-            left, BindToggle(context, "appearance.auto_download_update", [refresh](bool) { refresh(); }), false));
+        rows->Add(std::make_shared<PaddedRow>(
+            std::make_shared<SettingRow>(
+                left, BindToggle(context, "appearance.auto_download_update", [refresh](bool) { refresh(); })),
+            Thickness{20.0f, 14.0f, 20.0f, 14.0f}, 64.0f, true));
     }
+    auto versionCard = std::make_shared<PaddedSection>(rows, Thickness{0.0f, 0.0f, 0.0f, 0.0f});
+    versionCard->SetClipToRounded(true);
+    page.AddRaw(versionCard, kPageGap);
+
     struct Link
     {
+        std::string_view icon;
         const wchar_t *title;
         const wchar_t *detail;
         const char *url;
     };
     const Link documents[] = {
-        // The space before the detail <span> belongs to the title text.
-        {L"官网 ", L"msime.app", kWebsiteUrl},
-        {L"开源许可协议", nullptr, kLicenseUrl},
-        {L"隐私政策", nullptr, kPrivacyUrl},
+        {icons::kGlobe, L"官网", L"msime.app", kWebsiteUrl},
+        {icons::kFileText, L"开源许可协议", nullptr, kLicenseUrl},
+        {icons::kShieldCheck, L"隐私政策", nullptr, kPrivacyUrl},
     };
+    auto links = std::make_shared<Column>(0.0f);
     for (size_t i = 0; i < std::size(documents); ++i)
     {
-        auto title = MakeLabel(documents[i].title, DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary);
-        auto titleRow = std::make_shared<Row>(8.0f);
-        titleRow->SetAlign(Row::Align::End);
-        titleRow->Add(title);
-        if (documents[i].detail)
-            titleRow->Add(MakeLabel(documents[i].detail, CaptionStyle(), TextRole::Muted));
-        auto arrow = MakeLabel(L"↗", DocStyle(16.0f), TextRole::Muted);
-        auto row = std::make_shared<AboutRow>(titleRow, arrow, i + 1 == std::size(documents));
         const std::string url = documents[i].url;
-        row->SetOnClick([openUrl, url]() { openUrl(url); }, title);
-        links->Add(row);
+        links->Add(std::make_shared<DocLinkRow>(
+            std::string(documents[i].icon), documents[i].title,
+            documents[i].detail ? documents[i].detail : L"", i > 0, [openUrl, url]() { openUrl(url); }));
     }
-    auto linksSection = std::make_shared<PaddedSection>(links, Thickness{20.0f, 0.0f, 20.0f, 0.0f});
-    page.AddRaw(linksSection);
+    auto linksCard = std::make_shared<PaddedSection>(links, Thickness{0.0f, 0.0f, 0.0f, 0.0f});
+    linksCard->SetClipToRounded(true);
+    page.AddRaw(linksCard, kPageGap);
 
     // The button's handler only holds the state weakly (the state holds the button), so
     // the page has to own it or the first click finds it gone.

@@ -571,6 +571,18 @@ CoreTextLayout *TextLayout::Get(float maxWidth)
     return layout_.Get();
 }
 
+void ApplyLineHeight(CoreTextLayout *layout, const TextStyle &style)
+{
+    if (!layout || style.lineHeight <= 0.0f)
+        return;
+    const BlinkFontMetrics font = RoundedFontMetrics(FamilyOf(style), style.size, DesignWeight(style.weight));
+    if (!font.valid)
+        return;
+    const float content = font.ascent + font.descent;
+    const float spacing = style.size * style.lineHeight;
+    layout->SetLineSpacing(CORETEXT_LINE_SPACING_METHOD_UNIFORM, spacing, font.ascent + (spacing - content) * 0.5f);
+}
+
 SizeF TextLayout::Measure(float maxWidth)
 {
     CoreTextLayout *layout = Get(maxWidth);
@@ -1394,10 +1406,43 @@ void Section::Render(msimeui::DeviceResources &dr)
     // --rs-radius-large
     constexpr float kRadius = 10.0f;
     const RectF box = Snap(dr, bounds_);
-    shadow_.Render(dr, box, kRadius, p.shadowOutline, std::size(p.shadowOutline));
-    FillRounded(dr, box, kRadius, p.bgElevationBase);
+    if (neutral_)
+    {
+        FillRounded(dr, box, kRadius, Over(p.bgNeutralFaded, p.bgPageFaded));
+    }
+    else
+    {
+        shadow_.Render(dr, box, kRadius, p.shadowOutline, std::size(p.shadowOutline));
+        FillRounded(dr, box, kRadius, p.bgElevationBase);
+    }
     StrokeRounded(dr, box, kRadius, p.borderNeutralFaded, 1.0f);
-    msimeui::Container::Render(dr);
+    if (!clipToRounded_)
+    {
+        msimeui::Container::Render(dr);
+        return;
+    }
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    AppleRef<QuartzLayer> layer;
+    AppleRef<QuartzRoundedRectangleGeometry> clip;
+    AppleRef<QuartzFactory> factory;
+    if (target)
+        target->GetFactory(factory.GetAddressOf());
+    if (target && factory &&
+        SUCCEEDED(factory->CreateRoundedRectangleGeometry(Quartz::RoundedRect(ToD2D(box), kRadius, kRadius),
+                                                         clip.GetAddressOf())) &&
+        SUCCEEDED(target->CreateLayer(nullptr, layer.GetAddressOf())))
+    {
+        target->PushLayer(Quartz::LayerParameters(Quartz::InfiniteRect(), clip.Get(), QUARTZ_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                 Quartz::IdentityMatrix(), 1.0f, nullptr,
+                                                 QUARTZ_LAYER_OPTIONS_INITIALIZE_FOR_CLEARTYPE),
+                          layer.Get());
+        msimeui::Container::Render(dr);
+        target->PopLayer();
+    }
+    else
+    {
+        msimeui::Container::Render(dr);
+    }
 }
 
 RuledBox::RuledBox(VisualPtr child, float paddingTop) : msimeui::Container(std::move(child)), paddingTop_(paddingTop)

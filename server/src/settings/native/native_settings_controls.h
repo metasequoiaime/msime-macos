@@ -133,6 +133,8 @@ class TextLayout
     msimeui::apple::AppleRef<CoreTextLayout> layout_;
 };
 
+// Applies CSS line-height to a raw CoreText layout with the same rounded font metrics as TextLayout.
+void ApplyLineHeight(CoreTextLayout *layout, const TextStyle &style);
 // Width of single-line text, rounded up like a CSS box.
 float MeasureTextWidth(const std::wstring &text, const TextStyle &style);
 float LineHeight(const TextStyle &style);
@@ -410,6 +412,16 @@ class Section : public msimeui::Container
 {
   public:
     explicit Section(VisualPtr child, float padding = 16.0f);
+    // `.doc-note`: neutral-faded fill over the page, no outline shadow.
+    void SetNeutralCard(bool neutral)
+    {
+        neutral_ = neutral;
+    }
+    // Clips children to the card's rounded outline, so row hover fills stay inside the corners.
+    void SetClipToRounded(bool clip)
+    {
+        clipToRounded_ = clip;
+    }
     SizeF Measure(const SizeF &availableSize) override;
     void Arrange(const RectF &finalRect) override;
     void Render(msimeui::DeviceResources &dr) override;
@@ -417,6 +429,8 @@ class Section : public msimeui::Container
   private:
     BoxShadow shadow_;
     float inset_ = 16.0f;
+    bool neutral_ = false;
+    bool clipToRounded_ = false;
 };
 
 // Section: the border-top that opens a block inside a card (8px above it, 16px below, in

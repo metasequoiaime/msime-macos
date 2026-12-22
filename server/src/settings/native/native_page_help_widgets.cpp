@@ -1,6 +1,7 @@
 #include "settings/native/native_page_help_widgets.h"
 
 #include "msimeui/DeviceResources.h"
+#include "msimeui/Fonts.h"
 #include "msimeui/Window.h"
 #include "platform/mac/main_thread.h"
 
@@ -12,8 +13,11 @@
 
 namespace native_settings
 {
+using msimeui::apple::AppleRef;
 namespace
 {
+constexpr float kUnbounded = 100000.0f;
+
 bool Hit(msimeui::Window *window, const msimeui::Visual &visual, const POINT &point)
 {
     return window && visual.HitTest(window->ClientPixelsToDips(point));
@@ -46,16 +50,16 @@ std::shared_ptr<Label> MakeLabel(std::wstring text, TextStyle style, TextRole ro
 
 VisualPtr MakeDocumentHero(const std::wstring &eyebrow, const std::wstring &title, const std::wstring &text)
 {
-    // <View gap={1}>: caption-1 bold primary eyebrow (0.08em tracking), featured-5 bold
-    // title, caption-1 neutral-faded text.
+    // `.doc-hero-body`: caption-1 bold neutral-faded eyebrow (0.08em tracking), featured-5
+    // bold title (20/24), body-2 neutral-faded text, gap 4px.
     auto column = std::make_shared<Column>(4.0f);
-    TextStyle eyebrowStyle = CaptionStyle();
-    eyebrowStyle.weight = CORETEXT_FONT_WEIGHT_BOLD;
+    TextStyle eyebrowStyle = DocStyle(kFontCaption, kWeightBold, kLineHeightCaption);
     eyebrowStyle.letterSpacing = eyebrowStyle.size * 0.08f;
-    column->Add(MakeLabel(eyebrow, eyebrowStyle, TextRole::Accent));
-    column->Add(MakeLabel(title, DocStyle(18.0f, CORETEXT_FONT_WEIGHT_BOLD), TextRole::Primary));
-    TextStyle textStyle = CaptionStyle();
-    textStyle.wrap = true;
+    column->Add(MakeLabel(eyebrow, eyebrowStyle, TextRole::Muted));
+    auto titleLabel = MakeLabel(title, DocStyle(20.0f, kWeightBold, 24.0f / 20.0f), TextRole::Primary);
+    IndexSettingTitle(titleLabel, title);
+    column->Add(titleLabel);
+    TextStyle textStyle = DocStyle(kFontBody, kWeightRegular, kLineHeightBody, true);
     column->Add(MakeLabel(text, textStyle, TextRole::Muted));
     return column;
 }
@@ -71,6 +75,85 @@ SizeF PaddedSection::Measure(const SizeF &availableSize)
     padding_ = {cssPadding_.left + border, cssPadding_.top + border, cssPadding_.right + border,
                 cssPadding_.bottom + border};
     return msimeui::Container::Measure(availableSize);
+}
+
+// ---------------------------------------------------------------------------------
+DocIconTile::DocIconTile(std::string icon, float size, float iconSize, float radius, Surface surface)
+    : icon_(std::move(icon)), size_(size), iconSize_(iconSize), radius_(radius), surface_(surface)
+{
+}
+
+void DocIconTile::SetSurface(Surface surface)
+{
+    if (surface_ == surface)
+        return;
+    surface_ = surface;
+    InvalidateVisual();
+}
+
+SizeF DocIconTile::Measure(const SizeF &)
+{
+    return {size_, size_};
+}
+
+void DocIconTile::Arrange(const RectF &finalRect)
+{
+    bounds_ = finalRect;
+}
+
+void DocIconTile::Render(msimeui::DeviceResources &dr)
+{
+    const Palette &p = CurrentPalette();
+    QUARTZ_COLOR_F background = p.bgElevationBase;
+    if (surface_ == Surface::Resource)
+        background = Over(p.bgNeutralFaded, p.bgElevationBase);
+    else if (surface_ == Surface::ResourceHover)
+        background = p.bgNeutral;
+    else if (surface_ == Surface::Note)
+        background = Over(p.bgNeutralFaded, p.bgPageFaded);
+    FillRounded(dr, bounds_, radius_, Over(p.bgNeutralFaded, background));
+    const RectF icon = {bounds_.x + (bounds_.width - iconSize_) * 0.5f,
+                        bounds_.y + (bounds_.height - iconSize_) * 0.5f, iconSize_, iconSize_};
+    DrawIcon(dr, icon_, icon, p.fgNeutralFaded);
+}
+
+// ---------------------------------------------------------------------------------
+PaddedRow::PaddedRow(VisualPtr content, Thickness padding, float minHeight, bool topBorder)
+    : content_(std::move(content)), padding_(padding), minHeight_(minHeight), topBorder_(topBorder)
+{
+    if (content_)
+        AddChild(content_);
+}
+
+SizeF PaddedRow::Measure(const SizeF &availableSize)
+{
+    const float border = topBorder_ ? CssBorder() : 0.0f;
+    const float innerWidth = std::max(availableSize.width - padding_.left - padding_.right, 0.0f);
+    contentSize_ = content_ ? content_->MeasureInLayout({innerWidth, availableSize.height}) : SizeF{};
+    const float height =
+        std::max(minHeight_, contentSize_.height + padding_.top + padding_.bottom) + border;
+    return {availableSize.width, height};
+}
+
+void PaddedRow::Arrange(const RectF &finalRect)
+{
+    bounds_ = finalRect;
+    if (!content_)
+        return;
+    const float border = topBorder_ ? CssBorder() : 0.0f;
+    const float innerHeight = std::max(finalRect.height - border - padding_.top - padding_.bottom, 0.0f);
+    const float contentY = finalRect.y + border + padding_.top + std::max((innerHeight - contentSize_.height) * 0.5f, 0.0f);
+    content_->ArrangeInLayout({finalRect.x + padding_.left, contentY,
+                               std::max(finalRect.width - padding_.left - padding_.right, 0.0f),
+                               contentSize_.height});
+}
+
+void PaddedRow::Render(msimeui::DeviceResources &dr)
+{
+    if (topBorder_)
+        FillRect(dr, {bounds_.x, bounds_.y, bounds_.width, CssBorder()}, CurrentPalette().borderDivider);
+    if (content_)
+        content_->Render(dr);
 }
 
 // ---------------------------------------------------------------------------------
@@ -217,23 +300,76 @@ HCURSOR CssButton::GetCursor() const
 // ---------------------------------------------------------------------------------
 RichParagraph::RichParagraph(std::vector<Run> runs, TextStyle style, std::function<QUARTZ_COLOR_F()> color,
                              std::function<void(const std::string &url)> onLink)
-    : color_(std::move(color)), onLink_(std::move(onLink))
+    : style_(std::move(style)), color_(std::move(color)), onLink_(std::move(onLink))
 {
-    std::wstring text;
+    style_.wrap = true;
     for (const Run &run : runs)
     {
+        const UINT32 start = static_cast<UINT32>(text_.size());
+        const UINT32 length = static_cast<UINT32>(run.text.size());
         if (!run.url.empty())
-            links_.push_back({static_cast<UINT32>(text.size()), static_cast<UINT32>(run.text.size()), run.url});
-        text += run.text;
+            links_.push_back({start, length, run.url});
+        if (run.code)
+            codes_.push_back({start, length});
+        text_ += run.text;
     }
-    style.wrap = true;
-    layout_.Set(std::move(text), std::move(style));
+}
+
+CoreTextLayout *RichParagraph::Layout(float maxWidth)
+{
+    const float width = std::max(maxWidth, 1.0f);
+    if (layout_ && width_ == width)
+        return layout_.Get();
+    layout_.Reset();
+    width_ = width;
+    CoreTextFactory *factory = DWriteFactory();
+    if (!factory)
+        return nullptr;
+    AppleRef<CoreTextFormat> format;
+    if (FAILED(factory->CreateTextFormat(UiFontFamily().c_str(), nullptr, style_.weight, CORETEXT_FONT_STYLE_NORMAL,
+                                         CORETEXT_FONT_STRETCH_NORMAL, style_.size, L"zh-cn",
+                                         format.GetAddressOf())))
+        return nullptr;
+    msimeui::ApplyUiFontFallback(factory, format.Get());
+    const std::wstring shown = msimeui::DisplayText(text_);
+    if (FAILED(factory->CreateTextLayout(shown.c_str(), static_cast<UINT32>(shown.size()), format.Get(), width,
+                                         kUnbounded, layout_.GetAddressOf())))
+        return nullptr;
+    layout_->SetWordWrapping(CORETEXT_WORD_WRAPPING_WRAP);
+    if (style_.letterSpacing != 0.0f)
+    {
+        AppleRef<CoreTextLayout1> layout1;
+        if (SUCCEEDED(layout_->QueryInterface(IID_PPV_ARGS(layout1.GetAddressOf()))))
+            layout1->SetCharacterSpacing(0.0f, style_.letterSpacing, 0.0f, {0, static_cast<UINT32>(shown.size())});
+    }
+    for (const CodeRange &code : codes_)
+    {
+        const CORETEXT_TEXT_RANGE range = {code.start, code.length};
+        layout_->SetFontFamilyName(L"Consolas", range);
+        layout_->SetFontSize(style_.size * kCodeFontScale, range);
+        AppleRef<CoreTextLayout1> layout1;
+        if (SUCCEEDED(layout_->QueryInterface(IID_PPV_ARGS(layout1.GetAddressOf()))))
+        {
+            constexpr float kPadding = 5.0f;
+            const UINT32 last = range.startPosition + range.length - 1;
+            layout1->SetCharacterSpacing(kPadding, range.length == 1 ? kPadding : 0.0f, 0.0f,
+                                         {range.startPosition, 1});
+            if (range.length > 1)
+                layout1->SetCharacterSpacing(0.0f, kPadding, 0.0f, {last, 1});
+        }
+    }
+    ApplyLineHeight(layout_.Get(), style_);
+    return layout_.Get();
 }
 
 SizeF RichParagraph::Measure(const SizeF &availableSize)
 {
-    const SizeF size = layout_.Measure(availableSize.width);
-    return {std::min(size.width, availableSize.width), size.height};
+    CoreTextLayout *layout = Layout(availableSize.width);
+    if (!layout)
+        return {};
+    CORETEXT_TEXT_METRICS metrics{};
+    layout->GetMetrics(&metrics);
+    return {std::min(std::ceil(metrics.widthIncludingTrailingWhitespace), availableSize.width), metrics.height};
 }
 
 void RichParagraph::Arrange(const RectF &finalRect)
@@ -243,20 +379,49 @@ void RichParagraph::Arrange(const RectF &finalRect)
 
 void RichParagraph::Render(msimeui::DeviceResources &dr)
 {
-    CoreTextLayout *layout = layout_.Get(bounds_.width);
-    if (!layout)
+    QuartzRenderTarget *target = dr.GetRenderTarget();
+    CoreTextLayout *layout = Layout(bounds_.width);
+    if (!target || !layout)
         return;
     const Palette &p = CurrentPalette();
+    const QUARTZ_COLOR_F color = color_ ? color_() : p.fgNeutralFaded;
+    const UINT32 total = static_cast<UINT32>(text_.size());
+    if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color))
+        layout->SetDrawingEffect(brush, {0, total});
+    layout->SetUnderline(FALSE, {0, total});
+    const float codeSize = style_.size * kCodeFontScale;
+    for (const CodeRange &code : codes_)
+    {
+        UINT32 count = 0;
+        layout->HitTestTextRange(code.start, code.length, bounds_.x, bounds_.y, nullptr, 0, &count);
+        if (count > 0)
+        {
+            std::vector<CORETEXT_HIT_TEST_METRICS> runs(count);
+            if (SUCCEEDED(layout->HitTestTextRange(code.start, code.length, bounds_.x, bounds_.y, runs.data(), count,
+                                                   &count)))
+            {
+                const float boxHeight = std::max(codeSize * 1.2f, 16.0f);
+                const QUARTZ_COLOR_F pill = Over(p.bgNeutralFaded, p.bgElevationBase);
+                for (UINT32 i = 0; i < count; ++i)
+                {
+                    const CORETEXT_HIT_TEST_METRICS &run = runs[i];
+                    const float top = run.top + (run.height - boxHeight) * 0.5f;
+                    FillRounded(dr, {run.left, top, run.width, boxHeight}, 4.0f, pill);
+                }
+            }
+        }
+    }
     for (size_t i = 0; i < links_.size(); ++i)
     {
         const CORETEXT_TEXT_RANGE range = {links_[i].start, links_[i].length};
         const bool hot = static_cast<int>(i) == hovered_;
-        // Reshaped Link：primary 色、常驻下划线，悬停加深。
         if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(hot ? p.accentStrong : p.fgPrimary))
             layout->SetDrawingEffect(brush, range);
         layout->SetUnderline(TRUE, range);
     }
-    layout_.Draw(dr, {bounds_.x, bounds_.y}, color_ ? color_() : p.textSecondary, bounds_.width);
+    if (QuartzSolidColorBrush *brush = dr.GetSolidColorBrush(color))
+        target->DrawTextLayout(Quartz::Point2F(bounds_.x, bounds_.y), layout, brush,
+                               QUARTZ_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     for (const Range &link : links_)
         layout->SetDrawingEffect(nullptr, {link.start, link.length});
 }
@@ -265,7 +430,7 @@ int RichParagraph::LinkAt(const POINT &point)
 {
     if (!window_)
         return -1;
-    CoreTextLayout *layout = layout_.Get(bounds_.width);
+    CoreTextLayout *layout = Layout(bounds_.width);
     if (!layout)
         return -1;
     const PointF dip = window_->ClientPixelsToDips(point);
