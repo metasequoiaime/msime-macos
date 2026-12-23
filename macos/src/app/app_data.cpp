@@ -54,6 +54,113 @@ bool InstallWubiTables(const fs::path &main, const fs::path &seed)
     return exec("COMMIT");
 }
 
+bool CountTableRows(sqlite3 *db, const char *schema, const char *table, sqlite3_int64 &rows)
+{
+    std::string sql = "SELECT COUNT(*) FROM ";
+    if (schema != nullptr && schema[0] != '\0')
+    {
+        sql += schema;
+        sql += ".";
+    }
+    sql += table;
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
+    {
+        return false;
+    }
+    const bool ok = sqlite3_step(statement) == SQLITE_ROW;
+    if (ok)
+    {
+        rows = sqlite3_column_int64(statement, 0);
+    }
+    sqlite3_finalize(statement);
+    return ok;
+}
+
+// Existing installations may still have the release others.db without the symbol tables (or with the
+// older panel subset). Copy the bundled symbol_catalog / symbol_code tables into the user database in
+// place so S mode, symbol mixed input and the full symbol panel start working after an upgrade.
+bool UpgradeOthersSymbolTables(const fs::path &others, const fs::path &seed)
+{
+    sqlite3 *raw = nullptr;
+    if (sqlite3_open_v2(others.c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK)
+    {
+        if (raw != nullptr)
+        {
+            sqlite3_close(raw);
+        }
+        return false;
+    }
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
+    sqlite3_busy_timeout(raw, 2000);
+
+    sqlite3 *rawSeed = nullptr;
+    if (sqlite3_open_v2(seed.c_str(), &rawSeed, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK)
+    {
+        if (rawSeed != nullptr)
+        {
+            sqlite3_close(rawSeed);
+        }
+        return false;
+    }
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> factory(rawSeed, sqlite3_close);
+
+    sqlite3_int64 seedCatalog = 0;
+    sqlite3_int64 seedCodes = 0;
+    if (!CountTableRows(factory.get(), "main", "symbol_catalog", seedCatalog) ||
+        !CountTableRows(factory.get(), "main", "symbol_code", seedCodes) || seedCatalog <= 0 || seedCodes <= 0)
+    {
+        return true; // 随包词库还没有符号表（旧构建），无须升级
+    }
+    sqlite3_int64 currentCatalog = 0;
+    sqlite3_int64 currentCodes = 0;
+    const bool hasCatalog = CountTableRows(db.get(), "main", "symbol_catalog", currentCatalog);
+    const bool hasCodes = CountTableRows(db.get(), "main", "symbol_code", currentCodes);
+    if (hasCatalog && hasCodes && currentCatalog == seedCatalog && currentCodes == seedCodes)
+    {
+        return true;
+    }
+
+    auto exec = [raw](const char *sql) { return sqlite3_exec(raw, sql, nullptr, nullptr, nullptr) == SQLITE_OK; };
+    std::unique_ptr<char, decltype(&sqlite3_free)> attach(sqlite3_mprintf("ATTACH DATABASE %Q AS factory", seed.c_str()),
+                                                          sqlite3_free);
+    if (!attach || !exec("PRAGMA trusted_schema=OFF") || !exec(attach.get()) || !exec("BEGIN IMMEDIATE"))
+    {
+        return false;
+    }
+    const char *copySql =
+        "DROP TABLE IF EXISTS main.symbol_catalog;"
+        "DROP TABLE IF EXISTS main.symbol_code;"
+        "CREATE TABLE main.symbol_catalog ("
+        "symbol TEXT NOT NULL, category TEXT NOT NULL, parent_category TEXT NOT NULL, sort_order INTEGER NOT NULL, "
+        "keywords TEXT NOT NULL, PRIMARY KEY (symbol, category)) WITHOUT ROWID;"
+        "CREATE INDEX main.idx_symbol_catalog_parent_order ON symbol_catalog(parent_category, sort_order);"
+        "INSERT INTO main.symbol_catalog (symbol, category, parent_category, sort_order, keywords) "
+        "SELECT symbol, category, parent_category, sort_order, keywords FROM factory.symbol_catalog;"
+        "CREATE TABLE main.symbol_code ("
+        "code TEXT NOT NULL, symbol TEXT NOT NULL, sort_order INTEGER NOT NULL, mixed INTEGER NOT NULL, "
+        "PRIMARY KEY (code, symbol)) WITHOUT ROWID;"
+        "INSERT INTO main.symbol_code (code, symbol, sort_order, mixed) "
+        "SELECT code, symbol, sort_order, mixed FROM factory.symbol_code;";
+    if (!exec(copySql))
+    {
+        exec("ROLLBACK");
+        return false;
+    }
+    sqlite3_int64 ignored = 0;
+    if (CountTableRows(db.get(), "main", "sqlite_stat1", ignored))
+    {
+        (void)exec("DELETE FROM main.sqlite_stat1 WHERE tbl IN ('symbol_catalog', 'symbol_code', "
+                   "'idx_symbol_catalog_parent_order')");
+    }
+    if (!exec("COMMIT"))
+    {
+        exec("ROLLBACK");
+        return false;
+    }
+    return true;
+}
+
 void CopyTree(const fs::path &from, const fs::path &to, bool overwrite)
 {
     std::error_code ec;
@@ -219,6 +326,14 @@ void InstallBundledAppData()
         const auto seed = dictionaries / "wubi-extra.db";
         if (fs::is_regular_file(seed, ec) && !InstallWubiTables(data / "msime.db", seed))
             spdlog::warn("[msime]: [app] could not install additional Wubi tables, will retry on next launch");
+    }
+    const fs::path others = data / "others.db";
+    const fs::path seedOthers = dictionaries / "others.db";
+    std::error_code upgradeEc;
+    if (fs::exists(others, upgradeEc) && fs::exists(seedOthers, upgradeEc) &&
+        !UpgradeOthersSymbolTables(others, seedOthers))
+    {
+        spdlog::warn("[msime]: [app] could not upgrade symbol tables in {}", others.string());
     }
     const fs::path skins = resources / "skins";
     if (fs::is_directory(skins, ec))

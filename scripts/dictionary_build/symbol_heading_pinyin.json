@@ -1,0 +1,366 @@
+{
+  "数学": [
+    "shuxue",
+    "sx"
+  ],
+  "数学符号": [
+    "shuxuefuhao",
+    "sxfh"
+  ],
+  "大于小于": [
+    "dayuxiaoyu",
+    "dyxy"
+  ],
+  "因为所以": [
+    "yinweisuoyi",
+    "ywsy"
+  ],
+  "上标": [
+    "shangbiao",
+    "sb"
+  ],
+  "下标": [
+    "xiabiao",
+    "xb"
+  ],
+  "序号": [
+    "xuhao",
+    "xh"
+  ],
+  "带圈数字": [
+    "daiquanshuzi",
+    "dqsz"
+  ],
+  "带括号数字": [
+    "daikuohaoshuzi",
+    "dkhsz"
+  ],
+  "带点数字": [
+    "daidianshuzi",
+    "ddsz"
+  ],
+  "罗马数字": [
+    "luomashuzi",
+    "lmsz"
+  ],
+  "带圈字母": [
+    "daiquanzimu",
+    "dqzm"
+  ],
+  "带括号字母": [
+    "daikuohaozimu",
+    "dkhzm"
+  ],
+  "带圈汉字": [
+    "daiquanhanzi",
+    "dqhz"
+  ],
+  "带括号汉字": [
+    "daikuohaohanzi",
+    "dkhhz"
+  ],
+  "苏州码": [
+    "suzhouma",
+    "szm"
+  ],
+  "编号": [
+    "bianhao",
+    "bh"
+  ],
+  "字母": [
+    "zimu",
+    "zm"
+  ],
+  "希腊字母": [
+    "xilazimu",
+    "xlzm"
+  ],
+  "俄文字母": [
+    "ewenzimu",
+    "ewzm"
+  ],
+  "拼音": [
+    "pinyin",
+    "py"
+  ],
+  "声调": [
+    "shengdiao",
+    "sd"
+  ],
+  "注音符号": [
+    "zhuyinfuhao",
+    "zyfh"
+  ],
+  "英文音标": [
+    "yingwenyinbiao",
+    "ywyb"
+  ],
+  "拉丁扩展": [
+    "ladingkuozhan",
+    "ldkz"
+  ],
+  "数学字母": [
+    "shuxuezimu",
+    "sxzm"
+  ],
+  "粗体": [
+    "cuti",
+    "ct"
+  ],
+  "斜体": [
+    "xieti",
+    "xt"
+  ],
+  "粗斜体": [
+    "cuxieti",
+    "cxt"
+  ],
+  "花体": [
+    "huati",
+    "ht"
+  ],
+  "花体粗体": [
+    "huaticuti",
+    "htct"
+  ],
+  "哥特体": [
+    "geteti",
+    "gtt"
+  ],
+  "哥特粗体": [
+    "getecuti",
+    "gtct"
+  ],
+  "双线体": [
+    "shuangxianti",
+    "sxt"
+  ],
+  "无衬线体": [
+    "wuchenxianti",
+    "wcxt"
+  ],
+  "无衬线粗体": [
+    "wuchenxiancuti",
+    "wcxct"
+  ],
+  "无衬线斜体": [
+    "wuchenxianxieti",
+    "wcxxt"
+  ],
+  "无衬线粗斜体": [
+    "wuchenxiancuxieti",
+    "wcxcxt"
+  ],
+  "等宽体": [
+    "dengkuanti",
+    "dkt"
+  ],
+  "希腊粗体": [
+    "xilacuti",
+    "xlct"
+  ],
+  "希腊斜体": [
+    "xilaxieti",
+    "xlxt"
+  ],
+  "希腊粗斜体": [
+    "xilacuxieti",
+    "xlcxt"
+  ],
+  "希腊无衬线粗体": [
+    "xilawuchenxiancuti",
+    "xlwcxct"
+  ],
+  "希腊无衬线粗斜体": [
+    "xilawuchenxiancuxieti",
+    "xlwcxcxt"
+  ],
+  "单位": [
+    "danwei",
+    "dw"
+  ],
+  "货币": [
+    "huobi",
+    "hb"
+  ],
+  "月份": [
+    "yuefen",
+    "yf"
+  ],
+  "日期": [
+    "riqi",
+    "rq"
+  ],
+  "时间": [
+    "shijian",
+    "sj"
+  ],
+  "箭头与图形": [
+    "jiantouyutuxing",
+    "jtytx"
+  ],
+  "箭头": [
+    "jiantou",
+    "jt"
+  ],
+  "几何图形": [
+    "jihetuxing",
+    "jhtx"
+  ],
+  "方块": [
+    "fangkuai",
+    "fk"
+  ],
+  "五角星": [
+    "wujiaoxing",
+    "wjx"
+  ],
+  "星号": [
+    "xinghao",
+    "xh"
+  ],
+  "圆点": [
+    "yuandian",
+    "yd"
+  ],
+  "叉号": [
+    "chahao",
+    "ch"
+  ],
+  "标点": [
+    "biaodian",
+    "bd"
+  ],
+  "点号": [
+    "dianhao",
+    "dh"
+  ],
+  "非夹注符号": [
+    "feijiazhufuhao",
+    "fjzfh"
+  ],
+  "夹注符号": [
+    "jiazhufuhao",
+    "jzfh"
+  ],
+  "行间符号": [
+    "xingjianfuhao",
+    "xjfh"
+  ],
+  "常用标点": [
+    "changyongbiaodian",
+    "cybd"
+  ],
+  "竖排标点": [
+    "shupaibiaodian",
+    "spbd"
+  ],
+  "中英标点": [
+    "zhongyingbiaodian",
+    "zybd"
+  ],
+  "杂项": [
+    "zaxiang",
+    "zx"
+  ],
+  "常用符号": [
+    "changyongfuhao",
+    "cyfh"
+  ],
+  "电脑按键": [
+    "diannaoanjian",
+    "dnaj"
+  ],
+  "象棋": [
+    "xiangqi",
+    "xq"
+  ],
+  "麻将": [
+    "majiang",
+    "mj"
+  ],
+  "骰子": [
+    "touzi",
+    "tz"
+  ],
+  "扑克": [
+    "puke",
+    "pk"
+  ],
+  "音乐": [
+    "yinyue",
+    "yy"
+  ],
+  "性别": [
+    "xingbie",
+    "xb"
+  ],
+  "天体": [
+    "tianti",
+    "tt"
+  ],
+  "星座": [
+    "xingzuo",
+    "xz"
+  ],
+  "六十四卦": [
+    "liushisigua",
+    "lssg"
+  ],
+  "太玄经": [
+    "taixuanjing",
+    "txj"
+  ],
+  "汉字部件": [
+    "hanzibujian",
+    "hzbj"
+  ],
+  "汉字结构": [
+    "hanzijiegou",
+    "hzjg"
+  ],
+  "偏旁": [
+    "pianpang",
+    "pp"
+  ],
+  "康熙部首": [
+    "kangxibushou",
+    "kxbs"
+  ],
+  "笔画": [
+    "bihua",
+    "bh"
+  ],
+  "假名与韩文": [
+    "jiamingyuhanwen",
+    "jmyhw"
+  ],
+  "平假名": [
+    "pingjiaming",
+    "pjm"
+  ],
+  "片假名": [
+    "pianjiaming",
+    "pjm"
+  ],
+  "带圈假名": [
+    "daiquanjiaming",
+    "dqjm"
+  ],
+  "半角假名": [
+    "banjiaojiaming",
+    "bjjm"
+  ],
+  "韩文字母": [
+    "hanwenzimu",
+    "hwzm"
+  ],
+  "带圈韩文": [
+    "daiquanhanwen",
+    "dqhw"
+  ],
+  "带括号韩文": [
+    "daikuohaohanwen",
+    "dkhhw"
+  ]
+}

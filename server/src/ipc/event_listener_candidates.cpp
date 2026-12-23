@@ -883,7 +883,10 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     else if (IsSymbolInput(current_input))
     {
         // 一个分组可以有上百个符号（jt 箭头 148 个），整组都放进列表，靠翻页看全。
-        items = metasequoia::local_modes::query_symbols(current_input.substr(1)).candidates;
+        // 双拼下分组码原样查在前，按双拼读成的全拼（小鹤 sj → san 的 三③）排在后面。
+        items = metasequoia::local_modes::query_symbols(current_input.substr(1), g_inputSession->current_scheme_type(),
+                                                        ConfiguredShuangpinProfile())
+                    .candidates;
     }
     else if (IsJianpinInput(current_input))
     {

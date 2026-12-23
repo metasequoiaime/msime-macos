@@ -6,8 +6,9 @@
 //       每次覆盖；config.toml 只在不存在时从 config.default.toml 生成（升级不覆盖用户配置）。
 //   skins/default 每次覆盖；其他随包皮肤内容与随包一致就不动，不同则先把用户同名目录改名成
 //   <id>.bak（已有就用 <id>.2.bak……）再复制新版本，与 Windows 安装器一致。
-// 词库（msime.db、english.db、others.db、dict_japanese.dat）不随包：由 scripts/fetch-dictionaries.sh
-// 从 product-lock.json 锁定的 GitHub release 下载并校验，缺失时 CheckDictionaries 打日志。
+// 词库（msime.db、english.db、others.db、dict_japanese.dat）由 scripts/fetch-dictionaries.sh 从 product-lock.json
+// 锁定的 GitHub release 下载校验，并由 build-others-symbols.py 给 others.db 补上符号表；BUNDLE_DICTIONARIES=1
+// 时随 app 分发，缺失时 CheckDictionaries 打日志。升级时保留已学词库，只给旧的 others.db 补建符号表。
 namespace AppData
 {
 void InstallBundledAppData();

@@ -16,7 +16,7 @@ resources="$app/Contents/Resources"
 if [ "${BUNDLE_DICTIONARIES:-0}" = 1 ]; then
     # This cache is private to the build. Never package the user's data directory.
     factory="$build/factory-dictionaries"
-    "$repo/scripts/fetch-dictionaries.sh" "$factory"
+    MSIME_SYMBOL_CACHE="$build/cache/symbol-sources" "$repo/scripts/fetch-dictionaries.sh" "$factory"
     /usr/bin/python3 -I "$repo/scripts/build-wubi.py" "$factory"
     /usr/bin/python3 -I - "$repo/macos/product-lock.json" "$factory" <<'PY'
 import hashlib, json, pathlib, sqlite3, sys
@@ -25,13 +25,18 @@ root = pathlib.Path(sys.argv[2])
 # fetch-dictionaries.sh verifies msime.db against the pinned raw release digest before
 # clearing the built-in quick phrases, so verify its cleaned table below instead.
 for name, digest in assets.items():
-    if name in ('SHA256SUMS.txt', 'msime.db'):
+    if name in ('SHA256SUMS.txt', 'msime.db', 'others.db'):
         continue
     if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest:
         raise SystemExit(f'Invalid factory dictionary asset {name}')
 with sqlite3.connect(root / 'msime.db') as db:
     if db.execute('SELECT 1 FROM quick_parases LIMIT 1').fetchone():
         raise SystemExit('Invalid factory dictionary asset msime.db: built-in quick phrases remain')
+with sqlite3.connect(root / 'others.db') as db:
+    if db.execute('SELECT COUNT(*) FROM symbol_catalog').fetchone()[0] <= 0:
+        raise SystemExit('Invalid factory dictionary asset others.db: symbol_catalog is empty')
+    if db.execute('SELECT COUNT(*) FROM symbol_code').fetchone()[0] <= 0:
+        raise SystemExit('Invalid factory dictionary asset others.db: symbol_code is empty')
 PY
     mkdir -p "$resources/dictionaries"
     for file in msime.db english.db others.db dict_japanese.dat dictionary-manifest.json msime-zhuyin.db wubi-extra.db; do

@@ -33,11 +33,27 @@ clean_quick_phrases() {
 quick_phrases_empty() {
     [ "$(/usr/bin/sqlite3 "$1" 'SELECT COUNT(*) FROM quick_parases;' 2>/dev/null || printf x)" = 0 ]
 }
+symbol_tables_ready() {
+    code="$(/usr/bin/sqlite3 "$1" 'SELECT COUNT(*) FROM symbol_code;' 2>/dev/null || printf x)"
+    catalog="$(/usr/bin/sqlite3 "$1" 'SELECT COUNT(*) FROM symbol_catalog;' 2>/dev/null || printf x)"
+    [ "$code" != x ] && [ "$catalog" != x ] && [ "${code:-0}" -gt 0 ] && [ "${catalog:-0}" -gt 0 ]
+}
+build_symbol_tables() {
+    if [ -n "${MSIME_SYMBOL_CACHE:-}" ]; then
+        /usr/bin/python3 -I "$repo/scripts/build-others-symbols.py" "$1" --cache "$MSIME_SYMBOL_CACHE"
+    else
+        /usr/bin/python3 -I "$repo/scripts/build-others-symbols.py" "$1"
+    fi
+}
 
 status=0
 for name in msime.db english.db others.db dict_japanese.dat dictionary-manifest.json mozc_dictionary_oss_README.txt; do
     want="$(digest_of "$name")"
     if [ -f "$target/$name" ] && [ "${FORCE:-0}" != 1 ]; then
+        if [ "$name" = others.db ] && symbol_tables_ready "$target/$name"; then
+            echo "ok       $name (already present, symbol tables ready)"
+            continue
+        fi
         have="$(shasum -a 256 "$target/$name" | cut -d' ' -f1)"
         if [ "$have" = "$want" ]; then
             if [ "$name" = msime.db ]; then
@@ -45,6 +61,13 @@ for name in msime.db english.db others.db dict_japanese.dat dictionary-manifest.
                     echo "ok       $name (already present, built-in quick phrases removed)"
                 else
                     echo "error    $name: could not remove built-in quick phrases" >&2
+                    status=1
+                fi
+            elif [ "$name" = others.db ]; then
+                if build_symbol_tables "$target/$name"; then
+                    echo "ok       $name (already present, symbol tables built)"
+                else
+                    echo "error    $name: could not build symbol tables" >&2
                     status=1
                 fi
             else
@@ -76,6 +99,11 @@ for name in msime.db english.db others.db dict_japanese.dat dictionary-manifest.
             status=1
             continue
         fi
+    fi
+    if [ "$name" = others.db ] && ! build_symbol_tables "$tmp/$name"; then
+        echo "error    $name: could not build symbol tables" >&2
+        status=1
+        continue
     fi
     mv -f "$tmp/$name" "$target/$name"
     echo "ok       $name"

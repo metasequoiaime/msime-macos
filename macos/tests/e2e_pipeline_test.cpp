@@ -538,6 +538,40 @@ int RunPipeline(bool checkReload)
         CHECK(!client.commits.empty() && client.commits.back() == L"你好！");
         std::printf("punctuation commit: %s\n", client.commits.empty() ? "" : U8(client.commits.back()).c_str());
 
+        // 5b. 符号混输与 S 模式（others.db 的 symbol_code）
+        {
+            CHECK(SetConfiguredMixedCandidatesEnabled(true));
+            CHECK(SetConfiguredSymbolMixedInputEnabled(true));
+            CHECK(SetConfiguredSymbolModeEnabled(true));
+            Type(service, "alpha");
+            Settle(service);
+            CHECK(PumpUntil([] {
+                const auto page = Global::LoadCandidatePageSnapshot();
+                return std::any_of(page->page_words.begin(), page->page_words.end(),
+                                   [](const std::wstring &word) { return word == L"α"; });
+            }));
+            std::printf("symbol mixed input: %s\n",
+                        Global::LoadCandidatePageSnapshot()->page_words.empty()
+                            ? ""
+                            : U8(Global::LoadCandidatePageSnapshot()->page_words.back()).c_str());
+            Press(service, VK_ESCAPE, 0x1B);
+            Settle(service);
+            const size_t symbolCommits = client.commits.size();
+            Press(service, 'S', L'S', true);
+            Settle(service);
+            CHECK(service.IsComposing());
+            Type(service, "xl");
+            Settle(service);
+            CHECK(PumpUntil([] {
+                const auto page = Global::LoadCandidatePageSnapshot();
+                return !page->page_words.empty() && page->page_words.front() == L"α";
+            }));
+            Press(service, VK_SPACE, L' ');
+            Settle(service);
+            CHECK(client.commits.size() == symbolCommits + 1 && client.commits.back() == L"α");
+            std::printf("symbol S mode: %s\n", client.commits.empty() ? "" : U8(client.commits.back()).c_str());
+        }
+
         // 6. Shift 单按切英文：字母交还宿主；再按一次回中文
         TapShift(service);
         CHECK(!service.IsImeOpen());

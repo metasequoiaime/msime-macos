@@ -99,15 +99,23 @@ for file in msime.db others.db english.db dict_japanese.dat msime-zhuyin.db; do 
 test "$(sqlite3 msime.db 'SELECT count(*) FROM wubi98')" = 728464
 test "$(sqlite3 msime.db 'SELECT count(*) FROM wubixsj')" = 723832
 test "$(sqlite3 msime.db 'SELECT count(*) FROM quick_parases')" = 0
+test "$(sqlite3 others.db 'SELECT count(*) FROM symbol_catalog')" -gt 0
+test "$(sqlite3 others.db 'SELECT count(*) FROM symbol_code')" -gt 0
+test "$(sqlite3 others.db "SELECT symbol FROM symbol_code WHERE code='xl' ORDER BY sort_order LIMIT 1")" = α
+test "$(sqlite3 others.db "SELECT symbol FROM symbol_code WHERE code='alpha' AND mixed=1 ORDER BY sort_order LIMIT 1")" = α
 # Simulate a partial upgrade with edits in both existing profiles.
 sqlite3 msime.db "CREATE TABLE verify_preservation (id INTEGER); DROP TABLE wubixsj;
 INSERT INTO wubi98 VALUES('zzzz','保留九八',123); INSERT INTO wubi86 VALUES('zzzz','保留八六',456);"
+sqlite3 others.db "DROP TABLE symbol_code; DROP TABLE symbol_catalog;"
 printf '\n# preserve-local-settings\n' >> config.toml
 "$ime" --check-bundle
 sqlite3 msime.db 'SELECT * FROM verify_preservation;'
 test "$(sqlite3 msime.db 'SELECT count(*) FROM wubixsj')" = 723832
 test "$(sqlite3 msime.db "SELECT weight FROM wubi98 WHERE value='保留九八'")" = 123
 test "$(sqlite3 msime.db "SELECT weight FROM wubi86 WHERE value='保留八六'")" = 456
+test "$(sqlite3 others.db 'SELECT count(*) FROM symbol_catalog')" -gt 0
+test "$(sqlite3 others.db 'SELECT count(*) FROM symbol_code')" -gt 0
+test "$(sqlite3 others.db "SELECT symbol FROM symbol_code WHERE code='xl' ORDER BY sort_order LIMIT 1")" = α
 grep -q 'preserve-local-settings' config.toml
 /usr/bin/python3 -I - <<'PY'
 from pathlib import Path
