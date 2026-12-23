@@ -5,6 +5,8 @@
 
 #include "msimeui/apple/AppleRef.h"
 
+#include <cwchar>
+
 namespace
 {
 class LayoutFixture
@@ -65,4 +67,31 @@ TEST_CASE(text_layout_caret_on_an_empty_line_between_lines)
 
     REQUIRE(emptyLine.top == secondLine.top);
     REQUIRE(emptyLine.bottom == secondLine.bottom);
+}
+
+// 回退字体的行度量不能改变候选行的基线和行高（数学字母 𝕏 回落到 STIXTwoMath 时曾因此偏上）。
+TEST_CASE(fallback_glyph_keeps_primary_font_line_metrics)
+{
+    msimeui::apple::AppleRef<CoreTextFactory> factory;
+    REQUIRE(SUCCEEDED(CoreTextCreateFactory(CORETEXT_FACTORY_TYPE_SHARED, __uuidof(CoreTextFactory),
+                                          reinterpret_cast<IUnknown **>(factory.GetAddressOf()))));
+    msimeui::apple::AppleRef<CoreTextFormat> format;
+    REQUIRE(SUCCEEDED(factory->CreateTextFormat(L"Segoe UI", nullptr, CORETEXT_FONT_WEIGHT_NORMAL,
+                                                CORETEXT_FONT_STYLE_NORMAL, CORETEXT_FONT_STRETCH_NORMAL, 16.0f, L"",
+                                                format.GetAddressOf())));
+    format->SetParagraphAlignment(CORETEXT_PARAGRAPH_ALIGNMENT_CENTER);
+    const auto metricsFor = [&](const wchar_t *text) {
+        msimeui::apple::AppleRef<CoreTextLayout> layout;
+        REQUIRE(SUCCEEDED(factory->CreateTextLayout(text, static_cast<UINT32>(std::wcslen(text)), format.Get(), 100.0f,
+                                                    100.0f, layout.GetAddressOf())));
+        CORETEXT_LINE_METRICS metrics = {};
+        UINT32 count = 0;
+        REQUIRE(SUCCEEDED(layout->GetLineMetrics(&metrics, 1, &count)));
+        REQUIRE(count >= 1);
+        return metrics;
+    };
+    const CORETEXT_LINE_METRICS latin = metricsFor(L"X");
+    const CORETEXT_LINE_METRICS fallback = metricsFor(L"\U0001D54F");
+    REQUIRE_NEAR(fallback.baseline, latin.baseline);
+    REQUIRE_NEAR(fallback.height, latin.height);
 }

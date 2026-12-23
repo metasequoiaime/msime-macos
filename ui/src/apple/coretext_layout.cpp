@@ -1062,7 +1062,16 @@ class TextLayout final : public FormatMethods<msimeui::apple::com::ComObject<Cor
                 }
                 else
                 {
-                    auto font = static_cast<CTFontRef>(CFDictionaryGetValue(attributes, kCTFontAttributeName));
+                    // 行高和基线按这一行的请求字体算，不按 CoreText 实际挑中的回退字体。
+                    // 例如数学字母 𝕏 会回落到 STIXTwoMath：它的 ascent 更小且 leading 为 4，
+                    // 若用它的度量，居中后会比同排的普通字符/箭头明显偏上。
+                    CTFontRef font = nullptr;
+                    const CFRange runRange = CTRunGetStringRange(run);
+                    const UINT32 cp = CpAt(runRange.location);
+                    if (cp < attrs_.size() && attrs_[cp].inlineObject < 0)
+                        font = FontFor(attrs_[cp]);
+                    else
+                        font = FormatPrimaryFont(props);
                     if (!font)
                         continue;
                     a = CTFontGetAscent(font);
