@@ -72,4 +72,13 @@ using KeyTapHandler = std::function<bool(int kind, std::uint16_t key_code, std::
 bool InstallGlobalKeyTap(KeyTapHandler handler);
 void RemoveGlobalKeyTap();
 bool IsGlobalKeyTapInstalled();
+
+// --- modifier poll fallback ---
+// Some hosts swallow Option flagsChanged before IMK (for example kitty with
+// macos_option_as_alt), so the IMK frontend never sees Right Option. Polling the HID modifier
+// state sees the device-dependent Right Option bit without Accessibility permission; it only
+// reports edges and is used only when the global key tap is not available.
+using RightOptionPollHandler = std::function<void(bool down)>;
+bool InstallRightOptionPoll(RightOptionPollHandler handler);
+void RemoveRightOptionPoll();
 } // namespace VoiceInput::Platform

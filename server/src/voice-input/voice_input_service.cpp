@@ -2172,22 +2172,31 @@ bool HandleFrontendKey(VoiceInput::Detail::MacKeyEventKind kind, std::uint16_t k
     return HandleMacKey(kind, key_code, modifier_flags);
 }
 
-void InstallKeyboardHook()
+void InstallKeyboardHook(const VoiceInputConfig &config)
 {
     g_keyboard_hook_enabled = true;
     // Mirrors the global WH_KEYBOARD_LL hook when the process is already trusted for
-    // Accessibility; otherwise the IMK frontend path alone drives the gestures.
-    VoiceInput::Platform::InstallGlobalKeyTap(
+    // Accessibility; otherwise the IMK frontend path drives the gestures. Hosts such as kitty
+    // with macos_option_as_alt filter Option flagsChanged before IMK, so without the tap we
+    // also poll the HID Right Option bit (no Accessibility permission needed) for the hold key.
+    const bool tap = VoiceInput::Platform::InstallGlobalKeyTap(
         [](int kind, std::uint16_t key_code, std::uint64_t flags, bool is_repeat) {
             (void)is_repeat;
             return HandleMacKey(static_cast<VoiceInput::Detail::MacKeyEventKind>(kind), key_code, flags);
         });
+    if (!tap && (config.hotkey_ralt || config.hotkey_rctrl_ralt))
+    {
+        VoiceInput::Platform::InstallRightOptionPoll([](bool down) {
+            (void)HandleKeyboardHook(VK_RMENU, down);
+        });
+    }
 }
 
 void UninstallKeyboardHook()
 {
     g_keyboard_hook_enabled = false;
     VoiceInput::Platform::RemoveGlobalKeyTap();
+    VoiceInput::Platform::RemoveRightOptionPoll();
 }
 } // namespace
 
@@ -2282,8 +2291,9 @@ bool VoiceInput::Initialize()
 
     g_message_window = true;
     g_control_thread = std::thread(ControlLoop);
-    if (ShouldInstallKeyboardHook(GetConfiguredVoiceInput()))
-        InstallKeyboardHook();
+    const VoiceInputConfig config = GetConfiguredVoiceInput();
+    if (ShouldInstallKeyboardHook(config))
+        InstallKeyboardHook(config);
     g_initialized = true;
     return true;
 }
@@ -2314,7 +2324,7 @@ void VoiceInput::RefreshKeyboardHook()
         ForceReleaseRAlt();
 
     if (ShouldInstallKeyboardHook(config))
-        InstallKeyboardHook();
+        InstallKeyboardHook(config);
 }
 
 void VoiceInput::SetImeActive(bool active)

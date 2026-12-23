@@ -15,6 +15,27 @@ CFMachPortRef g_tap = nullptr;
 CFRunLoopSourceRef g_source = nullptr;
 KeyTapHandler g_handler;
 
+constexpr CFTimeInterval kRightOptionPollInterval = 0.016;
+constexpr std::uint64_t kDeviceRightOption = 0x40; // NX_DEVICERALTKEYMASK
+CFRunLoopTimerRef g_rightOptionPollTimer = nullptr;
+RightOptionPollHandler g_rightOptionPollHandler;
+bool g_lastRightOptionDown = false;
+
+void RightOptionPollCallback(CFRunLoopTimerRef, void *)
+{
+    if (!g_rightOptionPollHandler)
+        return;
+    const auto flags = static_cast<std::uint64_t>(
+        CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState));
+    const bool down = (flags & kDeviceRightOption) != 0;
+    if (down == g_lastRightOptionDown)
+        return;
+    g_lastRightOptionDown = down;
+    // Copy before invoking: the callback may reinstall or remove the poll.
+    const auto handler = g_rightOptionPollHandler;
+    handler(down);
+}
+
 CGEventRef TapCallback(CGEventTapProxy, CGEventType type, CGEventRef event, void *)
 {
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput)
@@ -93,5 +114,38 @@ void RemoveGlobalKeyTap()
 bool IsGlobalKeyTapInstalled()
 {
     return g_tap != nullptr;
+}
+
+bool InstallRightOptionPoll(RightOptionPollHandler handler)
+{
+    RemoveRightOptionPoll();
+    if (!handler)
+        return false;
+    const auto flags = static_cast<std::uint64_t>(
+        CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState));
+    g_lastRightOptionDown = (flags & kDeviceRightOption) != 0;
+    g_rightOptionPollHandler = std::move(handler);
+    CFRunLoopTimerContext context = {};
+    g_rightOptionPollTimer = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + kRightOptionPollInterval,
+                                                  kRightOptionPollInterval, 0, 0, RightOptionPollCallback, &context);
+    if (!g_rightOptionPollTimer)
+    {
+        g_rightOptionPollHandler = {};
+        return false;
+    }
+    CFRunLoopAddTimer(CFRunLoopGetMain(), g_rightOptionPollTimer, kCFRunLoopCommonModes);
+    return true;
+}
+
+void RemoveRightOptionPoll()
+{
+    if (g_rightOptionPollTimer)
+    {
+        CFRunLoopTimerInvalidate(g_rightOptionPollTimer);
+        CFRunLoopRemoveTimer(CFRunLoopGetMain(), g_rightOptionPollTimer, kCFRunLoopCommonModes);
+        CFRelease(g_rightOptionPollTimer);
+        g_rightOptionPollTimer = nullptr;
+    }
+    g_rightOptionPollHandler = {};
 }
 } // namespace VoiceInput::Platform

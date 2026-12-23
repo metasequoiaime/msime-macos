@@ -1395,6 +1395,31 @@ TEST_CASE(mac_frontend_right_option_hold_starts_and_stops)
     REQUIRE(!VoiceInput::HandleKeyDown(0x00, 0, false));
 }
 
+// The HID modifier poll fallback fires alongside IMK flagsChanged in hosts that forward them;
+// the duplicate down/up edges must not start twice or post a second stop.
+TEST_CASE(mac_duplicate_right_option_edges_are_idempotent)
+{
+    ServiceFixture fixture;
+    SetConfig(TestConfig(true, true));
+    VoiceInput::RefreshKeyboardHook();
+    REQUIRE(QueueDisabledStartBarrier());
+    ReleaseConfigRead();
+    SetConfig(TestConfig(true, true));
+    ResetCapture();
+    REQUIRE(VoiceInput::HandleFlagsChanged(0x3D, (1ull << 19) | 0x40));
+    REQUIRE(VoiceInput::Detail::HandleGestureKey(VK_RMENU, true));
+    PumpMessages();
+    REQUIRE(WaitCaptureEntered());
+    AllowCaptureStart();
+    REQUIRE(WaitRecording());
+    const int stop_before = CaptureStopCount();
+    REQUIRE(VoiceInput::Detail::HandleGestureKey(VK_RMENU, false));
+    (void)VoiceInput::HandleFlagsChanged(0x3D, 0);
+    PumpMessages();
+    REQUIRE(WaitFor([stop_before] { return CaptureStopCount() > stop_before && !VoiceInput::IsRecording(); }));
+    REQUIRE(CaptureStopCount() == stop_before + 1);
+}
+
 namespace test
 {
 std::vector<TestCase> &registry()
@@ -1572,6 +1597,13 @@ void RemoveGlobalKeyTap()
 bool IsGlobalKeyTapInstalled()
 {
     return false;
+}
+bool InstallRightOptionPoll(RightOptionPollHandler)
+{
+    return false;
+}
+void RemoveRightOptionPoll()
+{
 }
 } // namespace VoiceInput::Platform
 

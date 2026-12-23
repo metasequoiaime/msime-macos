@@ -193,6 +193,7 @@
 - `bool VoiceInput::IsGlobalKeyTapActive()`.
   - When the process is already trusted for Accessibility (never prompted), a session CGEventTap replaces the global WH_KEYBOARD_LL hook. It is gated by the same config check.
   - While the tap is active, the Handle* functions return false and do nothing.
+  - Without Accessibility, a 16 ms main-run-loop poll of `CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)` watches the device-dependent Right Option bit (`0x40`) in parallel with the IMK path. This covers hosts such as kitty with `macos_option_as_alt` that filter Option `flagsChanged` before `NSTextInputClient`/IMK (the frontend never receives the press); duplicate edges from both paths are idempotent in the gesture state machine.
 - `VoiceInput::kSyntheticEventTag`.
   - Events the service posts (SendInput and Ctrl+V modes) carry this value in `kCGEventSourceUserData`.
   - The controller must pass such events through untouched, otherwise the posted characters go into the composition engine.
@@ -225,7 +226,7 @@
 - **Known limitations.**
   - Ctrl+Cmd+Space is the system emoji-picker shortcut in many apps; it can win over the Space lock for the Ctrl+Cmd gesture.
   - F9 needs Fn on Apple keyboards unless "use F1, F2… as standard function keys" is on.
-  - Without Accessibility, Esc and hold-release are only seen while this IME is the active input source.
+  - Without Accessibility, Esc and hold-release are only seen while this IME is the active input source. Right Option hold is additionally polled from the HID modifier state so hosts that swallow Option `flagsChanged` before IMK (kitty with `macos_option_as_alt`) still trigger it without Accessibility.
 
 **Tests.** All are in `ctest -R voice`.
 - Reference tests compiled unchanged: `voice_target`, `voice_commit_policy`, `voice_result_card`, `voice_control_dispatch`, and `voice_protocols` (composition_pipe, providers, batch_protocol). `voice_service_lifecycle` uses the reference generator; its `extract_body` helper is in `voice-input/tests/generate_reconnect_fixture.py`.
