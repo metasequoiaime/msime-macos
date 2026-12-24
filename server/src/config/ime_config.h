@@ -25,8 +25,8 @@ struct VoiceInputConfig
     bool hotkey_ctrl_win = false;
     bool hotkey_rctrl_ralt = false;
     bool hotkey_hold_space_lock = true;
-    // doubao | openai | siliconflow | groq
-    std::string asr_provider = "doubao";
+    // apple_device | local | doubao | openai | siliconflow | groq | everyapi | mistral
+    std::string asr_provider = "local";
     // Doubao console generation: api_key (new console, single API Key) | legacy (App ID + Access Token).
     // Empty means "infer from asr_app_key", which keeps configs written before this setting working.
     std::string doubao_auth_mode = "api_key";

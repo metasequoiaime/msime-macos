@@ -12,6 +12,8 @@ class ImkSession
 {
   public:
     static std::unique_ptr<ImkSession> Create(TextClient *client);
+    // input.ime_mode_scope = "global"
+    static bool ImeModeScopeIsGlobal();
     virtual ~ImkSession() = default;
 
     virtual void SetClient(TextClient *client) = 0;

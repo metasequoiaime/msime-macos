@@ -195,7 +195,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
 
     std::map<std::string, std::string> asrTokens;
     std::map<std::string, std::string> polishTokens;
-    std::string asrProvider = "doubao";
+    std::string asrProvider = "local";
     std::string authMode = "api_key";
     std::string polishProvider = "siliconflow";
     std::vector<Preset> presets = FallbackPresets();
@@ -521,7 +521,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
                 presets = std::move(next);
         }
 
-        asrProvider = model.GetString("voice_input.asr_provider", "doubao");
+        asrProvider = model.GetString("voice_input.asr_provider", "local");
         asrTokens = ReadProviderMap(model, "voice_input", "asr_token", asrProvider, kAsrProviders, true);
         asrProviderDropdown->SetValue(asrProvider);
         authMode = model.GetString("voice_input.doubao_auth_mode") == "legacy" ? "legacy" : "api_key";

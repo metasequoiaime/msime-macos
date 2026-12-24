@@ -278,7 +278,7 @@
 - 英文候选翻译与音标：中文候选和英文候选各有翻译开关、目标语种、在线服务和词性/单条释义设置，老配置升级时沿用原来的中文设置。新增免费的哔哩哔哩 Index-Translate，出厂默认改用它。候选窗可在译文前显示 english.db 的音标，译文字体和字号可单独设置（字号上限暂随候选字号为 32）。配置写入改为只认独占一行的段头，避免注释里的 `[translation].xxx` 把新键插错段。
 - 外观与日语：新增选中候选文字色和底色开关、设置窗口繁体显示（msimeui 显示文字转换加 OpenCC），悬浮工具栏拖动后记录位置（旧的 NSWindow 自动保存位置迁移进配置）。日语补齐行内与候选窗预编辑样式、按假名移动删除、JIS 假名直输和 Ctrl+Shift+R 中日切换。按键入口把 kVK_* 物理键码换成同位置的 Set 1 扫描码，¥ 和 ろ 键也交给输入法，已选部分在 IMK 里显示为粗下划线。
 - WebDAV / S3 用户数据同步：移植 `[sync]` 配置段（密码与密钥走钥匙串加密）和 `remote_store_*` 传输层（libcurl，SigV4 的哈希与 HMAC 改用 CommonCrypto）。`sync_merge` 按日志合并词库、按键合并配置，`sync_service` 按设备分目录。备份模块补上去凭据导出、合并导入和用户词库合并回放，设置侧栏新增「数据同步」页。自动上传与参考实现一致，暂未接入。还没有对真实的 WebDAV 或 S3 服务端手工验证。
-- 菜单栏与切换提示：菜单栏只显示一个带彩色 logo 的「水杉」输入源项；英文模式在 Info.plist 中隐藏，仅作 Shift 切换的内部状态。切换中英文时不再调用 IMK 的 `selectInputMode:`（它会让系统弹出带输入源图标和文字的提示框），改由 Server 的 `CaretStateIndicator` 在光标旁自绘「中」或「英」；`general.caret_state_indicator` 默认开启。
+- 菜单栏与切换提示：菜单栏只显示一个带彩色 logo 的「水杉」输入源项；英文模式在 Info.plist 中隐藏，仅作 Shift 切换的内部状态。切换中英文时不再调用 IMK 的 `selectInputMode:`（它会让系统弹出带输入源图标和文字的提示框），改由 Server 的 `CaretStateIndicator` 在光标旁自绘「中」或「英」；`general.caret_state_indicator` 当时默认开启，2026-12-24 起新装默认关闭。
 - 仍待移植：`ai_assistant.candidate_position`（依赖候选重排 PlaceAtFirstPageEnd）、日语 F6–F9 换写法、日语候选键与独立日文标点。`general.clean_mode` 与 `general.enable_emoji` 在参考实现里没有代码读取，属于废键。`scripts/verify-macos.sh` 按页面 ID 校验截图，并在临时配置中开启手写识别板按钮。
 
 ## 对照 Windows ee9baa2350bee7d1c46556b675cc6b7f1bf51991 的集成进展
@@ -384,3 +384,8 @@
 - **更新检查**：官网清单没有登记 macOS 安装包时不再提示新版本；「自动下载更新」在发布 `.pkg` 之前隐藏（`kMacInstallerPublished`）。
 - **注音选词**：Tab / Shift+Tab 改为整页翻，首尾页不回绕，与参考实现一致。
 - **未移植**：繁体写法记忆（`traditional_variant_choice_*` 以及它依赖的 `attached_items` 展开规则）、日语单独标点（`JapaneseMarkRequest`）、注音共用主候选窗。
+
+### 新装默认配置与中英文状态（2026-12-24）
+
+- **默认配置**：新装的 `voice_input.asr_provider` 改为 `local`，`general.caret_state_indicator` 改为关闭，与参考实现的安装模板一致。两项都列入 `KeepsPreviousDefaultOnUpgrade`，升级用户保留原值；同时补齐参考实现已有的符号混输、快捷短语、日期时间三类条目。
+- **中英文状态**：`input.ime_mode_scope` 以前在 macOS 上不起作用，所有应用总是共享一个状态，切到其他输入法再切回来也不会回到 `default_ime_mode`。现由 `imk/ime_mode_memory.h` 处理：`app` 按应用（bundle identifier）分别记忆，应用退出后忘掉；`global` 全局统一；切到其他输入法时全部清空。

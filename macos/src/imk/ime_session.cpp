@@ -1,6 +1,7 @@
 // ImkSession 的实现：把 IMK 的事件交给前端 TextService。
 #include "imk/ime_session.h"
 
+#include "config/ime_config.h"
 #include "core/text_service.h"
 #include "imk/key_translation.h"
 
@@ -83,4 +84,9 @@ class TextServiceSession final : public ImkSession
 std::unique_ptr<ImkSession> ImkSession::Create(TextClient *client)
 {
     return std::make_unique<TextServiceSession>(client);
+}
+
+bool ImkSession::ImeModeScopeIsGlobal()
+{
+    return IsConfiguredImeModeScopeGlobal();
 }

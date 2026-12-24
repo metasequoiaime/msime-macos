@@ -25,7 +25,7 @@ scripts/verify-macos.sh
 
 默认构建使用临时签名。系统可能拒绝注册临时签名的输入法。可通过 `SIGN_IDENTITY` 指定本机可用的开发者签名身份。开发构建没有经过 Apple 公证。
 
-`scripts/install.sh` 将应用安装到 `~/Library/Input Methods/msime-macos.app`，迁移相同 Bundle ID 的旧版 `MetasequoiaIME.app`，保留另一套「水杉输入法」。安装后脚本用 `open -g` 启动输入法，保持当前应用的焦点。手动启动时请勿加 `-j`，它会连同候选窗一起隐藏。首次安装可能需要重新登录。「系统设置 → 键盘 → 输入法 → 简体中文」下的输入法名称为「水杉」，菜单栏只显示一个彩色水杉 logo 状态项。按 Shift 切换中英文时，光标旁显示输入法自绘的「中」或「英」提示（对应「设置 → 悬浮工具栏 → 光标状态提示」，默认开启）。配置和学习词库仍保存在 `~/Library/Application Support/metasequoiaime`。
+`scripts/install.sh` 将应用安装到 `~/Library/Input Methods/msime-macos.app`，迁移相同 Bundle ID 的旧版 `MetasequoiaIME.app`，保留另一套「水杉输入法」。安装后脚本用 `open -g` 启动输入法，保持当前应用的焦点。手动启动时请勿加 `-j`，它会连同候选窗一起隐藏。首次安装可能需要重新登录。「系统设置 → 键盘 → 输入法 → 简体中文」下的输入法名称为「水杉」，菜单栏只显示一个彩色水杉 logo 状态项。按 Shift 切换中英文时，光标旁显示输入法自绘的「中」或「英」提示（对应「设置 → 悬浮工具栏 → 光标状态提示」，新安装默认关闭）。配置和学习词库仍保存在 `~/Library/Application Support/metasequoiaime`。
 
 ## 功能与验证边界
 

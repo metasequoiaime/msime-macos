@@ -13,6 +13,7 @@
 
 #import "imk/input_controller.h"
 #import "imk/imk_text_client.h"
+#include "imk/ime_mode_memory.h"
 #include "imk/ime_session.h"
 #include "imk/menu_actions.h"
 #include "panels/panel_key_injector_mac.h"
@@ -55,6 +56,15 @@ NSHashTable<MSInputController *> *LiveControllers()
 
 NSString *const kOurBundleIdentifier = @"com.metasequoiaime.inputmethod.MetasequoiaIME";
 
+// 中/英文是输入法自己的内部状态：只用自绘的光标状态提示（CaretStateIndicator）显示 中/英，
+// 不再调用 IMK 的 selectInputMode:，因为系统会据此在光标旁弹出带输入源图标和 TISIconLabels
+// 的系统提示（水杉 logo + 水杉）。记忆范围由 input.ime_mode_scope 决定。
+msime::imk::ImeModeMemory &ModeMemory()
+{
+    static msime::imk::ImeModeMemory memory;
+    return memory;
+}
+
 bool IsOurInputSourceSelected()
 {
     TISInputSourceRef source = TISCopyCurrentKeyboardInputSource();
@@ -79,6 +89,7 @@ void SelectedInputSourceChanged(CFNotificationCenterRef, void *, CFStringRef, co
       {
           [controller msimeTerminalDeactivate];
       }
+      ModeMemory().Clear();
     });
 }
 
@@ -93,17 +104,20 @@ void EnsureInputSourceObserver()
     CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), nullptr, SelectedInputSourceChanged,
                                     kTISNotifySelectedKeyboardInputSourceChanged, nullptr,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
+    [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserverForName:NSWorkspaceDidTerminateApplicationNotification
+                    object:nil
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+                  NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+                  if (app.bundleIdentifier != nil)
+                      ModeMemory().ForgetApp(app.bundleIdentifier.UTF8String);
+                }];
 }
 } // namespace
 
 namespace
 {
-// 中/英文是输入法自己的内部状态：只用自绘的光标状态提示（CaretStateIndicator）显示 中/英，
-// 不再调用 IMK 的 selectInputMode:，因为系统会据此在光标旁弹出带输入源图标和 TISIconLabels
-// 的系统提示（水杉 logo + 水杉）。所有文本客户端共享同一个模式。
-bool gSharedImeOpen = true;
-bool gSharedImeOpenKnown = false;
-
 // The currently focused IMK controller. The in-process screen keyboard injects
 // keys straight into this session so typing Chinese shows candidates without
 // requiring Accessibility permission for CGEventPost.
@@ -160,6 +174,7 @@ bool InjectScreenKeyboardStroke(const msime::panels::ImeKeyStroke &stroke)
     std::unique_ptr<ImkSession> _session;
     BOOL _active;
     BOOL _activating;
+    std::string _modeApp;
 }
 
 - (instancetype)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)inputClient
@@ -357,14 +372,13 @@ bool InjectScreenKeyboardStroke(const msime::panels::ImeKeyStroke &stroke)
     return _session->HandleEvent(raw) ? YES : NO;
 }
 
-// 会话的中/英文状态变了（Shift、语言栏、配置或外部切换）。同步给之后激活的客户端；
+// 会话的中/英文状态变了（Shift、语言栏、配置或外部切换）。记下来供之后激活时恢复；
 // 同时不触发系统菜单/提示框，光标旁只由 Server 的 CaretStateIndicator 自绘 中/英。
 - (void)rememberSessionMode
 {
     if (!_active || !_session || _activating)
         return;
-    gSharedImeOpen = _session->IsImeOpen();
-    gSharedImeOpenKnown = true;
+    ModeMemory().Remember(_modeApp, _session->IsImeOpen());
 }
 
 - (void)activateServer:(id)sender
@@ -379,15 +393,11 @@ bool InjectScreenKeyboardStroke(const msime::panels::ImeKeyStroke &stroke)
     gScreenKeyboardTarget = self;
     _activating = YES;
     _session->Activate();
-    if (!gSharedImeOpenKnown)
-    {
-        gSharedImeOpen = _session->IsImeOpen();
-        gSharedImeOpenKnown = true;
-    }
-    else if (_session->IsImeOpen() != gSharedImeOpen)
-    {
-        _session->SetImeOpen(gSharedImeOpen);
-    }
+    _modeApp = _textClient->BundleIdentifier();
+    const auto remembered = ModeMemory().Recall(_modeApp, ImkSession::ImeModeScopeIsGlobal());
+    if (remembered && _session->IsImeOpen() != *remembered)
+        _session->SetImeOpen(*remembered);
+    ModeMemory().Remember(_modeApp, _session->IsImeOpen());
     _activating = NO;
 }
 

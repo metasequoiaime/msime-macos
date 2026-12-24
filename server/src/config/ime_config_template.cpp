@@ -71,6 +71,10 @@ bool KeepsPreviousDefaultOnUpgrade(const std::string &assignment_id)
         MakeTomlAssignmentId("general", "candidate_translations"),
         MakeTomlAssignmentId("general", "english_candidate_translations"),
         MakeTomlAssignmentId("general", "floating_toolbar_font_size"),
+        // 新装默认关闭；老用户一直看得到光标旁的 中/英 提示，不因升级消失。
+        MakeTomlAssignmentId("general", "caret_state_indicator"),
+        // 新装默认把符号、快捷短语、日期时间混进候选；老用户的候选列表不因升级多出或少掉东西。
+        MakeTomlAssignmentId("general", "symbol_mixed_input"),
         MakeTomlAssignmentId("association", "sentence_wordlattice"),
         MakeTomlAssignmentId("input", "default_ime_mode"),
         MakeTomlAssignmentId("appearance", "candidate_window_layout"),
@@ -79,8 +83,13 @@ bool KeepsPreviousDefaultOnUpgrade(const std::string &assignment_id)
         MakeTomlAssignmentId("helpcode", "quanpin_helpcode"),
         MakeTomlAssignmentId("utility", "emoji_mode"),
         MakeTomlAssignmentId("utility", "kaomoji_mode"),
+        MakeTomlAssignmentId("utility", "quick_phrase_candidates"),
+        MakeTomlAssignmentId("utility", "date_time_candidates"),
+        MakeTomlAssignmentId("utility", "date_time_menu"),
         MakeTomlAssignmentId("voice_input", "voice_input"),
         MakeTomlAssignmentId("voice_input", "doubao_enable_ddc"),
+        // 新装默认本地离线识别；老用户多半已填好豆包 Token，不能升级一次就被换到一个还没下载的本地模型。
+        MakeTomlAssignmentId("voice_input", "asr_provider"),
         MakeTomlAssignmentId("ai_assistant", "enabled"),
         MakeTomlAssignmentId("tencent_tmt", "enabled"),
         MakeTomlAssignmentId("aliyun_mt", "enabled"),

@@ -15,6 +15,7 @@
 
 #include "core/text_service.h"
 #include "imk/key_translation.h"
+#include "imk/ime_mode_memory.h"
 #include "imk/kitty_text_rewrite.h"
 #include "config/ime_config.h"
 #include "config/ime_config_internal.h"
@@ -196,6 +197,24 @@ int RunPipeline(bool checkReload)
     CHECK(msime::imk::IsKittyBundleIdentifier("net.kovidgoyal.kitty"));
     CHECK(!msime::imk::IsKittyBundleIdentifier("com.apple.Terminal"));
     CHECK((msime::imk::BuildKittyDeleteRewriteText(L'。') == std::wstring(L" \x7f\x7f。")));
+    {
+        msime::imk::ImeModeMemory memory;
+        CHECK(!memory.Recall("a", false).has_value());
+        CHECK(!memory.Recall("a", true).has_value());
+        memory.Remember("a", false);
+        CHECK(memory.Recall("a", false) == std::optional<bool>(false));
+        CHECK(!memory.Recall("b", false).has_value());
+        CHECK(memory.Recall("b", true) == std::optional<bool>(false));
+        memory.Remember("b", true);
+        CHECK(memory.Recall("a", false) == std::optional<bool>(false));
+        CHECK(memory.Recall("a", true) == std::optional<bool>(true));
+        memory.ForgetApp("a");
+        CHECK(!memory.Recall("a", false).has_value());
+        CHECK(memory.Recall("b", false) == std::optional<bool>(true));
+        memory.Clear();
+        CHECK(!memory.Recall("b", false).has_value());
+        CHECK(!memory.Recall("b", true).has_value());
+    }
     if (!std::getenv("METASEQUOIA_IME_CONFIG_DIR") || !std::getenv("METASEQUOIA_IME_DATA_DIR"))
         return 2;
     ImeServiceOptions options;

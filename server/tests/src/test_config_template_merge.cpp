@@ -152,8 +152,8 @@ TEST_CASE(shipped_caret_indicator_defaults_and_upgrade_behavior)
     std::ifstream development(working_path, std::ios::binary);
     REQUIRE(static_cast<bool>(development));
     const std::string working((std::istreambuf_iterator<char>(development)), {});
-    REQUIRE(toml::parse(installed)["general"]["caret_state_indicator"].value_or(false));
-    REQUIRE(toml::parse(working)["general"]["caret_state_indicator"].value_or(false));
+    REQUIRE(!toml::parse(installed)["general"]["caret_state_indicator"].value_or(true));
+    REQUIRE(!toml::parse(working)["general"]["caret_state_indicator"].value_or(true));
     // value_or(true) also fails when a template omits the key: an upgrade
     // would then drop a user's choice (MergeConfigIntoTemplate keeps only
     // keys the shipped template has).
@@ -167,18 +167,39 @@ TEST_CASE(shipped_caret_indicator_defaults_and_upgrade_behavior)
 
     const std::string old_template = "[general]\nfloating_toolbar = true\n";
     const auto upgraded = toml::parse(MergeConfigIntoTemplate(installed, old_template, old_template));
-    REQUIRE(upgraded["general"]["caret_state_indicator"].value_or(false));
+    REQUIRE(!upgraded["general"]["caret_state_indicator"].value_or(true));
 
     const std::string enabled = "[general]\nfloating_toolbar = true\ncaret_state_indicator = true\n";
     const auto preserved = toml::parse(MergeConfigIntoTemplate(installed, enabled, old_template));
     REQUIRE(preserved["general"]["caret_state_indicator"].value_or(false));
 
-    // A value identical to the previous baseline is indistinguishable from an untouched default.
+    // macOS shipped this on by default before: existing users keep it although fresh installs start off.
     const auto changed = toml::parse(MergeConfigIntoTemplate(installed, enabled, enabled));
     REQUIRE(changed["general"]["caret_state_indicator"].value_or(false));
     const std::string previous_off = "[general]\nfloating_toolbar = true\ncaret_state_indicator = false\n";
     const auto opted_in = toml::parse(MergeConfigIntoTemplate(installed, enabled, previous_off));
     REQUIRE(opted_in["general"]["caret_state_indicator"].value_or(false));
+}
+
+TEST_CASE(fresh_install_defaults_match_windows_and_upgrades_keep_old_ones)
+{
+    std::ifstream input(MSIME_DEFAULT_CONFIG_PATH, std::ios::binary);
+    REQUIRE(static_cast<bool>(input));
+    const std::string installed((std::istreambuf_iterator<char>(input)), {});
+    const auto fresh = toml::parse(MergeConfigIntoTemplate(installed, "", ""));
+    REQUIRE_EQ(fresh["input"]["default_ime_mode"].value_or(std::string()), std::string("chinese"));
+    REQUIRE_EQ(fresh["input"]["ime_mode_scope"].value_or(std::string()), std::string("app"));
+    REQUIRE_EQ(fresh["voice_input"]["asr_provider"].value_or(std::string()), std::string("local"));
+
+    const std::string previous = "[general]\nsymbol_mixed_input = false\n"
+                                 "[utility]\nquick_phrase_candidates = false\ndate_time_candidates = false\n"
+                                 "date_time_menu = true\n[voice_input]\nasr_provider = \"doubao\"\n";
+    const auto upgraded = toml::parse(MergeConfigIntoTemplate(installed, previous, previous));
+    REQUIRE(!upgraded["general"]["symbol_mixed_input"].value_or(true));
+    REQUIRE(!upgraded["utility"]["quick_phrase_candidates"].value_or(true));
+    REQUIRE(!upgraded["utility"]["date_time_candidates"].value_or(true));
+    REQUIRE(upgraded["utility"]["date_time_menu"].value_or(false));
+    REQUIRE_EQ(upgraded["voice_input"]["asr_provider"].value_or(std::string()), std::string("doubao"));
 }
 
 TEST_CASE(shipped_translation_pos_defaults_and_upgrade_preserve_user_choice)

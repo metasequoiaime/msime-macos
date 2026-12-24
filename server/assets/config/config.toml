@@ -18,8 +18,8 @@ tsf_diagnostic_log = false
 candidate_window_diagnostic_log = false
 # 悬浮工具栏
 floating_toolbar = true
-# 切换输入状态时在光标附近显示自绘的 中/英 等短暂提示（与悬浮工具栏独立，默认开启）
-caret_state_indicator = true
+# 切换输入状态时在光标附近显示自绘的 中/英 等短暂提示（与悬浮工具栏独立，默认关闭）
+caret_state_indicator = false
 # 焦点切换到另一个输入框（包括其他窗口中的）时，也提示当前中英文状态（需先开启光标状态提示）
 caret_state_indicator_on_focus = false
 # 光标状态提示位置：top-left / top / top-right / bottom-left / bottom / bottom-right（top、bottom 为正上方、正下方）
@@ -615,7 +615,9 @@ hotkey_hold_space_lock = true
 # ASR 服务: apple_device | local | doubao | openai | siliconflow | groq | everyapi | mistral
 # apple_device 使用 macOS 设备端语音识别，无需 Token，不回退到在线服务，也不执行在线润色。
 # openai / siliconflow / groq 均走 OpenAI 兼容的 /v1/audio/transcriptions。
-asr_provider = "doubao"
+# local 在本机离线识别，不联网也不需要 Token；模型不随安装包分发，需在设置页下载。
+# 新装默认 local；升级用户保留原来的服务商。
+asr_provider = "local"
 # 豆包鉴权方式: api_key | legacy
 #   api_key：新版控制台，只需一个 API Key，填入 asr_token 即可，asr_app_key 不使用。
 #   legacy：旧版控制台，App ID + Access Token（Secret Key 不使用），两项都要填。
