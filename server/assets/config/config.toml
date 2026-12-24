@@ -14,6 +14,8 @@ theme = "dark"
 diagnostic_log = false
 # TSF 端批量诊断日志（默认关闭；不记录输入内容或候选文本）
 tsf_diagnostic_log = false
+# 候选框诊断日志（旧键，与 diagnostic_log 同步；默认关闭）
+candidate_window_diagnostic_log = false
 # 悬浮工具栏
 floating_toolbar = true
 # 切换输入状态时在光标附近显示自绘的 中/英 等短暂提示（与悬浮工具栏独立，默认开启）
@@ -42,8 +44,6 @@ floating_toolbar_auto_hide_delay = 5
 floating_toolbar_shadow = true
 # 悬浮工具栏上次拖到的位置（屏幕像素，工具栏左上角），拖动后自动记录；[] 表示放在默认的右下角
 floating_toolbar_position = []
-# Emoji
-enable_emoji = true
 # 翻页方式
 paging_minus_equal = true
 paging_comma_period = true
@@ -730,6 +730,12 @@ v_mode = true # V 模式：V 后接数字转中文（V123、V123.45）或计算�
 # AI Assistant
 # AI 辅助
 #
+[dr_dict]
+enabled = false # 候选右键菜单增加「查词典」
+lookup_candidate_ctrl_shift_enter = false # Ctrl+Shift+Enter 查询高亮候选；需先开启 enabled
+lookup_preedit_ctrl_alt_enter = false # Ctrl+Alt+Enter 查询当前预编辑；需先开启 enabled
+english_popup = true # 英文候选模式下把 DR Dict 弹窗停靠在候选窗旁，显示高亮候选的词典释义；需先开启 enabled
+
 [ai_assistant]
 enabled = true
 provider = "deepseek"

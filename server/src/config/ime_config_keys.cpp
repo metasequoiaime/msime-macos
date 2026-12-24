@@ -336,7 +336,7 @@ std::wstring FormatEnumerationCommaWorkerPayload()
                                                                g_enumeration_comma_slash_enabled));
 }
 
-const std::string &GetConfiguredPunctuationLock()
+std::string GetConfiguredPunctuationLock()
 {
     return g_punctuation_lock;
 }

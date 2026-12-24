@@ -51,7 +51,7 @@ bool SetConfiguredCaretStateIndicatorOnFocus(bool enabled)
     return true;
 }
 
-const std::string &GetConfiguredCaretStateIndicatorPosition()
+std::string GetConfiguredCaretStateIndicatorPosition()
 {
     return g_caret_state_indicator_position;
 }
@@ -66,34 +66,34 @@ bool SetConfiguredCaretStateIndicatorPosition(const std::string &position)
     return true;
 }
 
-const FloatingToolbarItemsConfig &GetConfiguredFloatingToolbarItems()
+FloatingToolbarItemsConfig GetConfiguredFloatingToolbarItems()
 {
     return g_floating_toolbar_items;
 }
 
 bool SetConfiguredFloatingToolbarItemEnabled(const std::string &item, bool enabled)
 {
-    bool *target = nullptr;
+    bool FloatingToolbarItemsConfig::*target = nullptr;
     if (item == "fullwidth")
-        target = &g_floating_toolbar_items.fullwidth;
+        target = &FloatingToolbarItemsConfig::fullwidth;
     else if (item == "punctuation")
-        target = &g_floating_toolbar_items.punctuation;
+        target = &FloatingToolbarItemsConfig::punctuation;
     else if (item == "character_set")
-        target = &g_floating_toolbar_items.character_set;
+        target = &FloatingToolbarItemsConfig::character_set;
     else if (item == "emoji")
-        target = &g_floating_toolbar_items.emoji;
+        target = &FloatingToolbarItemsConfig::emoji;
     else if (item == "screen_keyboard")
-        target = &g_floating_toolbar_items.screen_keyboard;
+        target = &FloatingToolbarItemsConfig::screen_keyboard;
     else if (item == "handwriting")
-        target = &g_floating_toolbar_items.handwriting;
+        target = &FloatingToolbarItemsConfig::handwriting;
     else if (item == "settings")
-        target = &g_floating_toolbar_items.settings;
+        target = &FloatingToolbarItemsConfig::settings;
     else
         return false;
 
     if (!WriteConfiguredValue("general", "floating_toolbar_" + item, enabled ? "true" : "false"))
         return false;
-    *target = enabled;
+    g_floating_toolbar_items.update([&](auto &items) { items.*target = enabled; });
     return true;
 }
 

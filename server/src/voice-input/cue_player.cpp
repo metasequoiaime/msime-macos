@@ -2,6 +2,8 @@
 #include "miniaudio.h"
 #include "string_convert.h"
 
+#include <dispatch/dispatch.h>
+
 #include <cstdio>
 
 CuePlayer::CuePlayer()
@@ -24,6 +26,7 @@ CuePlayer::~CuePlayer()
 
 bool CuePlayer::init(const std::wstring &start_path, const std::wstring &end_path, bool open_now)
 {
+    std::lock_guard lock(idle_->mutex);
     shutdown();
     start_path_ = start_path;
     end_path_ = end_path;
@@ -33,6 +36,7 @@ bool CuePlayer::init(const std::wstring &start_path, const std::wstring &end_pat
 
 bool CuePlayer::open()
 {
+    std::lock_guard lock(idle_->mutex);
     if (engine_initialized_)
     {
         return true;
@@ -42,7 +46,9 @@ bool CuePlayer::open()
         return false;
     }
 
-    if (ma_engine_init(nullptr, engine_) != MA_SUCCESS)
+    ma_engine_config config = ma_engine_config_init();
+    config.noAutoStart = MA_TRUE;
+    if (ma_engine_init(&config, engine_) != MA_SUCCESS)
     {
         printf("[AUDIO] CuePlayer engine init failed.\n");
         fflush(stdout);
@@ -50,6 +56,7 @@ bool CuePlayer::open()
         return false;
     }
     engine_initialized_ = true;
+    idle_->engine = engine_;
 
     load_sound(start_path_, start_sound_, &start_loaded_, "start");
     load_sound(end_path_, end_sound_, &end_loaded_, "end");
@@ -59,6 +66,7 @@ bool CuePlayer::open()
 
 void CuePlayer::shutdown()
 {
+    std::lock_guard lock(idle_->mutex);
     if (start_loaded_)
     {
         ma_sound_uninit(start_sound_);
@@ -71,6 +79,8 @@ void CuePlayer::shutdown()
         end_loaded_ = false;
     }
 
+    ++idle_->generation;
+    idle_->engine = nullptr;
     if (engine_initialized_)
     {
         ma_engine_uninit(engine_);
@@ -81,18 +91,21 @@ void CuePlayer::shutdown()
 
 void CuePlayer::play_start()
 {
+    std::lock_guard lock(idle_->mutex);
     open();
     play_sound(start_sound_, start_loaded_, "start");
 }
 
 void CuePlayer::play_end()
 {
+    std::lock_guard lock(idle_->mutex);
     open();
     play_sound(end_sound_, end_loaded_, "end");
 }
 
 double CuePlayer::start_duration_ms()
 {
+    std::lock_guard lock(idle_->mutex);
     if (!start_loaded_ || !engine_initialized_)
         return 0.0;
     float seconds = 0.0f;
@@ -144,14 +157,38 @@ bool CuePlayer::play_sound(ma_sound *sound, bool loaded_flag, const char *label)
         return false;
     }
 
-    if (ma_sound_start(sound) != MA_SUCCESS)
+    if (ma_engine_start(engine_) != MA_SUCCESS || ma_sound_start(sound) != MA_SUCCESS)
     {
         printf("[AUDIO] Failed to play %s cue.\n", label);
         fflush(stdout);
+        schedule_idle_stop();
         return false;
     }
 
+    schedule_idle_stop();
     return true;
+}
+
+void CuePlayer::schedule_idle_stop()
+{
+    struct Request
+    {
+        std::weak_ptr<IdleStop> idle;
+        std::uint64_t generation;
+    };
+    constexpr std::int64_t kIdleDelay = 5 * static_cast<std::int64_t>(NSEC_PER_SEC);
+    auto *request = new Request{idle_, ++idle_->generation};
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, kIdleDelay), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+                     request, [](void *context) {
+                         const std::unique_ptr<Request> request(static_cast<Request *>(context));
+                         const auto idle = request->idle.lock();
+                         if (!idle)
+                             return;
+                         std::lock_guard lock(idle->mutex);
+                         // 期间又播放过或已关闭：由更新的那次任务负责。
+                         if (idle->engine && idle->generation == request->generation)
+                             ma_engine_stop(idle->engine);
+                     });
 }
 
 std::string CuePlayer::wstring_to_utf8(const std::wstring &wstr) const

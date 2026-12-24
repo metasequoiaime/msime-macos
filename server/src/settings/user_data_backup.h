@@ -24,6 +24,9 @@ struct Context
     std::filesystem::path config_dir;
 };
 
+// 导入期间持有的跨进程具名锁。停掉输入法后系统随时会因为用户按键把它重新拉起，新进程要等这把锁放开再打开数据库。
+inline constexpr char kImportLockName[] = "MetasequoiaIme.UserDataImport";
+
 // Paths resolved through CommonUtils, i.e. the live user profile.
 Context DefaultContext();
 

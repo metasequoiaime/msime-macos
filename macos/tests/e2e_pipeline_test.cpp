@@ -403,6 +403,34 @@ int RunPipeline(bool checkReload)
         std::printf("digit 2 commit: %s\n", client.commits.empty() ? "" : U8(client.commits.back()).c_str());
         const std::wstring secondOnFirstPage = client.commits.empty() ? L"" : client.commits.back();
 
+        // 2b. 数字 0 不对应任何候选：组合原样保留，不上屏也不清空预编辑。小键盘 0 同。
+        for (const auto zero : {static_cast<UINT>('0'), static_cast<UINT>(VK_NUMPAD0)})
+        {
+            Type(service, "shi");
+            Settle(service);
+            const auto commitsBeforeZero = client.commits.size();
+            CHECK(Press(service, zero, L'0'));
+            Settle(service);
+            CHECK(service.IsComposing());
+            CHECK(service.KeystrokeBuffer() == L"shi");
+            CHECK(client.commits.size() == commitsBeforeZero);
+            Press(service, VK_ESCAPE, 0x1B);
+            Settle(service);
+        }
+
+        // 2c. 空格选词的回复还没到就按数字：数字不能越过候选先进文档。
+        {
+            Type(service, "ni");
+            Settle(service);
+            const auto commitsBefore = client.commits.size();
+            CHECK(Press(service, VK_SPACE, L' '));
+            CHECK(Press(service, '1', L'1'));
+            Settle(service);
+            CHECK(client.commits.size() == commitsBefore + 2);
+            CHECK(!client.commits.empty() && client.commits.back() == L"1");
+            CHECK(!service.IsComposing());
+        }
+
         // 3. 翻页（=）后再选第 1 个：与第一页的不同
         Type(service, "shi");
         Settle(service);
@@ -750,6 +778,21 @@ int RunPipeline(bool checkReload)
             CHECK(Press(service, VK_RETURN, L'\r'));
             CHECK(!service.IsComposing());
             CHECK(!client.commits.empty() && client.commits.back() == L"你好");
+            // Tab 整页翻：同一个数字键在第二页选到的字与 Shift+Tab 翻回第一页后选到的不同。
+            const auto pick = [&](bool turnBack) {
+                Type(service, "g4");
+                CHECK(Press(service, VK_SPACE, L' '));
+                CHECK(Press(service, VK_TAB, L'\t'));
+                if (turnBack)
+                    CHECK(Press(service, VK_TAB, L'\t', true));
+                CHECK(Press(service, '1', L'1'));
+                const auto text = client.marked;
+                CHECK(!text.empty());
+                CHECK(Press(service, VK_RETURN, L'\r'));
+                return text;
+            };
+            CHECK(pick(true) != pick(false));
+            CHECK(!service.IsComposing());
             Type(service, "su");
             CHECK(Press(service, VK_BACK, L'\b'));
             CHECK(client.marked == L"ㄋ");

@@ -5,9 +5,11 @@
 #include "engine/core/wubi_profile.h"
 #include "config/paging_helpcode_groups.h"
 #include <Windows.h>
+#include <sys/stat.h>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -47,8 +49,8 @@ std::string g_session_backend = "legacy";
 
 namespace ime_config_detail
 {
-SchemeType g_input_scheme = SchemeType::Shuangpin;
-std::string g_input_mode = "chinese";
+std::atomic<SchemeType> g_input_scheme{SchemeType::Shuangpin};
+ConfigValue<std::string> g_input_mode{"chinese"};
 std::atomic<bool> g_configured_input_mode_japanese{false};
 std::atomic<ActiveInputMode> g_active_input_mode{ActiveInputMode::Configured};
 std::atomic<bool> g_trilingual_cycle_enabled{false};
@@ -56,126 +58,127 @@ std::atomic_bool g_japanese_kana_layout{false};
 std::atomic<bool> g_japanese_edit_by_kana{true};
 std::atomic<japanese::PreeditStyle> g_japanese_inline_style{japanese::PreeditStyle::Kana};
 std::atomic<japanese::PreeditStyle> g_japanese_candidate_style{japanese::PreeditStyle::Kana};
-std::string g_character_set = "simplified";
-std::string g_default_ime_mode = "chinese";
-std::string g_ime_mode_scope = "app";
-bool g_switch_language_shift_enabled = true;
-bool g_switch_language_ctrl_enabled = false;
-bool g_switch_language_ctrl_alt_space_enabled = true;
+ConfigValue<std::string> g_character_set{"simplified"};
+ConfigValue<std::string> g_default_ime_mode{"chinese"};
+ConfigValue<std::string> g_ime_mode_scope{"app"};
+std::atomic<bool> g_switch_language_shift_enabled{true};
+std::atomic<bool> g_switch_language_ctrl_enabled{false};
+std::atomic<bool> g_switch_language_ctrl_alt_space_enabled{true};
 std::atomic<bool> g_japanese_shortcut_enabled{false};
-bool g_character_set_shortcut_enabled = true;
-bool g_commit_pinyin_shift_enter_enabled = true;
-InputStateShortcutValues g_input_state_shortcuts = [] {
+std::atomic<bool> g_character_set_shortcut_enabled{true};
+std::atomic<bool> g_commit_pinyin_shift_enter_enabled{true};
+ConfigValue<InputStateShortcutValues> g_input_state_shortcuts{[] {
     InputStateShortcutValues values;
     const auto defaults = FanyImeInputStateShortcuts::Defaults();
     for (std::size_t i = 0; i < values.size(); ++i)
         values[i] = defaults[i];
     return values;
-}();
-int g_candidate_page_size = 8;
-std::string g_candidate_font = "Noto Sans SC";
-std::string g_candidate_english_font = "Segoe UI";
-std::string g_candidate_default_font = "Microsoft YaHei";
-std::vector<std::string> g_candidate_fallback_fonts = {"Noto Sans SC", "Microsoft YaHei"};
-int g_candidate_font_size = 16;
-int g_candidate_window_preedit_font_size = 16;
-std::string g_candidate_translation_font;
-int g_candidate_translation_font_size = 0;
+}()};
+std::atomic<int> g_candidate_page_size{8};
+ConfigValue<std::string> g_candidate_font{"Noto Sans SC"};
+ConfigValue<std::string> g_candidate_english_font{"Segoe UI"};
+ConfigValue<std::string> g_candidate_default_font{"Microsoft YaHei"};
+ConfigValue<std::vector<std::string>> g_candidate_fallback_fonts{
+    std::vector<std::string>{"Noto Sans SC", "Microsoft YaHei"}};
+std::atomic<int> g_candidate_font_size{16};
+std::atomic<int> g_candidate_window_preedit_font_size{16};
+ConfigValue<std::string> g_candidate_translation_font;
+std::atomic<int> g_candidate_translation_font_size{0};
 std::atomic_bool g_diagnostic_log_enabled{false};
 std::atomic_bool g_tsf_diagnostic_log_enabled{false};
 // 本机输入统计，默认关闭。关闭是整个统计链路的门控：线程收到帧也只丢弃，
 // 不会创建 stats.db，这是隐私契约里可观察的那一半。
 std::atomic_bool g_statistics_enabled{false};
 // 统计保留策略（forever|30d|90d|180d|365d），默认永久保留。
-std::string g_statistics_retention = "forever";
-std::string g_candidate_text_color = "auto";
-std::string g_first_candidate_text_color = "auto";
-bool g_first_candidate_background = true;
-std::string g_shuangpin_schema = "xiaohe";
-std::string g_wubi_schema = "wubi86";
+ConfigValue<std::string> g_statistics_retention{"forever"};
+ConfigValue<std::string> g_candidate_text_color{"auto"};
+ConfigValue<std::string> g_first_candidate_text_color{"auto"};
+std::atomic<bool> g_first_candidate_background{true};
+ConfigValue<std::string> g_shuangpin_schema{"xiaohe"};
+ConfigValue<std::string> g_wubi_schema{"wubi86"};
 // 五笔拼音混输是独立开关：同一串字母同时给五笔码表和全拼，五笔候选在前。与 z 键角色无关。
-bool g_wubi_code_hint = false;
-bool g_wubi_mixed_pinyin = false;
+std::atomic<bool> g_wubi_code_hint{false};
+std::atomic<bool> g_wubi_mixed_pinyin{false};
 // 造词时 Esc 只清掉还没选的拼音、保留已选的词（小狼毫风格），第二次 Esc 才整体取消。默认关闭。
-bool g_escape_keeps_selected_word = false;
+std::atomic<bool> g_escape_keeps_selected_word{false};
 // 回车上屏英文时顺带写入英文词库。默认开启，保持原有行为。
-bool g_enter_learns_english_word = true;
-bool g_english_commit_with_space = true;
+std::atomic<bool> g_enter_learns_english_word{true};
+std::atomic<bool> g_english_commit_with_space{true};
 // 汉字与 ASCII 英文字母/数字相邻上屏时补半角空格。默认关闭，升级用户零行为变化。
-bool g_chinese_ascii_spacing = false;
+std::atomic<bool> g_chinese_ascii_spacing{false};
 // 开着上面那个开关时，把一条候选内部的汉字与 ASCII 字母/数字也隔开。默认关闭。
-bool g_chinese_ascii_spacing_within_word = false;
+std::atomic<bool> g_chinese_ascii_spacing_within_word{false};
 // 二三候选键：; 与 '、左右 Shift、左右 Ctrl 三组可以同时开。默认都关，升级用户的分号、单引号、Shift 和 Ctrl 保持原样。
-bool g_second_third_semicolon_quote = false;
-bool g_second_third_shift = false;
-bool g_second_third_ctrl = false;
+std::atomic<bool> g_second_third_semicolon_quote{false};
+std::atomic<bool> g_second_third_shift{false};
+std::atomic<bool> g_second_third_ctrl{false};
 // 全拼下单引号是隔音符；开了这项才让它也选第三候选（分号不受影响）。默认关闭。
-bool g_quanpin_quote_selects_third = false;
+std::atomic<bool> g_quanpin_quote_selects_third{false};
 // 五笔 z 键角色两态：off | wildcard。非法值回落 off（升级用户零变化）。
-std::string g_wubi_z_mode = "off";
+ConfigValue<std::string> g_wubi_z_mode{"off"};
 // 四码唯一自动上屏与顶字是两个独立开关，与混输、z 键角色都无关：前者决定第四键落下即上屏，
 // 后者决定完整四码后再敲字母时是否上屏首选并把字母留作下一组合开头。两者默认都开，
 // 保持开关落地前的无条件行为，升级用户零感知。
-bool g_wubi_four_code_auto_commit = true;
-bool g_wubi_fifth_code_top_commit = true;
-std::string g_shuangpin_preedit_mode = "quanpin";
-std::string g_tsf_preedit_style = "raw";
+std::atomic<bool> g_wubi_four_code_auto_commit{true};
+std::atomic<bool> g_wubi_fifth_code_top_commit{true};
+ConfigValue<std::string> g_shuangpin_preedit_mode{"quanpin"};
+ConfigValue<std::string> g_tsf_preedit_style{"raw"};
 // 双拼方案下行内 / 候选窗预编辑显示转换后的全拼（原始按键去掉分词符号），默认关闭。
-bool g_tsf_preedit_shuangpin_quanpin = false;
-bool g_candidate_window_preedit_shuangpin_quanpin = false;
-bool g_shuangpin_helpcode_enabled = true;
-bool g_shuangpin_helpcode_direct = true;
-bool g_shuangpin_helpcode_trigger_backtick = false;
-bool g_shuangpin_helpcode_trigger_semicolon = true;
-bool g_shuangpin_helpcode_trigger_uppercase = false;
-bool g_shuangpin_mid_sentence_helpcode_enabled = false;
-bool g_shuangpin_mid_sentence_helpcode_backtick = true;
-bool g_shuangpin_mid_sentence_helpcode_semicolon = false;
-bool g_shuangpin_mid_sentence_helpcode_uppercase = false;
-bool g_shuangpin_direct_helpcode_enabled = false;
-bool g_shuangpin_direct_helpcode_slash = true;
-bool g_shuangpin_direct_helpcode_uppercase = false;
-bool g_shuangpin_direct_helpcode_end_trigger = false;
-unsigned g_paging_helpcode_groups = 0;
-bool g_quanpin_helpcode_enabled = true;
-std::string g_shuangpin_helpcode_schema = "lantian";
-std::string g_quanpin_helpcode_schema = "lantian";
-bool g_show_shuangpin_helpcode_in_candidate_window = true;
-bool g_show_quanpin_helpcode_in_candidate_window = true;
+std::atomic<bool> g_tsf_preedit_shuangpin_quanpin{false};
+std::atomic<bool> g_candidate_window_preedit_shuangpin_quanpin{false};
+std::atomic<bool> g_shuangpin_helpcode_enabled{true};
+std::atomic<bool> g_shuangpin_helpcode_direct{true};
+std::atomic<bool> g_shuangpin_helpcode_trigger_backtick{false};
+std::atomic<bool> g_shuangpin_helpcode_trigger_semicolon{true};
+std::atomic<bool> g_shuangpin_helpcode_trigger_uppercase{false};
+std::atomic<bool> g_shuangpin_mid_sentence_helpcode_enabled{false};
+std::atomic<bool> g_shuangpin_mid_sentence_helpcode_backtick{true};
+std::atomic<bool> g_shuangpin_mid_sentence_helpcode_semicolon{false};
+std::atomic<bool> g_shuangpin_mid_sentence_helpcode_uppercase{false};
+std::atomic<bool> g_shuangpin_direct_helpcode_enabled{false};
+std::atomic<bool> g_shuangpin_direct_helpcode_slash{true};
+std::atomic<bool> g_shuangpin_direct_helpcode_uppercase{false};
+std::atomic<bool> g_shuangpin_direct_helpcode_end_trigger{false};
+std::atomic<unsigned> g_paging_helpcode_groups{0};
+std::atomic<bool> g_quanpin_helpcode_enabled{true};
+ConfigValue<std::string> g_shuangpin_helpcode_schema{"lantian"};
+ConfigValue<std::string> g_quanpin_helpcode_schema{"lantian"};
+std::atomic<bool> g_show_shuangpin_helpcode_in_candidate_window{true};
+std::atomic<bool> g_show_quanpin_helpcode_in_candidate_window{true};
 // The legacy single "quanpin.autocorrect" key is deliberately not read anymore:
 // all four correction types default to off and users opt in from the settings page.
 // The two legacy switches may still be set by users who had them on; the deletion and
 // insertion keys are new and get no inheritance from them (upgrade default: off).
-bool g_quanpin_autocorrect_transposition = false;
-bool g_quanpin_autocorrect_neighbor = false;
-bool g_quanpin_autocorrect_deletion = false;
-bool g_quanpin_autocorrect_insertion = false;
+std::atomic<bool> g_quanpin_autocorrect_transposition{false};
+std::atomic<bool> g_quanpin_autocorrect_neighbor{false};
+std::atomic<bool> g_quanpin_autocorrect_deletion{false};
+std::atomic<bool> g_quanpin_autocorrect_insertion{false};
 // Whether correction-sourced candidates show the trailing "*" marker. On by default.
-bool g_quanpin_autocorrect_marker = true;
+std::atomic<bool> g_quanpin_autocorrect_marker{true};
 // Bitmask of FuzzyPinyinRule bits. All off by default so upgrades never change behavior.
-std::uint32_t g_fuzzy_pinyin_rules = 0;
+std::atomic<std::uint32_t> g_fuzzy_pinyin_rules{0};
 // Master switch, off by default. It gates GetConfiguredFuzzyPinyinOptions only; the rule
 // bitmask above keeps its value so temporary disable/enable preserves the user's choices.
-bool g_fuzzy_pinyin_enabled = false;
+std::atomic<bool> g_fuzzy_pinyin_enabled{false};
 // First-enable seed marker: once set, toggling the master switch never rewrites the rule
 // keys. Internal key — never sent to the settings page; if the template loses it, the
 // upgrade merge drops it and every user gets re-seeded on the next master-switch flip.
-bool g_fuzzy_seeded = false;
-bool g_floating_toolbar_enabled = true;
-bool g_caret_state_indicator_enabled = false;
-bool g_caret_state_indicator_on_focus = false;
-std::string g_caret_state_indicator_position = FanyImeUi::kDefaultCaretStatePosition;
-FloatingToolbarItemsConfig g_floating_toolbar_items;
-double g_floating_toolbar_scale = 1.0;
-int g_floating_toolbar_font_size = kFloatingToolbarFontSizeDefault;
-bool g_floating_toolbar_auto_hide = false;
-int g_floating_toolbar_auto_hide_delay = kFloatingToolbarAutoHideDelayDefault;
-bool g_floating_toolbar_shadow = true;
-bool g_floating_toolbar_position_valid = false;
-int g_floating_toolbar_position_x = 0;
-int g_floating_toolbar_position_y = 0;
-bool g_english_candidates_enabled = false;
-bool g_candidate_translations_enabled = false;
+std::atomic<bool> g_fuzzy_seeded{false};
+std::atomic<bool> g_floating_toolbar_enabled{true};
+std::atomic<bool> g_caret_state_indicator_enabled{false};
+std::atomic<bool> g_caret_state_indicator_on_focus{false};
+ConfigValue<std::string> g_caret_state_indicator_position{FanyImeUi::kDefaultCaretStatePosition};
+ConfigValue<FloatingToolbarItemsConfig> g_floating_toolbar_items;
+std::atomic<double> g_floating_toolbar_scale{1.0};
+std::atomic<int> g_floating_toolbar_font_size{kFloatingToolbarFontSizeDefault};
+std::atomic<bool> g_floating_toolbar_auto_hide{false};
+std::atomic<int> g_floating_toolbar_auto_hide_delay{kFloatingToolbarAutoHideDelayDefault};
+std::atomic<bool> g_floating_toolbar_shadow{true};
+std::atomic<bool> g_floating_toolbar_position_valid{false};
+std::atomic<int> g_floating_toolbar_position_x{0};
+std::atomic<int> g_floating_toolbar_position_y{0};
+std::atomic<bool> g_english_candidates_enabled{false};
+std::atomic<bool> g_candidate_translations_enabled{false};
 std::atomic_bool g_english_candidate_translations_enabled{false};
 std::atomic_bool g_candidate_translation_show_pos{true};
 std::atomic_bool g_candidate_translation_single_sense{false};
@@ -183,106 +186,106 @@ std::atomic_bool g_english_candidate_translation_show_pos{true};
 std::atomic_bool g_english_candidate_translation_single_sense{false};
 std::atomic_bool g_candidate_translation_phonetics{false};
 std::atomic_bool g_english_candidate_phonetics{false};
-int g_english_mixed_input_min_chars = kEnglishMixedInputMinCharsDefault;
-int g_english_mixed_input_first_page_count = kEnglishMixedInputFirstPageCountDefault;
-bool g_cloud_candidates_enabled = true;
+std::atomic<int> g_english_mixed_input_min_chars{kEnglishMixedInputMinCharsDefault};
+std::atomic<int> g_english_mixed_input_first_page_count{kEnglishMixedInputFirstPageCountDefault};
+std::atomic<bool> g_cloud_candidates_enabled{true};
 // 整句候选来源与去重补位开关：词格、Google 和神经速度档默认开，神经效果档与去重补位默认关。
-bool g_assoc_sentence_wordlattice = false;
-bool g_assoc_sentence_google = true;
-bool g_assoc_sentence_neural_desktop = false;
-bool g_assoc_sentence_neural_keyboard = true;
-bool g_assoc_context_candidate_rerank = false;
-bool g_assoc_prefix_completion = true;
-std::size_t g_assoc_prefix_completion_min_chars = metasequoia::kPrefixCompletionDefaultMinimumChars;
-bool g_assoc_sentence_show_next_on_duplicate = false;
+std::atomic<bool> g_assoc_sentence_wordlattice{false};
+std::atomic<bool> g_assoc_sentence_google{true};
+std::atomic<bool> g_assoc_sentence_neural_desktop{false};
+std::atomic<bool> g_assoc_sentence_neural_keyboard{true};
+std::atomic<bool> g_assoc_context_candidate_rerank{false};
+std::atomic<bool> g_assoc_prefix_completion{true};
+std::atomic<std::size_t> g_assoc_prefix_completion_min_chars{metasequoia::kPrefixCompletionDefaultMinimumChars};
+std::atomic<bool> g_assoc_sentence_show_next_on_duplicate{false};
 // octagram 语法模型（八股文 .gram）：总开关默认关；模型 id 默认空（空 = 未选择任何模型）。
 // 奖励权重与六参数不进设置页，供配置文件高级调参；默认对齐万象现行（wanxiang.schema.yaml）。
-bool g_assoc_sentence_collocation_enabled = false;
-std::string g_assoc_sentence_collocation_model;
-double g_assoc_sentence_collocation_weight = 1.0;
-int g_assoc_sentence_collocation_max_length = 6;
-int g_assoc_sentence_collocation_min_length = 2;
-double g_assoc_sentence_collocation_penalty = -14.0;
-double g_assoc_sentence_collocation_non_penalty = -6.0;
-double g_assoc_sentence_collocation_weak_penalty = -100.0;
-double g_assoc_sentence_collocation_rear_penalty = -18.0;
+std::atomic<bool> g_assoc_sentence_collocation_enabled{false};
+ConfigValue<std::string> g_assoc_sentence_collocation_model;
+std::atomic<double> g_assoc_sentence_collocation_weight{1.0};
+std::atomic<int> g_assoc_sentence_collocation_max_length{6};
+std::atomic<int> g_assoc_sentence_collocation_min_length{2};
+std::atomic<double> g_assoc_sentence_collocation_penalty{-14.0};
+std::atomic<double> g_assoc_sentence_collocation_non_penalty{-6.0};
+std::atomic<double> g_assoc_sentence_collocation_weak_penalty{-100.0};
+std::atomic<double> g_assoc_sentence_collocation_rear_penalty{-18.0};
 // 候选窗整句候选后的来源标签（〔Trigram〕〔神经K〕等），默认不显示。
-bool g_assoc_sentence_source_badge = false;
-bool g_emoji_mixed_input_enabled = false;
-bool g_kaomoji_mixed_input_enabled = false;
-bool g_symbol_mixed_input_enabled = false;
-bool g_radical_mode_enabled = true;
-bool g_quick_phrase_enabled = true;
-bool g_quick_phrase_candidates_enabled = false;
-bool g_quick_phrase_frequency_enabled = true;
-bool g_mixed_candidates_enabled = true;
-bool g_date_time_candidates_enabled = false;
-bool g_date_time_menu_enabled = true;
-bool g_date_time_mode_enabled = true;
-bool g_emoji_mode_enabled = false;
-bool g_kaomoji_mode_enabled = false;
-bool g_symbol_mode_enabled = true;
-bool g_jianpin_mode_enabled = true;
-bool g_y_mode_enabled = true;
-bool g_r_mode_enabled = true;
-bool g_v_mode_enabled = true;
-bool g_clipboard_history_enabled = false;
-bool g_language_bar_enabled = true;
-bool g_language_bar_show_ime_mode = true;
-bool g_language_bar_show_double_single_byte = true;
-bool g_language_bar_show_punctuation = true;
-bool g_paging_minus_equal_enabled = true;
+std::atomic<bool> g_assoc_sentence_source_badge{false};
+std::atomic<bool> g_emoji_mixed_input_enabled{false};
+std::atomic<bool> g_kaomoji_mixed_input_enabled{false};
+std::atomic<bool> g_symbol_mixed_input_enabled{false};
+std::atomic<bool> g_radical_mode_enabled{true};
+std::atomic<bool> g_quick_phrase_enabled{true};
+std::atomic<bool> g_quick_phrase_candidates_enabled{false};
+std::atomic<bool> g_quick_phrase_frequency_enabled{true};
+std::atomic<bool> g_mixed_candidates_enabled{true};
+std::atomic<bool> g_date_time_candidates_enabled{false};
+std::atomic<bool> g_date_time_menu_enabled{true};
+std::atomic<bool> g_date_time_mode_enabled{true};
+std::atomic<bool> g_emoji_mode_enabled{false};
+std::atomic<bool> g_kaomoji_mode_enabled{false};
+std::atomic<bool> g_symbol_mode_enabled{true};
+std::atomic<bool> g_jianpin_mode_enabled{true};
+std::atomic<bool> g_y_mode_enabled{true};
+std::atomic<bool> g_r_mode_enabled{true};
+std::atomic<bool> g_v_mode_enabled{true};
+std::atomic<bool> g_clipboard_history_enabled{false};
+std::atomic<bool> g_language_bar_enabled{true};
+std::atomic<bool> g_language_bar_show_ime_mode{true};
+std::atomic<bool> g_language_bar_show_double_single_byte{true};
+std::atomic<bool> g_language_bar_show_punctuation{true};
+std::atomic<bool> g_paging_minus_equal_enabled{true};
 std::atomic<bool> g_dr_dict_enabled{false};
 std::atomic<bool> g_dr_dict_lookup_candidate_hotkey{false};
 std::atomic<bool> g_dr_dict_lookup_preedit_hotkey{false};
 std::atomic<bool> g_dr_dict_english_popup{true};
-bool g_paging_comma_period_enabled = false;
-bool g_paging_brackets_enabled = false;
-bool g_paging_tab_enabled = true;
-bool g_paging_page_up_down_enabled = true;
+std::atomic<bool> g_paging_comma_period_enabled{false};
+std::atomic<bool> g_paging_brackets_enabled{false};
+std::atomic<bool> g_paging_tab_enabled{true};
+std::atomic<bool> g_paging_page_up_down_enabled{true};
 // Off by default: the wheel only reaches the candidate host when Windows'
 // "scroll inactive windows on hover" is on, so the feature is opt-in.
-bool g_paging_mouse_wheel_enabled = false;
-bool g_candidate_arrow_navigation_enabled = true;
-bool g_candidate_horizontal_arrow_navigation_enabled = false;
-bool g_word_to_character_enabled = false;
-std::string g_word_to_character_keys = "brackets";
-bool g_smart_punctuation_enabled = false;
-bool g_smart_punctuation_space_convert_enabled = false;
-bool g_smart_punctuation_direct_digit_enabled = false;
-bool g_smart_punctuation_direct_letter_enabled = false;
-bool g_smart_punctuation_repeat_to_chinese_enabled = false;
-bool g_paired_punctuation_enabled = true;
-bool g_discard_spelling_on_blur_enabled = false;
-bool g_enumeration_comma_backslash_enabled = true;
-bool g_enumeration_comma_slash_enabled = true;
-std::string g_punctuation_lock = "follow";
-std::string g_candidate_window_layout = "vertical";
-bool g_candidate_window_follow_cursor = true;
-bool g_candidate_window_fit_content = false;
-bool g_candidate_window_single_line = false;
-bool g_candidate_window_fixed_width = false;
-double g_candidate_window_fixed_width_ratio = kCandidateWindowFixedWidthRatioDefault;
-bool g_candidate_window_fixed_height = false;
-double g_candidate_window_fixed_height_ratio = kCandidateWindowFixedHeightRatioDefault;
-std::string g_candidate_skin = "fluent";
-std::string g_candidate_window_preedit_style = "pinyin";
-std::string g_candidate_ai_badge_style = "robot";
-std::string g_settings_window_linger = "off";
-bool g_settings_launch_animation = true;
-bool g_settings_traditional = false;
+std::atomic<bool> g_paging_mouse_wheel_enabled{false};
+std::atomic<bool> g_candidate_arrow_navigation_enabled{true};
+std::atomic<bool> g_candidate_horizontal_arrow_navigation_enabled{false};
+std::atomic<bool> g_word_to_character_enabled{false};
+ConfigValue<std::string> g_word_to_character_keys{"brackets"};
+std::atomic<bool> g_smart_punctuation_enabled{false};
+std::atomic<bool> g_smart_punctuation_space_convert_enabled{false};
+std::atomic<bool> g_smart_punctuation_direct_digit_enabled{false};
+std::atomic<bool> g_smart_punctuation_direct_letter_enabled{false};
+std::atomic<bool> g_smart_punctuation_repeat_to_chinese_enabled{false};
+std::atomic<bool> g_paired_punctuation_enabled{true};
+std::atomic<bool> g_discard_spelling_on_blur_enabled{false};
+std::atomic<bool> g_enumeration_comma_backslash_enabled{true};
+std::atomic<bool> g_enumeration_comma_slash_enabled{true};
+ConfigValue<std::string> g_punctuation_lock{"follow"};
+ConfigValue<std::string> g_candidate_window_layout{"vertical"};
+std::atomic<bool> g_candidate_window_follow_cursor{true};
+std::atomic<bool> g_candidate_window_fit_content{false};
+std::atomic<bool> g_candidate_window_single_line{false};
+std::atomic<bool> g_candidate_window_fixed_width{false};
+std::atomic<double> g_candidate_window_fixed_width_ratio{kCandidateWindowFixedWidthRatioDefault};
+std::atomic<bool> g_candidate_window_fixed_height{false};
+std::atomic<double> g_candidate_window_fixed_height_ratio{kCandidateWindowFixedHeightRatioDefault};
+ConfigValue<std::string> g_candidate_skin{"fluent"};
+ConfigValue<std::string> g_candidate_window_preedit_style{"pinyin"};
+ConfigValue<std::string> g_candidate_ai_badge_style{"robot"};
+ConfigValue<std::string> g_settings_window_linger{"off"};
+std::atomic<bool> g_settings_launch_animation{true};
+std::atomic<bool> g_settings_traditional{false};
 // 发现新版本时由后台自动下载安装包并校验。出厂关闭：自动下载会占带宽和磁盘，
 // 属于要用户主动打开的行为。
-bool g_auto_download_update = false;
-std::string g_theme_mode = "system";
-std::string g_theme_settings = "follow";
-std::string g_theme_cand = "follow";
-std::string g_theme_ftb = "follow";
-std::string g_theme_menu = "follow";
-std::string g_theme_emoji = "follow";
-std::string g_theme_screen_keyboard = "follow";
-std::string g_theme_handwriting = "follow";
-std::string g_theme_voice = "follow";
+std::atomic<bool> g_auto_download_update{false};
+ConfigValue<std::string> g_theme_mode{"system"};
+ConfigValue<std::string> g_theme_settings{"follow"};
+ConfigValue<std::string> g_theme_cand{"follow"};
+ConfigValue<std::string> g_theme_ftb{"follow"};
+ConfigValue<std::string> g_theme_menu{"follow"};
+ConfigValue<std::string> g_theme_emoji{"follow"};
+ConfigValue<std::string> g_theme_screen_keyboard{"follow"};
+ConfigValue<std::string> g_theme_handwriting{"follow"};
+ConfigValue<std::string> g_theme_voice{"follow"};
 // LoadImeConfig rewrites g_voice_input from the IPC worker thread while the voice control thread and the low-level
 // keyboard hook read it, so every access goes through this process-local lock. Unlike ConfigFileLock it is never held
 // across file I/O or IPC: a hook that blocks on a cross-process wait would stall typing system-wide.
@@ -298,30 +301,69 @@ bool g_persist_polish_token_slot = false;
 
 namespace ime_config_detail
 {
-AiAssistantConfig g_ai_assistant;
-TencentTmtConfig g_tencent_tmt;
-AliyunMtConfig g_aliyun_mt;
-CustomTranslationConfig g_custom_translation;
-NiuTransConfig g_niutrans;
-BilibiliTranslateConfig g_bilibili_translate;
-std::string g_translation_provider = "bilibili";
-std::string g_translation_english_target_language = "zh";
-std::string g_translation_english_provider = "bilibili";
-bool g_translation_english_provider_explicit = false;
+ConfigValue<AiAssistantConfig> g_ai_assistant;
+ConfigValue<TencentTmtConfig> g_tencent_tmt;
+ConfigValue<AliyunMtConfig> g_aliyun_mt;
+ConfigValue<CustomTranslationConfig> g_custom_translation;
+ConfigValue<NiuTransConfig> g_niutrans;
+ConfigValue<BilibiliTranslateConfig> g_bilibili_translate;
+ConfigValue<std::string> g_translation_provider{"bilibili"};
+ConfigValue<std::string> g_translation_english_target_language{"zh"};
+ConfigValue<std::string> g_translation_english_provider{"bilibili"};
+std::atomic<bool> g_translation_english_provider_explicit{false};
 std::mutex g_network_proxy_mutex;
 NetworkProxyConfig g_network_proxy;
-FrequencyAdjustmentConfig g_frequency_adjustment;
+ConfigValue<FrequencyAdjustmentConfig> g_frequency_adjustment;
 std::filesystem::path g_config_path;
 } // namespace ime_config_detail
 
 namespace
 {
-std::optional<std::filesystem::file_time_type> g_config_last_write_time;
-// 最后一次读到的 config.toml 大小与内容摘要。修改时间只在秒以下精度的粒度上可信，
-// 连续两次写入可能落在同一个时间刻度上（尤其写入走的是临时文件 + MoveFileEx 替换），
-// 那时 last_write_time 相等但内容已经变了。只在时间戳没变时用它补一次判定。
-std::optional<std::uintmax_t> g_config_last_size;
+// 对应参考实现的 ConfigFileIdentity（卷、文件索引、大小、时间）。原子替换会换 inode；就地写入即便把 mtime 改回原值，
+// ctime 也会变，所以轮询只 stat、不读内容。
+struct ConfigFileIdentity
+{
+    dev_t device = 0;
+    ino_t inode = 0;
+    off_t size = 0;
+    timespec modified{};
+    timespec changed{};
+
+    bool operator==(const ConfigFileIdentity &other) const
+    {
+        return device == other.device && inode == other.inode && size == other.size &&
+               modified.tv_sec == other.modified.tv_sec && modified.tv_nsec == other.modified.tv_nsec &&
+               changed.tv_sec == other.changed.tv_sec && changed.tv_nsec == other.changed.tv_nsec;
+    }
+};
+
+std::optional<ConfigFileIdentity> ReadConfigFileIdentity(const std::filesystem::path &path)
+{
+    struct stat info{};
+    if (::stat(path.c_str(), &info) != 0)
+        return std::nullopt;
+    return ConfigFileIdentity{info.st_dev, info.st_ino, info.st_size, info.st_mtimespec, info.st_ctimespec};
+}
+
+uint64_t HashText(const std::string &text)
+{
+    // FNV-1a：只为判断「内容有没有变」，不做安全用途。
+    uint64_t hash = 1469598103934665603ull;
+    for (const unsigned char byte : text)
+    {
+        hash ^= byte;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+std::optional<ConfigFileIdentity> g_config_last_identity;
 std::optional<uint64_t> g_config_last_content_hash;
+std::mutex g_config_reload_mutex;
+std::mutex g_config_state_mutex;
+// 文件系统时间精度不够时的兜底：隔一段时间才整读一次算摘要，不能每次轮询都读。
+constexpr auto kConfigHashCheckInterval = std::chrono::seconds(30);
+std::chrono::steady_clock::time_point g_next_config_hash_check;
 // ai_providers.json 的修改时间。服务商注册表不在 config.toml 里，只看 config.toml 的修改时间会漏掉它的变化。
 std::optional<std::filesystem::file_time_type> g_provider_store_last_write_time;
 bool g_provider_store_seen = false;
@@ -424,50 +466,41 @@ template <typename Node> bool TomlFlexibleBool(const Node &node, bool fallback)
     }
     return fallback;
 }
+
+// 身份必须在读内容之前取：外部编辑器不持有 ConfigFileLock，若它恰好在读和记之间写入，先取身份能保证下一次轮询
+// 看到变化并重载；反过来，记下的会是新文件的身份而内存里是旧配置，这次修改就漏掉了。
+void RememberConfigSnapshot(const std::optional<ConfigFileIdentity> &identity_before_read, const std::string &text)
+{
+    std::lock_guard lock(g_config_state_mutex);
+    g_config_last_identity = identity_before_read;
+    if (identity_before_read)
+        g_config_last_content_hash = HashText(text);
+    else
+        g_config_last_content_hash.reset();
+    g_next_config_hash_check = std::chrono::steady_clock::now() + kConfigHashCheckInterval;
+}
 } // namespace
 
 namespace ime_config_detail
 {
 uint64_t HashFileContents(const std::filesystem::path &path)
 {
-    // FNV-1a：只为判断「内容有没有变」，不做安全用途。ReadFileText 在文件缺失时返回空串。
-    const std::string text = ReadFileText(path);
-    uint64_t hash = 1469598103934665603ull;
-    for (const unsigned char byte : text)
-    {
-        hash ^= byte;
-        hash *= 1099511628211ull;
-    }
-    return hash;
+    // ReadFileText 在文件缺失时返回空串。
+    return HashText(ReadFileText(path));
 }
 
-void RememberConfigWriteTime()
+void RememberConfigWriteTime(const std::string &written_text)
 {
-    std::error_code error;
-    const auto write_time = std::filesystem::last_write_time(g_config_path, error);
-    if (!error)
-    {
-        g_config_last_write_time = write_time;
-    }
-    // 与时间戳同时记下大小和内容摘要，供 ReloadImeConfigIfChanged 在时间戳没变时复核。
-    std::error_code size_error;
-    const auto size = std::filesystem::file_size(g_config_path, size_error);
-    if (!size_error)
-    {
-        g_config_last_size = size;
-        g_config_last_content_hash = ime_config_detail::HashFileContents(g_config_path);
-    }
-    else
-    {
-        g_config_last_size.reset();
-        g_config_last_content_hash.reset();
-    }
+    // 写入方刚把 written_text 原子替换进去，直接用它算摘要，不必再整读一遍文件。
+    // 替换后到这里之间若有外部写入，身份会对上新文件而摘要对不上，由 30 秒的摘要复核捡回。
+    RememberConfigSnapshot(ReadConfigFileIdentity(g_config_path), written_text);
 }
 
 void RememberProviderStoreWriteTime()
 {
     std::error_code error;
     const auto write_time = std::filesystem::last_write_time(AiAssistant::ProviderStore::StorePath(), error);
+    std::lock_guard lock(g_config_state_mutex);
     g_provider_store_last_write_time = error ? std::nullopt : std::optional(write_time);
     g_provider_store_seen = true;
 }
@@ -475,53 +508,79 @@ void RememberProviderStoreWriteTime()
 
 namespace
 {
+std::atomic<std::uint64_t> g_config_generation{0};
+
+class ConfigGenerationScope
+{
+  public:
+    ConfigGenerationScope()
+    {
+        g_config_generation.fetch_add(1);
+    }
+    ~ConfigGenerationScope()
+    {
+        g_config_generation.fetch_add(1);
+    }
+    ConfigGenerationScope(const ConfigGenerationScope &) = delete;
+    ConfigGenerationScope &operator=(const ConfigGenerationScope &) = delete;
+};
+
 bool LoadImeConfig()
 {
     ConfigFileLock lock;
     if (!lock)
         return false;
+    std::optional<ConfigFileIdentity> identity_before_read;
+    std::string text;
     try
     {
+        // 先取文件身份再读内容，理由见 RememberConfigSnapshot。
+        identity_before_read = ReadConfigFileIdentity(g_config_path);
         // Read via the wide path and parse the text. toml::parse_file(g_config_path.string()) would run the
         // path through the ANSI code page; on a non-ASCII (e.g. Chinese) config path that corrupts it, and on
         // a code page that cannot represent the characters path::string() throws, crashing the process.
         std::ifstream input(g_config_path, std::ios::binary);
         if (!input)
             return false;
-        const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        text.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
         auto tbl = toml::parse(text);
         RevealStoredCredentials(tbl);
+        const ConfigGenerationScope generation;
 
         const int page_size = tbl["appearance"]["page_size"].value_or(6);
         g_candidate_page_size = page_size >= 3 && page_size <= 9 ? page_size : 6;
-        g_candidate_font = tbl["appearance"]["font"].value_or(std::string("Noto Sans SC"));
-        if (g_candidate_font.empty())
-            g_candidate_font = "Noto Sans SC";
-        g_candidate_english_font = tbl["appearance"]["english_font"].value_or(std::string("Segoe UI"));
-        if (g_candidate_english_font.empty())
-            g_candidate_english_font = "Segoe UI";
-        g_candidate_default_font = tbl["appearance"]["default_font"].value_or(std::string("Microsoft YaHei"));
-        if (g_candidate_default_font.empty())
-            g_candidate_default_font = "Microsoft YaHei";
+        std::string font_name = tbl["appearance"]["font"].value_or(std::string("Noto Sans SC"));
+        if (font_name.empty())
+            font_name = "Noto Sans SC";
+        std::string english_font_name = tbl["appearance"]["english_font"].value_or(std::string("Segoe UI"));
+        if (english_font_name.empty())
+            english_font_name = "Segoe UI";
+        std::string default_font_name = tbl["appearance"]["default_font"].value_or(std::string("Microsoft YaHei"));
+        if (default_font_name.empty())
+            default_font_name = "Microsoft YaHei";
         // Absence means an old profile; an explicit empty array means system fallback only.
-        g_candidate_fallback_fonts = {g_candidate_font, g_candidate_default_font};
+        std::vector<std::string> fallback_fonts = {font_name, default_font_name};
         if (const auto *fonts = tbl["appearance"]["fallback_fonts"].as_array())
         {
-            g_candidate_fallback_fonts.clear();
+            fallback_fonts.clear();
             for (const auto &node : *fonts)
             {
                 if (auto font = node.value<std::string>();
                     font && !font->empty() && font->size() <= 256 &&
                     !std::any_of(font->begin(), font->end(), [](unsigned char ch) { return ch < 32 || ch == 127; }) &&
-                    std::find(g_candidate_fallback_fonts.begin(), g_candidate_fallback_fonts.end(), *font) ==
-                        g_candidate_fallback_fonts.end())
+                    std::find(fallback_fonts.begin(), fallback_fonts.end(), *font) ==
+                        fallback_fonts.end())
                 {
-                    g_candidate_fallback_fonts.push_back(*font);
-                    if (g_candidate_fallback_fonts.size() == 32)
+                    fallback_fonts.push_back(*font);
+                    if (fallback_fonts.size() == 32)
                         break;
                 }
             }
         }
+        g_candidate_font = std::move(font_name);
+        g_candidate_english_font = std::move(english_font_name);
+        g_candidate_default_font = std::move(default_font_name);
+        g_candidate_fallback_fonts = std::move(fallback_fonts);
         {
             const int font_size = tbl["appearance"]["font_size"].value_or(16);
             g_candidate_font_size =
@@ -529,10 +588,10 @@ bool LoadImeConfig()
         }
         {
             const int font_size =
-                tbl["appearance"]["candidate_window_preedit_font_size"].value_or(g_candidate_font_size);
+                tbl["appearance"]["candidate_window_preedit_font_size"].value_or(g_candidate_font_size.load());
             g_candidate_window_preedit_font_size =
                 font_size >= kCandidateFontSizeMin && font_size <= kCandidateFontSizeMax ? font_size
-                                                                                         : g_candidate_font_size;
+                                                                                         : g_candidate_font_size.load();
         }
         {
             const std::string font = tbl["appearance"]["translation_font"].value_or(std::string());
@@ -561,7 +620,7 @@ bool LoadImeConfig()
             // and with no runtime switch left there is no way back from another one.
             if ((!trilingual_cycle && !japanese_shortcut) ||
                 trilingual_cycle != g_trilingual_cycle_enabled.load(std::memory_order_relaxed) ||
-                configured_mode != g_input_mode)
+                configured_mode != g_input_mode.load())
                 g_active_input_mode.store(ActiveInputMode::Configured, std::memory_order_relaxed);
             g_input_mode = configured_mode;
             g_configured_input_mode_japanese.store(configured_mode == "japanese", std::memory_order_relaxed);
@@ -591,10 +650,11 @@ bool LoadImeConfig()
             const std::string schema = tbl["input"]["shuangpin_schema"].value_or(std::string("xiaohe"));
             g_shuangpin_schema = LoadShuangpinSchema(schema) ? schema : "xiaohe";
         }
-        g_wubi_schema = tbl["input"]["wubi_schema"].value_or(std::string("wubi86"));
+        {
+            const std::string schema = tbl["input"]["wubi_schema"].value_or(std::string("wubi86"));
+            g_wubi_schema = metasequoia::wubi_profile_from_name(schema) ? schema : "wubi86";
+        }
         g_wubi_code_hint = tbl["input"]["wubi_code_hint"].value_or(false);
-        if (!metasequoia::wubi_profile_from_name(g_wubi_schema))
-            g_wubi_schema = "wubi86";
         g_wubi_mixed_pinyin = tbl["input"]["wubi_mixed_pinyin"].value_or(false);
         g_escape_keeps_selected_word = tbl["input"]["escape_keeps_selected_word"].value_or(false);
         g_enter_learns_english_word = tbl["input"]["enter_learns_english_word"].value_or(true);
@@ -673,10 +733,12 @@ bool LoadImeConfig()
         g_floating_toolbar_enabled = tbl["general"]["floating_toolbar"].value_or(true);
         g_caret_state_indicator_enabled = tbl["general"]["caret_state_indicator"].value_or(false);
         g_caret_state_indicator_on_focus = tbl["general"]["caret_state_indicator_on_focus"].value_or(false);
-        g_caret_state_indicator_position = tbl["general"]["caret_state_indicator_position"].value_or(
-            std::string(FanyImeUi::kDefaultCaretStatePosition));
-        if (!FanyImeUi::IsValidCaretStatePosition(g_caret_state_indicator_position))
-            g_caret_state_indicator_position = FanyImeUi::kDefaultCaretStatePosition;
+        {
+            const std::string position = tbl["general"]["caret_state_indicator_position"].value_or(
+                std::string(FanyImeUi::kDefaultCaretStatePosition));
+            g_caret_state_indicator_position =
+                FanyImeUi::IsValidCaretStatePosition(position) ? position : FanyImeUi::kDefaultCaretStatePosition;
+        }
         // Read the old candidate-only key as a migration fallback. New writes
         // use the unified key.
         g_diagnostic_log_enabled.store(tbl["general"]["diagnostic_log"].value_or(
@@ -691,13 +753,15 @@ bool LoadImeConfig()
             MsimeStats::Retention parsed = MsimeStats::Retention::Forever;
             g_statistics_retention = MsimeStats::ParseRetention(retention, parsed) ? retention : "forever";
         }
-        g_floating_toolbar_items.fullwidth = tbl["general"]["floating_toolbar_fullwidth"].value_or(true);
-        g_floating_toolbar_items.punctuation = tbl["general"]["floating_toolbar_punctuation"].value_or(true);
-        g_floating_toolbar_items.character_set = tbl["general"]["floating_toolbar_character_set"].value_or(true);
-        g_floating_toolbar_items.emoji = tbl["general"]["floating_toolbar_emoji"].value_or(true);
-        g_floating_toolbar_items.screen_keyboard = tbl["general"]["floating_toolbar_screen_keyboard"].value_or(false);
-        g_floating_toolbar_items.handwriting = tbl["general"]["floating_toolbar_handwriting"].value_or(false);
-        g_floating_toolbar_items.settings = tbl["general"]["floating_toolbar_settings"].value_or(true);
+        FloatingToolbarItemsConfig toolbar_items;
+        toolbar_items.fullwidth = tbl["general"]["floating_toolbar_fullwidth"].value_or(true);
+        toolbar_items.punctuation = tbl["general"]["floating_toolbar_punctuation"].value_or(true);
+        toolbar_items.character_set = tbl["general"]["floating_toolbar_character_set"].value_or(true);
+        toolbar_items.emoji = tbl["general"]["floating_toolbar_emoji"].value_or(true);
+        toolbar_items.screen_keyboard = tbl["general"]["floating_toolbar_screen_keyboard"].value_or(false);
+        toolbar_items.handwriting = tbl["general"]["floating_toolbar_handwriting"].value_or(false);
+        toolbar_items.settings = tbl["general"]["floating_toolbar_settings"].value_or(true);
+        g_floating_toolbar_items = std::move(toolbar_items);
         {
             const double scale = tbl["general"]["floating_toolbar_scale"].value_or(1.0);
             g_floating_toolbar_scale =
@@ -736,7 +800,7 @@ bool LoadImeConfig()
         g_candidate_translations_enabled = tbl["general"]["candidate_translations"].value_or(false);
         // 拆开之前一个开关管中英两边：没有新键的配置跟着旧开关走。
         g_english_candidate_translations_enabled.store(
-            tbl["general"]["english_candidate_translations"].value_or(g_candidate_translations_enabled),
+            tbl["general"]["english_candidate_translations"].value_or(g_candidate_translations_enabled.load()),
             std::memory_order_relaxed);
         g_candidate_translation_show_pos.store(tbl["general"]["candidate_translation_show_pos"].value_or(true),
                                                std::memory_order_relaxed);
@@ -855,9 +919,8 @@ bool LoadImeConfig()
         g_candidate_horizontal_arrow_navigation_enabled =
             tbl["general"]["candidate_horizontal_arrow_navigation"].value_or(false);
         g_word_to_character_enabled = tbl["input"]["word_to_character"].value_or(false);
-        g_word_to_character_keys = tbl["input"]["word_to_character_keys"].value_or(std::string("brackets"));
-        if (g_word_to_character_keys != "minus_equal")
-            g_word_to_character_keys = "brackets";
+        const std::string word_keys = tbl["input"]["word_to_character_keys"].value_or(std::string("brackets"));
+        g_word_to_character_keys = word_keys == "minus_equal" ? "minus_equal" : "brackets";
         if ((g_word_to_character_keys == "brackets" ? g_paging_brackets_enabled : g_paging_minus_equal_enabled) &&
             g_word_to_character_enabled)
         {
@@ -911,13 +974,15 @@ bool LoadImeConfig()
             g_japanese_shortcut_enabled = tbl["keybindings"]["toggle_japanese_ctrl_shift_r"].value_or(false);
             g_character_set_shortcut_enabled = tbl["keybindings"]["toggle_character_set_ctrl_shift_f"].value_or(true);
             g_commit_pinyin_shift_enter_enabled = tbl["keybindings"]["commit_pinyin_shift_enter"].value_or(true);
-            for (std::size_t i = 0; i < g_input_state_shortcuts.size(); ++i)
+            InputStateShortcutValues shortcuts;
+            for (std::size_t i = 0; i < shortcuts.size(); ++i)
             {
                 const auto &definition = FanyImeInputStateShortcuts::Definitions[i];
                 const auto value = tbl["keybindings"][definition.key];
-                g_input_state_shortcuts[i] = value ? value.value_or(std::string(FanyImeKeyChord::InvalidValue))
-                                                   : std::string(definition.defaultBinding);
+                shortcuts[i] = value ? value.value_or(std::string(FanyImeKeyChord::InvalidValue))
+                                     : std::string(definition.defaultBinding);
             }
+            g_input_state_shortcuts = std::move(shortcuts);
         }
         {
             const auto readMode = [&](const char *key, const char *fallback) {
@@ -925,13 +990,15 @@ bool LoadImeConfig()
                 return mode == "disabled" || mode == "pin" || mode == "halve" || mode == "linear" || mode == "promote"
                            ? mode : std::string(fallback);
             };
-            g_frequency_adjustment.mode = readMode("mode", "promote");
-            g_frequency_adjustment.wubi_mode = readMode("wubi_mode", "disabled");
-            g_frequency_adjustment.japanese_mode = readMode("japanese_mode", "promote");
+            FrequencyAdjustmentConfig frequency;
+            frequency.mode = readMode("mode", "promote");
+            frequency.wubi_mode = readMode("wubi_mode", "disabled");
+            frequency.japanese_mode = readMode("japanese_mode", "promote");
             const int trigger = tbl["frequency_adjustment"]["trigger_count"].value_or(1);
             const int step = tbl["frequency_adjustment"]["linear_step"].value_or(1);
-            g_frequency_adjustment.trigger_count = trigger >= 1 && trigger <= 10 ? trigger : 1;
-            g_frequency_adjustment.linear_step = step >= 1 && step <= 10 ? step : 1;
+            frequency.trigger_count = trigger >= 1 && trigger <= 10 ? trigger : 1;
+            frequency.linear_step = step >= 1 && step <= 10 ? step : 1;
+            g_frequency_adjustment = std::move(frequency);
         }
         const std::string layout = tbl["appearance"]["candidate_window_layout"].value_or(std::string("vertical"));
         g_candidate_window_layout = layout == "horizontal" ? "horizontal" : "vertical";
@@ -1109,67 +1176,69 @@ bool LoadImeConfig()
             voice.commit_mode = "tsf";
         }
         PublishVoiceInput(std::move(voice));
-        g_ai_assistant.enabled = tbl["ai_assistant"]["enabled"].value_or(false);
+        // 在局部值上算完再整体发布，读的一方看不到算到一半的状态。
+        AiAssistantConfig ai = g_ai_assistant;
+        ai.enabled = tbl["ai_assistant"]["enabled"].value_or(false);
         // The provider registry lives in the data directory (ai_providers.json) and has to be read
         // before the active provider is validated: an id the user added there is not one of the
         // built-in slots, and checking only those would reset it to deepseek on every load.
         if (const auto stored = AiAssistant::ProviderStore::Load())
         {
-            g_ai_assistant.providers = *stored;
+            ai.providers = *stored;
         }
         else
         {
-            g_ai_assistant.providers = AiAssistant::ProviderStore::SeedBuiltins();
-            AiAssistant::ProviderStore::Save(g_ai_assistant.providers);
+            ai.providers = AiAssistant::ProviderStore::SeedBuiltins();
+            AiAssistant::ProviderStore::Save(ai.providers);
         }
         RememberProviderStoreWriteTime();
-        g_ai_assistant.provider =
+        ai.provider =
             VoiceInput::NormalizeProviderId(tbl["ai_assistant"]["provider"].value_or(std::string("deepseek")));
-        const auto registered = [](const std::string &id) {
-            return std::any_of(g_ai_assistant.providers.begin(), g_ai_assistant.providers.end(),
+        const auto registered = [&ai](const std::string &id) {
+            return std::any_of(ai.providers.begin(), ai.providers.end(),
                                [&id](const AiAssistant::AiProvider &entry) { return entry.id == id; });
         };
-        if (AiAssistantTokenSlotKey(g_ai_assistant.provider).empty() && !registered(g_ai_assistant.provider))
-            g_ai_assistant.provider = "deepseek";
+        if (AiAssistantTokenSlotKey(ai.provider).empty() && !registered(ai.provider))
+            ai.provider = "deepseek";
         // 生成式记的上次服务商只在它是合法 id 时才算数，旧配置里没有这个键时跟随当前 provider。
-        g_ai_assistant.generate_provider =
+        ai.generate_provider =
             VoiceInput::NormalizeProviderId(tbl["ai_assistant"]["generate_provider"].value_or(std::string()));
-        const bool generate_known = AiAssistantTokenSlotKey(g_ai_assistant.generate_provider) != "" ||
-                                    std::any_of(g_ai_assistant.providers.begin(), g_ai_assistant.providers.end(),
-                                                [](const AiAssistant::AiProvider &entry) {
-                                                    return entry.id == g_ai_assistant.generate_provider;
+        const bool generate_known = AiAssistantTokenSlotKey(ai.generate_provider) != "" ||
+                                    std::any_of(ai.providers.begin(), ai.providers.end(),
+                                                [&ai](const AiAssistant::AiProvider &entry) {
+                                                    return entry.id == ai.generate_provider;
                                                 });
-        if (!generate_known || g_ai_assistant.generate_provider == "jev")
-            g_ai_assistant.generate_provider =
-                g_ai_assistant.provider == "jev" ? std::string("deepseek") : g_ai_assistant.provider;
-        g_ai_assistant.token = tbl["ai_assistant"]["token"].value_or(std::string());
-        g_ai_assistant.tokens.clear();
+        if (!generate_known || ai.generate_provider == "jev")
+            ai.generate_provider =
+                ai.provider == "jev" ? std::string("deepseek") : ai.provider;
+        ai.token = tbl["ai_assistant"]["token"].value_or(std::string());
+        ai.tokens.clear();
         for (const auto provider : AiAssistantProviders())
         {
             const std::string id(provider);
-            g_ai_assistant.tokens[id] =
+            ai.tokens[id] =
                 VoiceInput::UsableToken(tbl["ai_assistant"][AiAssistantTokenSlotKey(id)].value_or(std::string()));
         }
         // Registry providers keep their token in config.toml as well, as token_<id>: that key is
         // DPAPI-protected and survives template merges as a credential.
-        for (const auto &entry : g_ai_assistant.providers)
+        for (const auto &entry : ai.providers)
         {
             if (!AiAssistant::ProviderStore::IsBuiltinProvider(entry.id))
-                g_ai_assistant.tokens[entry.id] =
+                ai.tokens[entry.id] =
                     VoiceInput::UsableToken(tbl["ai_assistant"]["token_" + entry.id].value_or(std::string()));
         }
         {
-            std::string &stored = g_ai_assistant.tokens[g_ai_assistant.provider];
+            std::string &stored = ai.tokens[ai.provider];
             if (stored.empty())
-                stored = VoiceInput::UsableToken(g_ai_assistant.token);
-            g_ai_assistant.token = stored;
+                stored = VoiceInput::UsableToken(ai.token);
+            ai.token = stored;
         }
-        g_ai_assistant.endpoint =
+        ai.endpoint =
             tbl["ai_assistant"]["endpoint"].value_or(std::string("https://api.deepseek.com/chat/completions"));
-        g_ai_assistant.model = tbl["ai_assistant"]["model"].value_or(std::string("deepseek-v4-flash"));
+        ai.model = tbl["ai_assistant"]["model"].value_or(std::string("deepseek-v4-flash"));
         const AiAssistantConfig ai_defaults;
-        g_ai_assistant.endpoints = ai_defaults.endpoints;
-        g_ai_assistant.models = ai_defaults.models;
+        ai.endpoints = ai_defaults.endpoints;
+        ai.models = ai_defaults.models;
         for (const auto provider : AiAssistantProviders())
         {
             const std::string id(provider);
@@ -1181,101 +1250,116 @@ bool LoadImeConfig()
                 const std::string stored = tbl["ai_assistant"][key + "_" + id].value_or(std::string());
                 if (usable(stored))
                     target = stored;
-                else if (id == g_ai_assistant.provider && usable(legacy))
+                else if (id == ai.provider && usable(legacy))
                     target = legacy;
             };
-            load_slot("endpoint", g_ai_assistant.endpoint, g_ai_assistant.endpoints[id]);
-            load_slot("model", g_ai_assistant.model, g_ai_assistant.models[id]);
+            load_slot("endpoint", ai.endpoint, ai.endpoints[id]);
+            load_slot("model", ai.model, ai.models[id]);
         }
-        g_ai_assistant.endpoint = g_ai_assistant.endpoints[g_ai_assistant.provider];
-        g_ai_assistant.model = g_ai_assistant.models[g_ai_assistant.provider];
+        ai.endpoint = ai.endpoints[ai.provider];
+        ai.model = ai.models[ai.provider];
         // Registry-only providers have no endpoint_/model_ slot that survives an upgrade; their
         // values come from the store.
-        AiAssistant::ProviderStore::ResolveActive(g_ai_assistant.active, g_ai_assistant.endpoint, g_ai_assistant.model,
-                                                  g_ai_assistant.provider, g_ai_assistant.providers);
+        AiAssistant::ProviderStore::ResolveActive(ai.active, ai.endpoint, ai.model,
+                                                  ai.provider, ai.providers);
         const int ai_limit = tbl["ai_assistant"]["candidate_limit"].value_or(3);
-        g_ai_assistant.candidate_limit = ai_limit >= 1 && ai_limit <= 10 ? ai_limit : 3;
-        g_ai_assistant.candidate_position =
+        ai.candidate_limit = ai_limit >= 1 && ai_limit <= 10 ? ai_limit : 3;
+        ai.candidate_position =
             std::string(AiAssistant::CandidatePositionSetting(AiAssistant::ParseCandidatePosition(
                 tbl["ai_assistant"]["candidate_position"].value_or(std::string("page_end")))));
-        g_ai_assistant.thinking = tbl["ai_assistant"]["thinking"].value_or(std::string("disabled"));
-        if (!VoiceInput::IsValidThinkingLevel(g_ai_assistant.thinking))
-            g_ai_assistant.thinking = "disabled";
+        ai.thinking = tbl["ai_assistant"]["thinking"].value_or(std::string("disabled"));
+        if (!VoiceInput::IsValidThinkingLevel(ai.thinking))
+            ai.thinking = "disabled";
         // 旧配置里没有这个键，缺省按 auto：本机地址与未知服务不带 response_format，
         // 原生实现照旧带上，升级后行为对已有的云端用户不变。
-        g_ai_assistant.json_mode =
+        ai.json_mode =
             ChatCompletions::NormalizeJsonMode(tbl["ai_assistant"]["json_mode"].value_or(std::string("auto")));
-        const std::string legacy_ai_prompt = tbl["ai_assistant"]["prompt"].value_or(g_ai_assistant.prompt);
-        g_ai_assistant.prompt_id = tbl["ai_assistant"]["prompt_id"].value_or(std::string("custom_1"));
-        if (g_ai_assistant.prompt_id != "custom_1" && g_ai_assistant.prompt_id != "custom_2" &&
-            g_ai_assistant.prompt_id != "custom_3")
-            g_ai_assistant.prompt_id = "custom_1";
-        g_ai_assistant.prompt_custom_1 = tbl["ai_assistant"]["prompt_custom_1"].value_or(std::string());
-        if (g_ai_assistant.prompt_custom_1.empty())
-            g_ai_assistant.prompt_custom_1 = legacy_ai_prompt;
-        g_ai_assistant.prompt_custom_2 = tbl["ai_assistant"]["prompt_custom_2"].value_or(std::string());
-        g_ai_assistant.prompt_custom_3 = tbl["ai_assistant"]["prompt_custom_3"].value_or(std::string());
-        g_ai_assistant.prompt = g_ai_assistant.prompt_id == "custom_2"   ? g_ai_assistant.prompt_custom_2
-                                : g_ai_assistant.prompt_id == "custom_3" ? g_ai_assistant.prompt_custom_3
-                                                                         : g_ai_assistant.prompt_custom_1;
-        g_tencent_tmt.enabled = tbl["tencent_tmt"]["enabled"].value_or(false);
-        g_tencent_tmt.secret_id = tbl["tencent_tmt"]["secret_id"].value_or(std::string());
-        g_tencent_tmt.secret_key = tbl["tencent_tmt"]["secret_key"].value_or(std::string());
-        g_tencent_tmt.region = tbl["tencent_tmt"]["region"].value_or(std::string("ap-guangzhou"));
-        if (g_tencent_tmt.region.empty())
-            g_tencent_tmt.region = "ap-guangzhou";
-        g_tencent_tmt.target_language = tbl["tencent_tmt"]["target_language"].value_or(std::string("en"));
-        if (!IsValidTranslationTargetLanguage(g_tencent_tmt.target_language))
-            g_tencent_tmt.target_language = "en";
-        g_aliyun_mt.enabled = tbl["aliyun_mt"]["enabled"].value_or(false);
-        g_aliyun_mt.secret_id = tbl["aliyun_mt"]["secret_id"].value_or(std::string());
-        g_aliyun_mt.secret_key = tbl["aliyun_mt"]["secret_key"].value_or(std::string());
-        g_custom_translation.enabled = tbl["custom_translation"]["enabled"].value_or(false);
-        g_custom_translation.endpoint = tbl["custom_translation"]["endpoint"].value_or(std::string());
-        g_custom_translation.api_key = tbl["custom_translation"]["api_key"].value_or(std::string());
-        g_niutrans.enabled = tbl["niutrans"]["enabled"].value_or(false);
-        g_niutrans.app_id = tbl["niutrans"]["app_id"].value_or(std::string());
-        g_niutrans.apikey = tbl["niutrans"]["apikey"].value_or(std::string());
-        g_bilibili_translate.model = BilibiliTranslation::NormalizeModel(
+        const std::string legacy_ai_prompt = tbl["ai_assistant"]["prompt"].value_or(ai.prompt);
+        ai.prompt_id = tbl["ai_assistant"]["prompt_id"].value_or(std::string("custom_1"));
+        if (ai.prompt_id != "custom_1" && ai.prompt_id != "custom_2" &&
+            ai.prompt_id != "custom_3")
+            ai.prompt_id = "custom_1";
+        ai.prompt_custom_1 = tbl["ai_assistant"]["prompt_custom_1"].value_or(std::string());
+        if (ai.prompt_custom_1.empty())
+            ai.prompt_custom_1 = legacy_ai_prompt;
+        ai.prompt_custom_2 = tbl["ai_assistant"]["prompt_custom_2"].value_or(std::string());
+        ai.prompt_custom_3 = tbl["ai_assistant"]["prompt_custom_3"].value_or(std::string());
+        ai.prompt = ai.prompt_id == "custom_2"   ? ai.prompt_custom_2
+                                : ai.prompt_id == "custom_3" ? ai.prompt_custom_3
+                                                                         : ai.prompt_custom_1;
+        g_ai_assistant = std::move(ai);
+        TencentTmtConfig tencent;
+        AliyunMtConfig aliyun;
+        CustomTranslationConfig custom;
+        NiuTransConfig niutrans;
+        tencent.enabled = tbl["tencent_tmt"]["enabled"].value_or(false);
+        tencent.secret_id = tbl["tencent_tmt"]["secret_id"].value_or(std::string());
+        tencent.secret_key = tbl["tencent_tmt"]["secret_key"].value_or(std::string());
+        tencent.region = tbl["tencent_tmt"]["region"].value_or(std::string("ap-guangzhou"));
+        if (tencent.region.empty())
+            tencent.region = "ap-guangzhou";
+        tencent.target_language = tbl["tencent_tmt"]["target_language"].value_or(std::string("en"));
+        if (!IsValidTranslationTargetLanguage(tencent.target_language))
+            tencent.target_language = "en";
+        aliyun.enabled = tbl["aliyun_mt"]["enabled"].value_or(false);
+        aliyun.secret_id = tbl["aliyun_mt"]["secret_id"].value_or(std::string());
+        aliyun.secret_key = tbl["aliyun_mt"]["secret_key"].value_or(std::string());
+        custom.enabled = tbl["custom_translation"]["enabled"].value_or(false);
+        custom.endpoint = tbl["custom_translation"]["endpoint"].value_or(std::string());
+        custom.api_key = tbl["custom_translation"]["api_key"].value_or(std::string());
+        niutrans.enabled = tbl["niutrans"]["enabled"].value_or(false);
+        niutrans.app_id = tbl["niutrans"]["app_id"].value_or(std::string());
+        niutrans.apikey = tbl["niutrans"]["apikey"].value_or(std::string());
+        BilibiliTranslateConfig bilibili;
+        bilibili.model = BilibiliTranslation::NormalizeModel(
             tbl["bilibili_translate"]["model"].value_or(std::string(BilibiliTranslation::kDefaultModel)));
         // [translation].provider 是唯一来源；旧配置缺这个键时从各提供方的 enabled 布尔推导，
         // 再把布尔按 provider 归一，保证旧版读回时选择不丢。
-        g_translation_english_target_language =
+        std::string english_target_language =
             tbl["translation"]["english_target_language"].value_or(std::string("zh"));
-        if (!IsValidEnglishTranslationTargetLanguage(g_translation_english_target_language))
-            g_translation_english_target_language = "zh";
-        g_translation_provider = tbl["translation"]["provider"].value_or(std::string());
-        if (IsValidTranslationProvider(g_translation_provider))
+        if (!IsValidEnglishTranslationTargetLanguage(english_target_language))
+            english_target_language = "zh";
+        std::string translation_provider = tbl["translation"]["provider"].value_or(std::string());
+        if (IsValidTranslationProvider(translation_provider))
         {
             // 用户在设置页明确选过，腾讯云的旧门禁跟着选择走。
-            g_tencent_tmt.enabled = g_translation_provider == "tencent";
+            tencent.enabled = translation_provider == "tencent";
         }
         else
         {
             // 推导出腾讯云时保留 tencent_tmt.enabled 原值：旧版要它为 true 才会发请求，
             // 升级不能替用户把候选词发给腾讯云。旧配置没开任何在线服务时落到免费的
             // 哔哩哔哩（出厂默认），不再推导成一个未配置凭据的腾讯云。
-            if (g_niutrans.enabled)
-                g_translation_provider = "niutrans";
-            else if (g_aliyun_mt.enabled)
-                g_translation_provider = "aliyun";
-            else if (g_custom_translation.enabled)
-                g_translation_provider = "custom";
-            else if (g_tencent_tmt.enabled)
-                g_translation_provider = "tencent";
+            if (niutrans.enabled)
+                translation_provider = "niutrans";
+            else if (aliyun.enabled)
+                translation_provider = "aliyun";
+            else if (custom.enabled)
+                translation_provider = "custom";
+            else if (tencent.enabled)
+                translation_provider = "tencent";
             else
-                g_translation_provider = "bilibili";
-            if (g_translation_provider != "tencent")
-                g_tencent_tmt.enabled = false;
+                translation_provider = "bilibili";
+            if (translation_provider != "tencent")
+                tencent.enabled = false;
         }
-        g_niutrans.enabled = g_translation_provider == "niutrans";
-        g_aliyun_mt.enabled = g_translation_provider == "aliyun";
-        g_custom_translation.enabled = g_translation_provider == "custom";
+        niutrans.enabled = translation_provider == "niutrans";
+        aliyun.enabled = translation_provider == "aliyun";
+        custom.enabled = translation_provider == "custom";
         // 英文候选单独选的服务；没有（拆分之前的配置）就跟中文候选用同一家。
-        g_translation_english_provider = tbl["translation"]["english_provider"].value_or(std::string());
-        g_translation_english_provider_explicit = IsValidTranslationProvider(g_translation_english_provider);
-        if (!g_translation_english_provider_explicit)
-            g_translation_english_provider = g_translation_provider;
+        std::string english_provider = tbl["translation"]["english_provider"].value_or(std::string());
+        const bool english_provider_explicit = IsValidTranslationProvider(english_provider);
+        if (!english_provider_explicit)
+            english_provider = translation_provider;
+        g_tencent_tmt = std::move(tencent);
+        g_aliyun_mt = std::move(aliyun);
+        g_custom_translation = std::move(custom);
+        g_niutrans = std::move(niutrans);
+        g_bilibili_translate = std::move(bilibili);
+        g_translation_provider = std::move(translation_provider);
+        g_translation_english_target_language = std::move(english_target_language);
+        g_translation_english_provider = std::move(english_provider);
+        g_translation_english_provider_explicit = english_provider_explicit;
         PublishTranslationConfig();
         {
             NetworkProxyConfig proxy;
@@ -1318,7 +1402,7 @@ bool LoadImeConfig()
             std::lock_guard<std::mutex> sync_lock(g_sync_mutex);
             g_sync = std::move(sync);
         }
-        RememberConfigWriteTime();
+        RememberConfigSnapshot(identity_before_read, text);
         return true;
     }
     catch (const toml::parse_error &)
@@ -1326,6 +1410,8 @@ bool LoadImeConfig()
 #ifdef FANY_DEBUG
         (void)0;
 #endif
+        // 记下这份解析失败的内容，等文件再变时才重试，否则手改出语法错误后每次轮询都整读并解析一遍。
+        RememberConfigSnapshot(identity_before_read, text);
         return false;
     }
 }
@@ -1421,7 +1507,10 @@ SchemeType ParseScheme(const std::string &value)
 
 void InvalidateImeConfigWriteTime()
 {
-    g_config_last_write_time.reset();
+    std::lock_guard lock(g_config_state_mutex);
+    g_config_last_identity.reset();
+    g_config_last_content_hash.reset();
+    g_next_config_hash_check = {};
     g_provider_store_seen = false;
 }
 
@@ -1484,42 +1573,40 @@ void InitImeConfig()
 
 bool ReloadImeConfigIfChanged()
 {
-    std::error_code error;
-    const auto write_time = std::filesystem::last_write_time(g_config_path, error);
-    bool config_changed = !error && !(g_config_last_write_time && write_time == *g_config_last_write_time);
-    if (!error && !config_changed)
-    {
-        // 修改时间没变不等于内容没变：写入是「临时文件 + MoveFileEx 替换」，连续两次写入可能落在
-        // 同一个时间刻度上。用大小和内容摘要复核一次，避免切换方案这类紧跟在另一次写入之后
-        // 的配置变更被当成「没动」而跳过，表现出来就是要重启才生效。
-        std::error_code size_error;
-        const auto size = std::filesystem::file_size(g_config_path, size_error);
-        if (!size_error && g_config_last_size && size != *g_config_last_size)
-        {
-            // 大小变了就一定变了，不必再算摘要。
-            config_changed = true;
-        }
-        else if (!size_error && g_config_last_content_hash && g_config_last_size && size == *g_config_last_size &&
-                 HashFileContents(g_config_path) != *g_config_last_content_hash)
-        {
-            // 大小没变再看内容；读不到大小或从没记过摘要时不据此判定变化，
-            // 否则会退化成每次轮询都全量重载。
-            config_changed = true;
-        }
-    }
+    // 候选窗的 300ms 定时器、统计线程、worker、语音浮层都会调用这里，串行化避免同一次变更重载两遍。
+    std::lock_guard reload_lock(g_config_reload_mutex);
+    bool config_changed = false;
     bool store_changed = false;
-    if (!error && !config_changed && g_provider_store_seen)
     {
-        std::error_code store_error;
-        const auto store_time = std::filesystem::last_write_time(AiAssistant::ProviderStore::StorePath(), store_error);
-        const auto current = store_error ? std::nullopt : std::optional(store_time);
-        store_changed = current != g_provider_store_last_write_time;
+        std::lock_guard state_lock(g_config_state_mutex);
+        const auto identity = ReadConfigFileIdentity(g_config_path);
+        config_changed = identity && (!g_config_last_identity || !(*identity == *g_config_last_identity));
+        const auto now = std::chrono::steady_clock::now();
+        if (identity && !config_changed && now >= g_next_config_hash_check)
+        {
+            g_next_config_hash_check = now + kConfigHashCheckInterval;
+            config_changed =
+                g_config_last_content_hash && HashFileContents(g_config_path) != *g_config_last_content_hash;
+        }
+        if (identity && !config_changed && g_provider_store_seen)
+        {
+            std::error_code store_error;
+            const auto store_time =
+                std::filesystem::last_write_time(AiAssistant::ProviderStore::StorePath(), store_error);
+            const auto current = store_error ? std::nullopt : std::optional(store_time);
+            store_changed = current != g_provider_store_last_write_time;
+        }
     }
     if (!config_changed && !store_changed)
     {
         return false;
     }
     return LoadImeConfig();
+}
+
+std::uint64_t GetImeConfigGeneration()
+{
+    return g_config_generation.load();
 }
 
 const std::filesystem::path &GetImeConfigPath()

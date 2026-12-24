@@ -1,6 +1,7 @@
 // 参考实现 CompositionProcessorEngine.cpp、_KeyClassify.cpp、_Modes.cpp、_PreservedKeys.cpp 的移植。
 // 判断逻辑逐行保留；TSF compartment / 语言栏 / edit session 相关的部分换成本类的成员与 Host 回调。
 #include "composition_engine.h"
+#include "engine/contracts/candidate_digit_key.h"
 
 #include <algorithm>
 
@@ -586,7 +587,7 @@ bool CompositionEngine::IsDateTimeInputKey(UINT uCode, WCHAR wch, const WCHAR *b
     const bool slash = uCode == VK_OEM_2 && wch == L'/';
     const bool colon = uCode == VK_OEM_1 && wch == L':';
     return (digit || slash || colon) && buffer != nullptr &&
-           FanyImeDateTimeInput::AcceptsAt(buffer, length, (std::min)(caret, length), wch, GetConfiguredDateTimeModeEnabled());
+           FanyImeDateTimeInput::AcceptsAt(buffer, length, (std::min)(caret, length), wch, IsDateTimeModeActive());
 }
 
 bool CompositionEngine::IsVModeShiftDigitSelectionKey(UINT uCode, const WCHAR *buffer, size_t length)
@@ -657,13 +658,7 @@ BOOL CompositionEngine::IsVirtualKeyKeystrokeComposition(UINT uCode, _KEYSTROKE_
 
 BOOL CompositionEngine::IsCandidateIndexKey(UINT vKey)
 {
-    const UINT value = vKey - L'0';
-    if (vKey >= L'0' && value > 0 && value < 10)
-    {
-        return TRUE;
-    }
-    // 参考实现 SetInitialCandidateListRange：1..CANDWND_ITEM_CNT_PER_PAGE，小键盘同。
-    return VK_NUMPAD0 < vKey && vKey <= VK_NUMPAD0 + CANDWND_ITEM_CNT_PER_PAGE;
+    return FanyImeCandidateDigitKey::IsCandidateDigitKey(vKey) ? TRUE : FALSE;
 }
 
 BOOL CompositionEngine::IsKeystrokeRange(UINT uCode, _KEYSTROKE_STATE *pKeyState, CANDIDATE_MODE candidateMode)

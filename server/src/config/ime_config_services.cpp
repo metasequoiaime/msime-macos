@@ -226,14 +226,14 @@ bool SetConfiguredVoiceInputBool(const std::string &key, bool value)
     return true;
 }
 
-const AiAssistantConfig &GetConfiguredAiAssistant()
+AiAssistantConfig GetConfiguredAiAssistant()
 {
     return g_ai_assistant;
 }
 
-static bool SaveAiProviderStore()
+static bool SaveAiProviderStore(const std::vector<AiAssistant::AiProvider> &providers)
 {
-    if (!AiAssistant::ProviderStore::Save(g_ai_assistant.providers))
+    if (!AiAssistant::ProviderStore::Save(providers))
         return false;
     RememberProviderStoreWriteTime();
     return true;
@@ -250,19 +250,17 @@ bool SetAiAssistantProviders(const std::vector<AiAssistant::AiProvider> &entries
         if (entry.id.empty())
             return false;
     }
-    const std::vector<AiAssistant::AiProvider> previous = g_ai_assistant.providers;
-    g_ai_assistant.providers = entries;
+    std::vector<AiAssistant::AiProvider> providers = entries;
     // Tokens are edited through token_<id> and live in config.toml; whatever the page echoes
     // back here is not stored again.
-    for (auto &entry : g_ai_assistant.providers)
+    for (auto &entry : providers)
         entry.token.clear();
-    if (!SaveAiProviderStore())
-    {
-        g_ai_assistant.providers = previous;
+    if (!SaveAiProviderStore(providers))
         return false;
-    }
+    g_ai_assistant.update([&](AiAssistantConfig &ai) { ai.providers = providers; });
+    const std::string current = g_ai_assistant.load().provider;
     const auto active = std::find_if(entries.begin(), entries.end(),
-                                     [](const auto &entry) { return entry.id == g_ai_assistant.provider; });
+                                     [&current](const auto &entry) { return entry.id == current; });
     if (active == entries.end())
     {
         // The active provider was deleted: switch to the first entry the same way the settings
@@ -271,37 +269,38 @@ bool SetAiAssistantProviders(const std::vector<AiAssistant::AiProvider> &entries
     }
     else
     {
-        AiAssistant::ProviderStore::ResolveActive(g_ai_assistant.active, g_ai_assistant.endpoint, g_ai_assistant.model,
-                                                  g_ai_assistant.provider, g_ai_assistant.providers);
+        g_ai_assistant.update([](AiAssistantConfig &ai) {
+            AiAssistant::ProviderStore::ResolveActive(ai.active, ai.endpoint, ai.model, ai.provider, ai.providers);
+        });
     }
     PublishTranslationConfig();
     return true;
 }
 
-const TencentTmtConfig &GetConfiguredTencentTmt()
+TencentTmtConfig GetConfiguredTencentTmt()
 {
     return g_tencent_tmt;
 }
 
 bool SetConfiguredTencentTmtString(const std::string &key, const std::string &value)
 {
-    std::string *target = nullptr;
+    std::string TencentTmtConfig::*target = nullptr;
     if (key == "secret_id")
-        target = &g_tencent_tmt.secret_id;
+        target = &TencentTmtConfig::secret_id;
     else if (key == "secret_key")
-        target = &g_tencent_tmt.secret_key;
+        target = &TencentTmtConfig::secret_key;
     else if (key == "region")
-        target = &g_tencent_tmt.region;
+        target = &TencentTmtConfig::region;
     else if (key == "target_language" && IsValidTranslationTargetLanguage(value))
-        target = &g_tencent_tmt.target_language;
+        target = &TencentTmtConfig::target_language;
     if (!target || !WriteConfiguredValue("tencent_tmt", key, EscapeTomlBasicString(value)))
         return false;
-    *target = value;
+    g_tencent_tmt.update([&](auto &config) { config.*target = value; });
     PublishTranslationConfig();
     return true;
 }
 
-const CustomTranslationConfig &GetConfiguredCustomTranslation()
+CustomTranslationConfig GetConfiguredCustomTranslation()
 {
     return g_custom_translation;
 }
@@ -312,7 +311,7 @@ static bool SetTranslationProviderFromLegacyBool(const std::string &provider, bo
 {
     if (enabled)
         return SetConfiguredTranslationString("provider", provider);
-    if (g_translation_provider != provider)
+    if (g_translation_provider.load() != provider)
         return true;
     return SetConfiguredTranslationString("provider", "bilibili");
 }
@@ -324,19 +323,19 @@ bool SetConfiguredCustomTranslationBool(const std::string &key, bool value)
 
 bool SetConfiguredCustomTranslationString(const std::string &key, const std::string &value)
 {
-    std::string *target = nullptr;
+    std::string CustomTranslationConfig::*target = nullptr;
     if (key == "endpoint")
-        target = &g_custom_translation.endpoint;
+        target = &CustomTranslationConfig::endpoint;
     else if (key == "api_key")
-        target = &g_custom_translation.api_key;
+        target = &CustomTranslationConfig::api_key;
     if (!target || !WriteConfiguredValue("custom_translation", key, EscapeTomlBasicString(value)))
         return false;
-    *target = value;
+    g_custom_translation.update([&](auto &config) { config.*target = value; });
     PublishTranslationConfig();
     return true;
 }
 
-const AliyunMtConfig &GetConfiguredAliyunMt()
+AliyunMtConfig GetConfiguredAliyunMt()
 {
     return g_aliyun_mt;
 }
@@ -348,19 +347,19 @@ bool SetConfiguredAliyunMtBool(const std::string &key, bool value)
 
 bool SetConfiguredAliyunMtString(const std::string &key, const std::string &value)
 {
-    std::string *target = nullptr;
+    std::string AliyunMtConfig::*target = nullptr;
     if (key == "secret_id")
-        target = &g_aliyun_mt.secret_id;
+        target = &AliyunMtConfig::secret_id;
     else if (key == "secret_key")
-        target = &g_aliyun_mt.secret_key;
+        target = &AliyunMtConfig::secret_key;
     if (!target || !WriteConfiguredValue("aliyun_mt", key, EscapeTomlBasicString(value)))
         return false;
-    *target = value;
+    g_aliyun_mt.update([&](auto &config) { config.*target = value; });
     PublishTranslationConfig();
     return true;
 }
 
-const NiuTransConfig &GetConfiguredNiuTrans()
+NiuTransConfig GetConfiguredNiuTrans()
 {
     return g_niutrans;
 }
@@ -372,19 +371,19 @@ bool SetConfiguredNiuTransBool(const std::string &key, bool value)
 
 bool SetConfiguredNiuTransString(const std::string &key, const std::string &value)
 {
-    std::string *target = nullptr;
+    std::string NiuTransConfig::*target = nullptr;
     if (key == "app_id")
-        target = &g_niutrans.app_id;
+        target = &NiuTransConfig::app_id;
     else if (key == "apikey")
-        target = &g_niutrans.apikey;
+        target = &NiuTransConfig::apikey;
     if (!target || !WriteConfiguredValue("niutrans", key, EscapeTomlBasicString(value)))
         return false;
-    *target = value;
+    g_niutrans.update([&](auto &config) { config.*target = value; });
     PublishTranslationConfig();
     return true;
 }
 
-const BilibiliTranslateConfig &GetConfiguredBilibiliTranslate()
+BilibiliTranslateConfig GetConfiguredBilibiliTranslate()
 {
     return g_bilibili_translate;
 }
@@ -394,7 +393,7 @@ bool SetConfiguredBilibiliTranslateString(const std::string &key, const std::str
     if (key != "model" || !BilibiliTranslation::IsSupportedModel(value) ||
         !WriteConfiguredValue("bilibili_translate", key, EscapeTomlBasicString(value)))
         return false;
-    g_bilibili_translate.model = value;
+    g_bilibili_translate.update([&](auto &config) { config.model = value; });
     PublishTranslationConfig();
     return true;
 }
@@ -430,20 +429,21 @@ void ime_config_detail::PublishTranslationConfig()
     snapshot->bilibili = g_bilibili_translate;
     // 候选词翻译只走 Chat Completions，选择器（jev）没有 chat 接口。AI 联想处在选择器模式时，
     // 复用「生成式上次用的那家」，这样选了排序也不会把翻译一起关掉。
+    const AiAssistantConfig ai = g_ai_assistant;
     const std::string &translation_provider =
-        g_ai_assistant.provider == "jev" ? g_ai_assistant.generate_provider : g_ai_assistant.provider;
+        ai.provider == "jev" ? ai.generate_provider : ai.provider;
     const auto slot_value = [&translation_provider](const std::map<std::string, std::string> &slots,
                                                     const std::string &fallback) {
         const auto found = slots.find(translation_provider);
         return found == slots.end() || found->second.empty() ? fallback : found->second;
     };
-    const auto token = g_ai_assistant.tokens.find(translation_provider);
+    const auto token = ai.tokens.find(translation_provider);
     snapshot->ai = {
         translation_provider,
-        slot_value(g_ai_assistant.endpoints, AiAssistant::ProviderStore::BuiltinDefaultEndpoint(translation_provider)),
-        token == g_ai_assistant.tokens.end() ? std::string() : token->second,
-        slot_value(g_ai_assistant.models, AiAssistant::ProviderStore::BuiltinDefaultModel(translation_provider)),
-        g_ai_assistant.json_mode};
+        slot_value(ai.endpoints, AiAssistant::ProviderStore::BuiltinDefaultEndpoint(translation_provider)),
+        token == ai.tokens.end() ? std::string() : token->second,
+        slot_value(ai.models, AiAssistant::ProviderStore::BuiltinDefaultModel(translation_provider)),
+        ai.json_mode};
     std::lock_guard<std::mutex> lock(g_translation_snapshot_mutex);
     g_translation_snapshot = std::move(snapshot);
 }
@@ -492,10 +492,10 @@ bool SetConfiguredTranslationString(const std::string &key, const std::string &v
     g_translation_provider = value;
     if (!g_translation_english_provider_explicit)
         g_translation_english_provider = value; // 英文候选还没单独选过：跟着走
-    g_tencent_tmt.enabled = tencent;
-    g_aliyun_mt.enabled = aliyun;
-    g_niutrans.enabled = niutrans;
-    g_custom_translation.enabled = custom;
+    g_tencent_tmt.update([&](auto &config) { config.enabled = tencent; });
+    g_aliyun_mt.update([&](auto &config) { config.enabled = aliyun; });
+    g_niutrans.update([&](auto &config) { config.enabled = niutrans; });
+    g_custom_translation.update([&](auto &config) { config.enabled = custom; });
     PublishTranslationConfig();
     return true;
 }
@@ -596,20 +596,23 @@ static bool ApplyAiAssistantString(const std::string &key, const std::string &va
 {
     if (key == "prompt_id" && value != "custom_1" && value != "custom_2" && value != "custom_3")
         return false;
+    // 在副本上改完再整体写回，其他线程看不到改到一半的状态。
+    AiAssistantConfig ai = g_ai_assistant;
     // 生成式模式下最后选过的服务商。切到 Jev 之前把当前服务商记在这里，切回来时用它，
     // 否则 provider 被 jev 覆盖，用户每次切回生成式都得重新挑一遍。
     if (key == "generate_provider")
     {
         const std::string provider = VoiceInput::NormalizeProviderId(value);
         const auto registered =
-            std::find_if(g_ai_assistant.providers.begin(), g_ai_assistant.providers.end(),
+            std::find_if(ai.providers.begin(), ai.providers.end(),
                          [&provider](const AiAssistant::AiProvider &entry) { return entry.id == provider; });
         if (provider == "jev" ||
-            (AiAssistantTokenSlotKey(provider).empty() && registered == g_ai_assistant.providers.end()))
+            (AiAssistantTokenSlotKey(provider).empty() && registered == ai.providers.end()))
             return false;
         if (!WriteConfiguredValue("ai_assistant", key, EscapeTomlBasicString(provider)))
             return false;
-        g_ai_assistant.generate_provider = provider;
+        ai.generate_provider = provider;
+        g_ai_assistant = std::move(ai);
         return true;
     }
     if (key == "thinking" && !VoiceInput::IsValidThinkingLevel(value))
@@ -622,18 +625,18 @@ static bool ApplyAiAssistantString(const std::string &key, const std::string &va
     {
         const std::string provider = VoiceInput::NormalizeProviderId(value);
         const auto registered =
-            std::find_if(g_ai_assistant.providers.begin(), g_ai_assistant.providers.end(),
+            std::find_if(ai.providers.begin(), ai.providers.end(),
                          [&provider](const AiAssistant::AiProvider &entry) { return entry.id == provider; });
         // Accept the built-in slot ids plus anything in the provider registry.
-        if (AiAssistantTokenSlotKey(provider).empty() && registered == g_ai_assistant.providers.end())
+        if (AiAssistantTokenSlotKey(provider).empty() && registered == ai.providers.end())
             return false;
-        const std::string previous = g_ai_assistant.provider;
-        const std::string token = g_ai_assistant.tokens[provider];
-        std::string endpoint = AiAssistantEffectiveValue("endpoint", provider, g_ai_assistant.endpoints[provider]);
-        std::string model = AiAssistantEffectiveValue("model", provider, g_ai_assistant.models[provider]);
+        const std::string previous = ai.provider;
+        const std::string token = ai.tokens[provider];
+        std::string endpoint = AiAssistantEffectiveValue("endpoint", provider, ai.endpoints[provider]);
+        std::string model = AiAssistantEffectiveValue("model", provider, ai.models[provider]);
         // Registry entries only speak for registry-only providers. Built-in ids stay
         // config.toml-authoritative, so a stale store copy cannot shadow fresh slot values.
-        if (registered != g_ai_assistant.providers.end() && !AiAssistant::ProviderStore::IsBuiltinProvider(provider))
+        if (registered != ai.providers.end() && !AiAssistant::ProviderStore::IsBuiltinProvider(provider))
         {
             endpoint = registered->endpoint.empty() ? endpoint : registered->endpoint;
             model = registered->model.empty() ? model : registered->model;
@@ -642,50 +645,51 @@ static bool ApplyAiAssistantString(const std::string &key, const std::string &va
             return EscapeTomlBasicString(AiAssistantStoredValue(field, id, text));
         };
         if (!WriteConfiguredValues(
-                {{"ai_assistant", "endpoint_" + previous, stored("endpoint", previous, g_ai_assistant.endpoint)},
-                 {"ai_assistant", "model_" + previous, stored("model", previous, g_ai_assistant.model)},
+                {{"ai_assistant", "endpoint_" + previous, stored("endpoint", previous, ai.endpoint)},
+                 {"ai_assistant", "model_" + previous, stored("model", previous, ai.model)},
                  {"ai_assistant", "provider", EscapeTomlBasicString(provider)},
                  // 离开生成式的那一刻把「上次用的服务商」记下来。记 previous 而不是 provider：
                  // 这样任何直接写 provider 的调用方都能得到正确结果，规则只在这里一处。
                  {"ai_assistant", "generate_provider",
-                  EscapeTomlBasicString(previous == "jev" ? g_ai_assistant.generate_provider : previous)},
+                  EscapeTomlBasicString(previous == "jev" ? ai.generate_provider : previous)},
                  {"ai_assistant", "token", EscapeTomlBasicString(token)},
                  {"ai_assistant", "endpoint", stored("endpoint", provider, endpoint)},
                  {"ai_assistant", "model", stored("model", provider, model)}}))
             return false;
-        g_ai_assistant.provider = provider;
+        ai.provider = provider;
         if (previous != "jev")
-            g_ai_assistant.generate_provider = previous;
-        g_ai_assistant.token = token;
-        g_ai_assistant.endpoint = endpoint;
-        g_ai_assistant.model = model;
-        AiAssistant::ProviderStore::ResolveActive(g_ai_assistant.active, g_ai_assistant.endpoint, g_ai_assistant.model,
-                                                  g_ai_assistant.provider, g_ai_assistant.providers);
+            ai.generate_provider = previous;
+        ai.token = token;
+        ai.endpoint = endpoint;
+        ai.model = model;
+        AiAssistant::ProviderStore::ResolveActive(ai.active, ai.endpoint, ai.model, ai.provider, ai.providers);
+        g_ai_assistant = std::move(ai);
         return true;
     }
     if (key == "endpoint" || key == "model")
     {
-        const std::string effective = AiAssistantEffectiveValue(key, g_ai_assistant.provider, value);
+        const std::string effective = AiAssistantEffectiveValue(key, ai.provider, value);
         const std::string escaped =
-            EscapeTomlBasicString(AiAssistantStoredValue(key, g_ai_assistant.provider, effective));
+            EscapeTomlBasicString(AiAssistantStoredValue(key, ai.provider, effective));
         if (!WriteConfiguredValues(
-                {{"ai_assistant", key, escaped}, {"ai_assistant", key + "_" + g_ai_assistant.provider, escaped}}))
+                {{"ai_assistant", key, escaped}, {"ai_assistant", key + "_" + ai.provider, escaped}}))
             return false;
-        auto &slots = key == "endpoint" ? g_ai_assistant.endpoints : g_ai_assistant.models;
-        slots[g_ai_assistant.provider] = effective;
-        (key == "endpoint" ? g_ai_assistant.endpoint : g_ai_assistant.model) = effective;
+        auto &slots = key == "endpoint" ? ai.endpoints : ai.models;
+        slots[ai.provider] = effective;
+        (key == "endpoint" ? ai.endpoint : ai.model) = effective;
         // A registry-only provider's endpoint/model live in the store (its config.toml slot does
         // not survive an upgrade), so keep that entry in step. Built-in ids are config-authoritative.
         const auto active =
-            std::find_if(g_ai_assistant.providers.begin(), g_ai_assistant.providers.end(),
-                         [](const AiAssistant::AiProvider &entry) { return entry.id == g_ai_assistant.provider; });
-        if (active != g_ai_assistant.providers.end() &&
-            !AiAssistant::ProviderStore::IsBuiltinProvider(g_ai_assistant.provider))
+            std::find_if(ai.providers.begin(), ai.providers.end(),
+                         [&ai](const AiAssistant::AiProvider &entry) { return entry.id == ai.provider; });
+        if (active != ai.providers.end() &&
+            !AiAssistant::ProviderStore::IsBuiltinProvider(ai.provider))
         {
             (key == "endpoint" ? active->endpoint : active->model) = effective;
-            (key == "endpoint" ? g_ai_assistant.active.endpoint : g_ai_assistant.active.model) = effective;
-            SaveAiProviderStore();
+            (key == "endpoint" ? ai.active.endpoint : ai.active.model) = effective;
+            SaveAiProviderStore(ai.providers);
         }
+        g_ai_assistant = std::move(ai);
         return true;
     }
     const auto persist = [](const std::string &toml_key, const std::string &toml_value, std::string &target) {
@@ -704,57 +708,59 @@ static bool ApplyAiAssistantString(const std::string &key, const std::string &va
             return false;
         // Every provider's token is a config.toml credential (token_<id>, DPAPI-protected), the
         // registry ones included; the store never holds tokens.
-        const auto registered = std::find_if(g_ai_assistant.providers.begin(), g_ai_assistant.providers.end(),
+        const auto registered = std::find_if(ai.providers.begin(), ai.providers.end(),
                                              [&id](const AiAssistant::AiProvider &entry) { return entry.id == id; });
         if (AiAssistantTokenSlotKey(provider) != key &&
-            (registered == g_ai_assistant.providers.end() || provider != id))
+            (registered == ai.providers.end() || provider != id))
             return false;
         if (!WriteConfiguredValue("ai_assistant", key, EscapeTomlBasicString(value)))
             return false;
-        g_ai_assistant.tokens[id] = value;
-        if (g_ai_assistant.provider == id)
-            persist("token", value, g_ai_assistant.token);
+        ai.tokens[id] = value;
+        if (ai.provider == id)
+            persist("token", value, ai.token);
+        g_ai_assistant = std::move(ai);
         return true;
     }
 
-    std::string *target = nullptr;
+    std::string AiAssistantConfig::*target = nullptr;
     if (key == "token")
-        target = &g_ai_assistant.token;
+        target = &AiAssistantConfig::token;
     else if (key == "prompt_id")
-        target = &g_ai_assistant.prompt_id;
+        target = &AiAssistantConfig::prompt_id;
     else if (key == "thinking")
-        target = &g_ai_assistant.thinking;
+        target = &AiAssistantConfig::thinking;
     else if (key == "json_mode")
-        target = &g_ai_assistant.json_mode;
+        target = &AiAssistantConfig::json_mode;
     else if (key == "candidate_position")
-        target = &g_ai_assistant.candidate_position;
+        target = &AiAssistantConfig::candidate_position;
     else if (key == "prompt_custom_1")
-        target = &g_ai_assistant.prompt_custom_1;
+        target = &AiAssistantConfig::prompt_custom_1;
     else if (key == "prompt_custom_2")
-        target = &g_ai_assistant.prompt_custom_2;
+        target = &AiAssistantConfig::prompt_custom_2;
     else if (key == "prompt_custom_3")
-        target = &g_ai_assistant.prompt_custom_3;
+        target = &AiAssistantConfig::prompt_custom_3;
     else if (key == "prompt")
-        target = &g_ai_assistant.prompt;
+        target = &AiAssistantConfig::prompt;
     if (!target || !WriteConfiguredValue("ai_assistant", key, EscapeTomlBasicString(value)))
         return false;
-    *target = value;
+    ai.*target = value;
     if (key == "prompt_custom_1")
         WriteConfiguredValue("ai_assistant", "prompt", EscapeTomlBasicString(""));
     if (key == "prompt")
-        g_ai_assistant.prompt_custom_1 = value;
+        ai.prompt_custom_1 = value;
     if (key == "prompt" || key == "prompt_id" || key.rfind("prompt_custom_", 0) == 0)
     {
-        g_ai_assistant.prompt = g_ai_assistant.prompt_id == "custom_2"   ? g_ai_assistant.prompt_custom_2
-                                : g_ai_assistant.prompt_id == "custom_3" ? g_ai_assistant.prompt_custom_3
-                                                                         : g_ai_assistant.prompt_custom_1;
+        ai.prompt = ai.prompt_id == "custom_2"   ? ai.prompt_custom_2
+                                : ai.prompt_id == "custom_3" ? ai.prompt_custom_3
+                                                                         : ai.prompt_custom_1;
     }
     if (key == "token")
     {
-        const std::string slot = AiAssistantTokenSlotKey(g_ai_assistant.provider);
-        g_ai_assistant.tokens[g_ai_assistant.provider] = value;
+        const std::string slot = AiAssistantTokenSlotKey(ai.provider);
+        ai.tokens[ai.provider] = value;
         WriteConfiguredValue("ai_assistant", slot, EscapeTomlBasicString(value));
     }
+    g_ai_assistant = std::move(ai);
     return true;
 }
 
@@ -772,24 +778,25 @@ bool SetConfiguredAiAssistantProviderValue(std::string_view provider, std::strin
     const std::string id = VoiceInput::NormalizeProviderId(provider);
     if (field != "endpoint" && field != "model")
         return false;
+    AiAssistantConfig ai = g_ai_assistant;
     const bool builtin = !AiAssistantTokenSlotKey(id).empty();
-    const auto registered = std::find_if(g_ai_assistant.providers.begin(), g_ai_assistant.providers.end(),
+    const auto registered = std::find_if(ai.providers.begin(), ai.providers.end(),
                                          [&id](const AiAssistant::AiProvider &entry) { return entry.id == id; });
-    if (!builtin && registered == g_ai_assistant.providers.end())
+    if (!builtin && registered == ai.providers.end())
         return false;
     const std::string key(field);
     // 空值与默认值都存空串，读回时再补默认值；这样以后调整默认值，没改过的用户能跟着更新。
     const std::string escaped = EscapeTomlBasicString(AiAssistantStoredValue(key, id, value));
     std::vector<ConfigValueUpdate> writes{{"ai_assistant", key + "_" + id, escaped}};
-    const bool active = g_ai_assistant.provider == id;
+    const bool active = ai.provider == id;
     if (active)
         writes.push_back({"ai_assistant", key, escaped});
     if (!WriteConfiguredValues(writes))
         return false;
-    auto &slots = key == "endpoint" ? g_ai_assistant.endpoints : g_ai_assistant.models;
+    auto &slots = key == "endpoint" ? ai.endpoints : ai.models;
     slots[id] = value.empty() ? AiAssistantDefaultValue(key, id) : value;
     if (active)
-        (key == "endpoint" ? g_ai_assistant.endpoint : g_ai_assistant.model) = slots[id];
+        (key == "endpoint" ? ai.endpoint : ai.model) = slots[id];
     // 自定义服务商的槽位键活不过模板合并，值以注册表为准，这里同步改回去。
     if (!builtin)
     {
@@ -799,10 +806,10 @@ bool SetConfiguredAiAssistantProviderValue(std::string_view provider, std::strin
             registered->model = slots[id];
     }
     // 与 ApplyAiAssistantString 的 endpoint/model 分支保持一致：active 与单值键都跟随注册表解析。
-    AiAssistant::ProviderStore::ResolveActive(g_ai_assistant.active, g_ai_assistant.endpoint, g_ai_assistant.model,
-                                              g_ai_assistant.provider, g_ai_assistant.providers);
+    AiAssistant::ProviderStore::ResolveActive(ai.active, ai.endpoint, ai.model, ai.provider, ai.providers);
+    g_ai_assistant = ai;
     // 注册表写失败时内存与 config.toml 已经改过，翻译快照仍要跟着更新，否则两边各说各话。
-    const bool saved = builtin || SaveAiProviderStore();
+    const bool saved = builtin || SaveAiProviderStore(ai.providers);
     PublishTranslationConfig();
     return saved;
 }
@@ -811,7 +818,7 @@ bool SetConfiguredAiAssistantBool(const std::string &key, bool value)
 {
     if (key != "enabled" || !WriteConfiguredValue("ai_assistant", key, value ? "true" : "false"))
         return false;
-    g_ai_assistant.enabled = value;
+    g_ai_assistant.update([&](auto &ai) { ai.enabled = value; });
     return true;
 }
 
@@ -820,6 +827,6 @@ bool SetConfiguredAiAssistantInt(const std::string &key, int value)
     if (key != "candidate_limit" || value < 1 || value > 10 ||
         !WriteConfiguredValue("ai_assistant", key, std::to_string(value)))
         return false;
-    g_ai_assistant.candidate_limit = value;
+    g_ai_assistant.update([&](auto &ai) { ai.candidate_limit = value; });
     return true;
 }

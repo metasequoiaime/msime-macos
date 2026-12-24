@@ -211,33 +211,6 @@ VisualPtr BuildToolsPage(PageContext &context)
         page.AddSection(section.body);
     }
 
-    // 语言栏
-    {
-        auto imeMode = BindToggle(context, "language_bar.show_ime_mode");
-        auto doubleSingle = BindToggle(context, "language_bar.show_double_single_byte");
-        auto punctuation = BindToggle(context, "language_bar.show_punctuation");
-        std::vector<std::shared_ptr<ToggleSwitch>> subs = {imeMode, doubleSingle, punctuation};
-        std::shared_ptr<Hideable> hint;
-        ToggleSection section = MakeToggleSection(
-            context, L"语言栏", "language_bar.enabled",
-            [subs](bool disabled) {
-                for (const auto &toggle : subs)
-                    toggle->SetDisabled(disabled);
-            },
-            hint);
-        auto &details = *section.details;
-        details.Add(
-            DetailsDescription(L"在任务栏语言栏（输入法指示器旁）分别控制中/英模式、全/半角、中文标点三个按钮的显"
-                               L"示。修改后需重启生效。"));
-        details.Add(DetailsRow(context, L"中/英模式按钮", L"显示中/英文输入模式切换按钮", imeMode));
-        details.Add(
-            DetailsRow(context, L"全/半角按钮", L"显示全角/半角切换按钮（只在使用桌面语言栏时才显示）", doubleSingle));
-        details.Add(DetailsRow(context, L"中文标点按钮", L"显示中文/英文标点切换按钮（只在使用桌面语言栏时才显示）",
-                               punctuation));
-        details.Add(hint);
-        page.AddSection(section.body);
-    }
-
     // 快捷短语(K 模式): .dict-card.quick-phrase-card
     auto panel = std::make_shared<DictionaryPanel>(context, DictionaryPanel::Kind::Quick);
     {

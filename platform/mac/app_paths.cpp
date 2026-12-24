@@ -64,6 +64,9 @@ std::filesystem::path HomeDirectory()
 
 std::filesystem::path UserLogsDirectory()
 {
+    // 测试与 verify-macos.sh 指到别处，免得和正在运行的输入法同时写、同时轮转同一个日志文件。
+    if (const char *configured = std::getenv("METASEQUOIA_IME_LOG_DIR"); configured != nullptr && configured[0] == '/')
+        return std::filesystem::path(configured);
     const std::filesystem::path home = HomeDirectory();
     return home.empty() ? std::filesystem::path() : home / "Library" / "Logs" / "MetasequoiaIME";
 }

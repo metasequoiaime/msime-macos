@@ -15,6 +15,7 @@
 #include <windows.h>
 
 #include "platform/mac/input_source.h"
+#include "platform/mac/named_lock.h"
 #include "platform/mac/workspace.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -30,6 +31,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <system_error>
 #include <vector>
 
@@ -1414,6 +1416,13 @@ bool ImportImpl(const Context &context, const std::filesystem::path &source, con
     }
     error.clear();
 
+    std::optional<msime::mac::NamedMutexLock> import_lock(std::in_place, kImportLockName, 0);
+    if (!import_lock->locked())
+    {
+        message = "另一个导入正在进行，请稍后再试。";
+        return false;
+    }
+
     bool stop_attempted = false;
     if (hooks.stop_server)
     {
@@ -1642,6 +1651,7 @@ bool ImportImpl(const Context &context, const std::filesystem::path &source, con
         }
     }
 
+    import_lock.reset();
     bool start_ok = true;
     std::string start_message;
     if (stop_attempted)

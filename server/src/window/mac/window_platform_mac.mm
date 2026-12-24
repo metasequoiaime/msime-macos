@@ -254,9 +254,31 @@ std::string FrontmostApplicationBundleId()
 
 std::uint64_t FrontmostWindowToken()
 {
+    // 工具栏每 500ms 轮询一次。取全部窗口的详细信息很贵，先只取窗口号列表（从前到后）；顺序和前台 app 都没变，
+    // 最前面的窗口就没变。只在主线程调用。
+    static pid_t cachedPid = -1;
+    static CGWindowID cachedWindow = 0;
+    static std::vector<CGWindowID> cachedOrder;
+
     const pid_t pid = FrontmostApplicationPid();
-    CGWindowID windowId = 0;
-    FrontmostLayerZeroWindow(pid, &windowId, nullptr);
+    std::vector<CGWindowID> order;
+    if (CFArrayRef ids = CGWindowListCreate(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+                                            kCGNullWindowID))
+    {
+        const CFIndex count = CFArrayGetCount(ids);
+        order.reserve(static_cast<size_t>(count));
+        for (CFIndex i = 0; i < count; ++i)
+            order.push_back(static_cast<CGWindowID>(reinterpret_cast<uintptr_t>(CFArrayGetValueAtIndex(ids, i))));
+        CFRelease(ids);
+    }
+    if (order.empty() || pid != cachedPid || order != cachedOrder)
+    {
+        cachedWindow = 0;
+        FrontmostLayerZeroWindow(pid, &cachedWindow, nullptr);
+        cachedPid = pid;
+        cachedOrder = std::move(order);
+    }
+    const CGWindowID windowId = cachedWindow;
     return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(pid)) << 32) | windowId;
 }
 

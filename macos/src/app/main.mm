@@ -7,7 +7,9 @@
 #import "imk/input_controller.h"
 #include "ime_service.h"
 #include "log/fanylog.h"
+#include "platform/mac/named_lock.h"
 #include "settings/settings_launcher.h"
+#include "settings/user_data_backup.h"
 #include <cstdlib>
 #include <filesystem>
 #include <string_view>
@@ -29,6 +31,13 @@ int main(int argc, const char *argv[])
                 return 1;
         }
         InitializeSpdLog();
+        if (!checkBundle)
+        {
+            // 设置里导入备份时会先停掉输入法再替换数据库；用户这时按键，系统会立刻把输入法拉起来。
+            const msime::mac::NamedMutexLock importing(SettingsUserDataBackup::kImportLockName, 120000);
+            if (!importing)
+                NSLog(@"msime-macos: a user data import is still running, starting anyway");
+        }
         AppData::InstallBundledAppData();
         const bool dictionaries = AppData::CheckDictionaries();
         NSBundle *bundle = NSBundle.mainBundle;
@@ -75,6 +84,14 @@ int main(int argc, const char *argv[])
         {
             NSLog(@"msime-macos: IMKServer init failed for connection %@", connection);
         }
+        // terminate: 直接 exit，不会从 [NSApp run] 返回；不在这里收尾，录音时静音的系统声音就恢复不了，
+        // 还在运行的全局线程也会在静态析构时 std::terminate。StopImeService 可重复调用。
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification
+                                                        object:nil
+                                                         queue:nil
+                                                    usingBlock:^(NSNotification *) {
+                                                      StopImeService();
+                                                    }];
         [NSApp run];
         StopImeService();
     }

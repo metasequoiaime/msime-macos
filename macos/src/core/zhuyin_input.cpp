@@ -170,11 +170,17 @@ bool ZhuyinInput::Handle(const KeyInput &input, TextClient &client)
         if (!count)
             return true;
         const bool back = input.vk == VK_UP || input.vk == VK_PRIOR || (input.vk == VK_TAB && input.mods.shift);
-        const auto delta = input.vk == VK_PRIOR || input.vk == VK_NEXT ? s.pageSize : size_t{1};
-        if (back)
-            s.selected = s.selected == 0 ? count - 1 : s.selected - std::min(s.selected, delta);
+        if (input.vk == VK_PRIOR || input.vk == VK_NEXT || input.vk == VK_TAB)
+        {
+            // 与参考实现的 MoveCandidatePage 一致：整页翻，落在新页首项，首尾页不回绕。
+            const size_t page = s.selected / s.pageSize;
+            if (back ? page > 0 : (page + 1) * s.pageSize < count)
+                s.selected = (back ? page - 1 : page + 1) * s.pageSize;
+        }
+        else if (back)
+            s.selected = s.selected == 0 ? count - 1 : s.selected - 1;
         else
-            s.selected = s.selected == count - 1 ? 0 : std::min(s.selected + delta, count - 1);
+            s.selected = s.selected == count - 1 ? 0 : s.selected + 1;
         s.ShowPage();
         return true;
     }

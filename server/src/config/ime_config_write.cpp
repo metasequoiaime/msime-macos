@@ -69,7 +69,7 @@ bool WriteConfiguredValues(const std::vector<ConfigValueUpdate> &updates)
         return false;
     }
 
-    RememberConfigWriteTime();
+    RememberConfigWriteTime(text);
     NotifyImeServerConfigChanged();
     return true;
 }

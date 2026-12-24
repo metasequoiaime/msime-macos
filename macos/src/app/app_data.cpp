@@ -1,6 +1,7 @@
 #include "app/app_data.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -245,6 +246,19 @@ bool IsUnverifiedDemoSkin(const fs::path &directory)
     return text.find("assets = \"UNVERIFIED") != std::string::npos;
 }
 
+// 标识当前安装的这一份 app：重装或升级后可执行文件的时间或大小会变。
+std::string InstalledBuildStamp()
+{
+    std::error_code ec;
+    const fs::path executable = msime::mac::ExecutablePath();
+    const auto time = fs::last_write_time(executable, ec);
+    if (ec)
+        return {};
+    const auto size = fs::file_size(executable, ec);
+    return ec ? std::string() : std::to_string(static_cast<long long>(
+                                            std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count())) + ":" + std::to_string(size);
+}
+
 void InstallBundledSkin(const fs::path &source, const fs::path &skinsRoot)
 {
     const std::string name = source.filename().string();
@@ -336,14 +350,25 @@ void InstallBundledAppData()
         spdlog::warn("[msime]: [app] could not upgrade symbol tables in {}", others.string());
     }
     const fs::path skins = resources / "skins";
+    // 皮肤的备份替换规则对应 Windows 安装器，只该在安装或升级后执行一次。每次启动都执行，会把用户改过的随包皮肤
+    // 反复改名成 .bak，删掉的皮肤也会再冒出来。default 皮肤不受此限。
+    const fs::path stampPath = data / ".bundled-skins";
+    const std::string stamp = InstalledBuildStamp();
+    std::string installedStamp;
+    std::getline(std::ifstream(stampPath), installedStamp);
+    const bool skinsCurrent = !stamp.empty() && installedStamp == stamp;
     if (fs::is_directory(skins, ec))
     {
         for (const auto &entry : fs::directory_iterator(skins, ec))
         {
             if (!entry.is_directory())
                 continue;
+            if (skinsCurrent && entry.path().filename() != "default")
+                continue;
             InstallBundledSkin(entry.path(), data / "skins");
         }
+        if (!skinsCurrent && !stamp.empty())
+            std::ofstream(stampPath, std::ios::trunc) << stamp << '\n';
     }
     spdlog::info("[msime]: [app] bundled app data installed into {}", data.string());
 }

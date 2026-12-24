@@ -2390,6 +2390,8 @@ void VoiceInput::Shutdown()
     InvalidateVoiceSession();
     RestoreOtherSystemAudio();
     g_muted_system_audio = false;
+    // 本地识别最长要等 180 秒；不先取消，下面在主线程等任务时整个输入法都会卡住。
+    CancelActiveLocalRecognition();
     {
         std::lock_guard lock(g_active_local_mutex);
         g_active_local_client.reset();

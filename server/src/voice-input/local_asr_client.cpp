@@ -105,7 +105,10 @@ void LocalAsrClient::StopProcess()
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
             if (::waitpid(static_cast<pid_t>(pid_), &status, WNOHANG) == 0)
+            {
                 ::kill(static_cast<pid_t>(pid_), SIGKILL);
+                ::waitpid(static_cast<pid_t>(pid_), &status, 0); // 回收，否则留下僵尸进程
+            }
         }
         pid_ = -1;
     }
@@ -160,6 +163,9 @@ bool LocalAsrClient::Launch()
             error_ = "无法创建本地识别管道。";
             return false;
         }
+        // 别让同时启动的另一个识别进程继承这些端，否则关掉 stdin 时对方收不到 EOF。dup2 出来的标准输入输出不带此标志。
+        for (const int fd : {in_pipe[0], in_pipe[1], out_pipe[0], out_pipe[1]})
+            ::fcntl(fd, F_SETFD, FD_CLOEXEC);
         const pid_t pid = ::fork();
         if (pid < 0)
         {

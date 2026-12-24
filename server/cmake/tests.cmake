@@ -19,6 +19,7 @@ if(BUILD_TESTING)
     set(MSIME_CORE_TEST_ENV
         "METASEQUOIA_IME_DATA_DIR=${MSIME_CORE_TEST_DATA_DIR}"
         "METASEQUOIA_IME_TEST_TEMP=${MSIME_CORE_TEST_TEMP_DIR}"
+        "METASEQUOIA_IME_LOG_DIR=${CMAKE_BINARY_DIR}/test-data/logs"
         "METASEQUOIA_IME_CREDENTIAL_SERVICE=com.metasequoiaime.credential-protection.ctest")
 
     add_test(NAME server_core_test_data
@@ -156,7 +157,7 @@ if(BUILD_TESTING AND TARGET msime_server_ipc)
     add_test(NAME input_pipeline_e2e COMMAND msime_input_pipeline_e2e)
     set_tests_properties(input_pipeline_e2e PROPERTIES
         FIXTURES_REQUIRED input_pipeline_data TIMEOUT 120
-        ENVIRONMENT "METASEQUOIA_IME_DATA_DIR=${MSIME_PIPELINE_TEST_DATA_DIR};METASEQUOIA_IME_CONFIG_DIR=${MSIME_PIPELINE_TEST_CONFIG_DIR};METASEQUOIA_IME_AUX_PORT_NAME=com.metasequoiaime.inputmethod.MetasequoiaIME.aux.pipeline-test")
+        ENVIRONMENT "METASEQUOIA_IME_LOG_DIR=${CMAKE_BINARY_DIR}/test-data/logs;METASEQUOIA_IME_DATA_DIR=${MSIME_PIPELINE_TEST_DATA_DIR};METASEQUOIA_IME_CONFIG_DIR=${MSIME_PIPELINE_TEST_CONFIG_DIR};METASEQUOIA_IME_AUX_PORT_NAME=com.metasequoiaime.inputmethod.MetasequoiaIME.aux.pipeline-test")
 endif()
 # ===================================================================================================
 # input-pipeline 测试结束

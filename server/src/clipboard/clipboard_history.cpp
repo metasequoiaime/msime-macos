@@ -1,4 +1,5 @@
 #include "clipboard/clipboard_history.h"
+#include "config/ime_config_internal.h"
 #include "utils/common_utils.h"
 
 #include <Windows.h>
@@ -21,7 +22,6 @@
 namespace
 {
 // 与 config/ime_config_internal.h 的 ConfigFileLock 是同一把跨进程锁（参考实现是同名的 Win32 互斥量）。
-constexpr char kConfigMutexName[] = "MetasequoiaIme.ConfigFile";
 constexpr char kStoreMutexName[] = "MetasequoiaIme.ClipboardHistory";
 // 参考实现收到 WM_CLIPBOARDUPDATE 后等 80ms 再读（让写剪贴板的程序把所有格式放完）。macOS 没有
 // 剪贴板变化通知，只能轮询 NSPasteboard.changeCount：每 kPollIntervalMs 看一次，变了之后同样等
@@ -291,91 +291,8 @@ std::wstring NormalizeClipboardText(std::wstring text)
 
 bool WriteEnabledFlag(bool enabled)
 {
-    NamedMutex lock(kConfigMutexName);
-    if (!lock)
-        return false;
-
-    const auto path = ConfigPath();
-    if (path.empty())
-        return false;
-
-    std::ifstream input(path, std::ios::binary);
-    std::string text;
-    if (input)
-        text.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
-    input.close();
-
-    const std::string replacement = enabled ? "true" : "false";
-    bool in_utility = false;
-    size_t line_begin = 0;
-    bool replaced = false;
-    size_t utility_header_end = std::string::npos;
-
-    auto is_section = [](const std::string &line, const char *name) {
-        const std::string trimmed = TrimCopy(line);
-        return trimmed == name;
-    };
-
-    while (line_begin < text.size())
-    {
-        size_t line_end = text.find('\n', line_begin);
-        if (line_end == std::string::npos)
-            line_end = text.size();
-        const std::string line = text.substr(line_begin, line_end - line_begin);
-        const std::string trimmed = TrimCopy(line);
-        if (!trimmed.empty() && trimmed.front() == '[')
-        {
-            in_utility = is_section(line, "[utility]");
-            if (in_utility)
-                utility_header_end = line_end == text.size() ? text.size() : line_end + 1;
-        }
-        else if (in_utility)
-        {
-            const size_t equals = trimmed.find('=');
-            if (equals != std::string::npos && TrimCopy(trimmed.substr(0, equals)) == "clipboard_history")
-            {
-                const size_t eq_pos = text.find('=', line_begin);
-                if (eq_pos != std::string::npos && eq_pos < line_end)
-                {
-                    size_t value_begin = eq_pos + 1;
-                    while (value_begin < line_end && (text[value_begin] == ' ' || text[value_begin] == '\t'))
-                        ++value_begin;
-                    size_t value_end = line_end;
-                    while (value_end > value_begin &&
-                           (text[value_end - 1] == ' ' || text[value_end - 1] == '\t' || text[value_end - 1] == '\r'))
-                    {
-                        --value_end;
-                    }
-                    const size_t comment = text.find('#', value_begin);
-                    if (comment != std::string::npos && comment < value_end)
-                        value_end = comment;
-                    while (value_end > value_begin && (text[value_end - 1] == ' ' || text[value_end - 1] == '\t'))
-                        --value_end;
-                    text.replace(value_begin, value_end - value_begin, replacement);
-                    replaced = true;
-                    break;
-                }
-            }
-        }
-        line_begin = line_end == text.size() ? text.size() : line_end + 1;
-    }
-
-    if (!replaced)
-    {
-        const std::string line = "clipboard_history = " + replacement + "\n";
-        if (utility_header_end != std::string::npos)
-            text.insert(utility_header_end, line);
-        else
-            text += "\n[utility]\n" + line;
-    }
-
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
-    if (!output)
-        return false;
-    output.write(text.data(), static_cast<std::streamsize>(text.size()));
-    return static_cast<bool>(output);
+    // 走统一的配置写入：先校验再原子替换。就地截断重写时一旦中途失败，整份 config.toml 就没了。
+    return ime_config_detail::WriteConfiguredValue("utility", "clipboard_history", enabled ? "true" : "false");
 }
 
 struct MonitorState

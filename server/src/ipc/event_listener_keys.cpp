@@ -1,5 +1,6 @@
 // 按键处理：按键分类、组合编辑（光标/退格/插入）、译文副候选页、五笔顶字，以及 HandleImeKey 主流程。
 #include "ipc/event_listener_internal.h"
+#include "engine/contracts/candidate_digit_key.h"
 #include <Windows.h>
 #include <string>
 #include <algorithm>
@@ -233,7 +234,7 @@ bool IsDateTimeInputKey(UINT keycode, WCHAR wch, const std::string &raw_input)
                              ? raw_input.size()
                              : (std::min)(composition.caret_position, raw_input.size());
     return FanyImeDateTimeInput::AcceptsAt(raw_input.data(), raw_input.size(), caret, static_cast<char>(wch),
-                                          GetConfiguredDateTimeModeEnabled());
+                                          IsDateTimeModeActive());
 }
 
 // V 模式的数字和 . + - * / ( )：插入后仍是一段 V 模式输入时是编码键，不再选词、翻页或当标点。只看字符不看
@@ -348,7 +349,7 @@ bool IsSelectionKey(UINT keycode)
 {
     if (keycode == VK_SPACE)
         return true;
-    if (keycode >= '0' && keycode <= '9')
+    if (FanyImeCandidateDigitKey::IsCandidateDigitKey(keycode))
     {
         const std::string raw = g_inputSession ? g_inputSession->get_pinyin_sequence_with_cases() : std::string{};
         // T 模式指定日期时间：接得上的数字是编码键；V 模式里的数字也是。
@@ -2128,7 +2129,7 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     //
     /* VK_SPACE, Digits (T-mode digits that extend a date/time are input) */
     if (Global::Keycode == VK_SPACE ||
-        (!is_date_time_input_key && !is_v_mode_input_key && Global::Keycode > '0' && Global::Keycode <= '9'))
+        (!is_date_time_input_key && !is_v_mode_input_key && FanyImeCandidateDigitKey::IsCandidateDigitKey(Global::Keycode)))
     {
         ScopedKeyStage select_space_digit{client_id, activation_epoch, request_id, L"handle-selection"};
         ProcessSelectionKey(Global::Keycode, client_id, activation_epoch);

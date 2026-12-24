@@ -92,6 +92,7 @@ trap 'rm -rf "$profile"' EXIT
 export METASEQUOIA_IME_DATA_DIR="$profile/水杉数据" METASEQUOIA_IME_CONFIG_DIR="$profile/水杉数据"
 export METASEQUOIA_IME_AUX_PORT_NAME="com.metasequoiaime.preview.$$" METASEQUOIA_IME_SETTINGS_INSTANCE="preview-$$"
 unset METASEQUOIA_IME_SETTINGS_APP MSIME_PANELS_SNAPSHOT_KEEP
+export METASEQUOIA_IME_LOG_DIR="$profile/logs"
 mkdir -p "$METASEQUOIA_IME_DATA_DIR"
 "$ime" --check-bundle
 cd "$METASEQUOIA_IME_DATA_DIR"

@@ -27,7 +27,7 @@ bool SetConfiguredCandidatePageSize(int page_size)
     return true;
 }
 
-const std::string &GetConfiguredCandidateFont()
+std::string GetConfiguredCandidateFont()
 {
     return g_candidate_font;
 }
@@ -42,7 +42,7 @@ bool SetConfiguredCandidateFont(const std::string &font)
     return true;
 }
 
-const std::string &GetConfiguredCandidateEnglishFont()
+std::string GetConfiguredCandidateEnglishFont()
 {
     return g_candidate_english_font;
 }
@@ -57,7 +57,7 @@ bool SetConfiguredCandidateEnglishFont(const std::string &font)
     return true;
 }
 
-const std::string &GetConfiguredCandidateDefaultFont()
+std::string GetConfiguredCandidateDefaultFont()
 {
     return g_candidate_default_font;
 }
@@ -77,7 +77,7 @@ int GetConfiguredCandidateFontSize()
     return g_candidate_font_size;
 }
 
-const std::vector<std::string> &GetConfiguredCandidateFallbackFonts()
+std::vector<std::string> GetConfiguredCandidateFallbackFonts()
 {
     return g_candidate_fallback_fonts;
 }
@@ -85,7 +85,7 @@ const std::vector<std::string> &GetConfiguredCandidateFallbackFonts()
 std::vector<std::string> GetConfiguredCandidateFallbackFontFamilies()
 {
     std::vector<std::string> families;
-    for (const auto &font : g_candidate_fallback_fonts)
+    for (const auto &font : g_candidate_fallback_fonts.load())
         families.push_back(ResolveSystemFontFamilyForCss(font));
     return families;
 }
@@ -140,7 +140,7 @@ bool SetConfiguredCandidateWindowPreeditFontSize(int font_size)
     return true;
 }
 
-const std::string &GetConfiguredCandidateTranslationFont()
+std::string GetConfiguredCandidateTranslationFont()
 {
     return g_candidate_translation_font;
 }
@@ -239,7 +239,7 @@ bool IsValidCandidateTextColor(const std::string &color)
     return true;
 }
 
-bool SetTextColor(const char *key, const std::string &color, std::string &configured)
+bool SetTextColor(const char *key, const std::string &color, ConfigValue<std::string> &configured)
 {
     const std::string normalized = color.empty() ? "auto" : color;
     if (!IsValidCandidateTextColor(normalized))
@@ -251,7 +251,7 @@ bool SetTextColor(const char *key, const std::string &color, std::string &config
 }
 } // namespace
 
-const std::string &GetConfiguredCandidateTextColor()
+std::string GetConfiguredCandidateTextColor()
 {
     return g_candidate_text_color;
 }
@@ -261,7 +261,7 @@ bool SetConfiguredCandidateTextColor(const std::string &color)
     return SetTextColor("cand_text_color", color, g_candidate_text_color);
 }
 
-const std::string &GetConfiguredFirstCandidateTextColor()
+std::string GetConfiguredFirstCandidateTextColor()
 {
     return g_first_candidate_text_color;
 }
@@ -284,7 +284,7 @@ bool SetConfiguredFirstCandidateBackground(bool enabled)
     return true;
 }
 
-const std::string &GetConfiguredCandidateWindowLayout()
+std::string GetConfiguredCandidateWindowLayout()
 {
     return g_candidate_window_layout;
 }
@@ -372,7 +372,7 @@ double GetConfiguredCandidateWindowFixedWidthRatio()
 namespace
 {
 // 屏幕比例存千分之一精度，滑块拖出来的浮点尾巴不进配置文件。写成功后 stored 是存进去的那个值。
-bool WriteScreenRatio(const char *key, double ratio, double &stored)
+bool WriteScreenRatio(const char *key, double ratio, std::atomic<double> &stored)
 {
     const int permille = static_cast<int>(ratio * 1000.0 + 0.5);
     std::string text = std::to_string(permille / 1000) + "." + std::to_string(1000 + permille % 1000).substr(1);
@@ -428,7 +428,7 @@ bool SetConfiguredCandidateWindowFixedHeightRatio(double ratio)
     return WriteScreenRatio("candidate_window_fixed_height_ratio", ratio, g_candidate_window_fixed_height_ratio);
 }
 
-const std::string &GetConfiguredCandidateSkin()
+std::string GetConfiguredCandidateSkin()
 {
     return g_candidate_skin;
 }
@@ -447,7 +447,7 @@ bool SetConfiguredCandidateSkin(const std::string &skin)
     return true;
 }
 
-const std::string &GetConfiguredCandidateWindowPreeditStyle()
+std::string GetConfiguredCandidateWindowPreeditStyle()
 {
     return g_candidate_window_preedit_style;
 }
@@ -481,7 +481,7 @@ bool SetConfiguredCandidateWindowPreeditShuangpinQuanpin(bool enabled)
     return true;
 }
 
-const std::string &GetConfiguredCandidateAiBadgeStyle()
+std::string GetConfiguredCandidateAiBadgeStyle()
 {
     return g_candidate_ai_badge_style;
 }
@@ -500,7 +500,7 @@ bool SetConfiguredCandidateAiBadgeStyle(const std::string &style)
     return true;
 }
 
-const std::string &GetConfiguredSettingsWindowLinger()
+std::string GetConfiguredSettingsWindowLinger()
 {
     return g_settings_window_linger;
 }

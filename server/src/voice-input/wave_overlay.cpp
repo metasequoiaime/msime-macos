@@ -6,6 +6,7 @@
 #include "msimeui/apple/CoreTextLayout.h"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include "msimeui/mac/HostWindow.h"
 #include "platform/mac/main_thread.h"
 
@@ -181,6 +182,8 @@ void WaveOverlay::apply_visibility()
         // callers may hold the voice send mutex, which is also needed by UI cancel callbacks.
         if (!visibility_requested_.load())
         {
+            // macOS：隐藏的宿主窗口失效后照样会重画（参考实现里 Windows 不画），动画定时器只在显示期间运行。
+            KillTimer(hwnd_, kTimerId);
             ShowWindow(hwnd_, SW_HIDE);
             return;
         }
@@ -194,6 +197,12 @@ void WaveOverlay::apply_visibility()
         // 每次显示时根据当前显示器重新定位
         update_window_bounds();
 
+        if (!IsWindowVisible(hwnd_))
+        {
+            // 定时器停着时电平不再衰减，别把上一次录音的波形带进来。
+            std::fill(std::begin(levels_), std::end(levels_), 0.0f);
+            SetTimer(hwnd_, kTimerId, kTimerMs, nullptr);
+        }
         ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
         UpdateWindow(hwnd_);
     }
@@ -284,7 +293,6 @@ LRESULT WaveOverlay::handle_message(HWND hwnd, UINT message, WPARAM wParam, LPAR
     switch (message)
     {
     case WM_CREATE:
-        SetTimer(hwnd, kTimerId, kTimerMs, nullptr);
         return 0;
     case WM_TIMER:
         if (wParam == kTimerId)

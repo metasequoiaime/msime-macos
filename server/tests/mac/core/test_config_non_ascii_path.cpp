@@ -10,11 +10,14 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <system_error>
+#include <thread>
+#include <vector>
 
 namespace
 {
@@ -605,9 +608,9 @@ TEST_CASE(ai_provider_configuration_round_trips_without_mixing_credentials)
     {
         ScopedConfigLocation location(unique_root);
         InitImeConfig();
-        REQUIRE_EQ(GetConfiguredAiAssistant().endpoints.at("deepseek"),
+        REQUIRE_EQ(std::string(GetConfiguredAiAssistant().endpoints.at("deepseek")),
                    std::string("https://deepseek.example.test/chat/completions"));
-        REQUIRE_EQ(GetConfiguredAiAssistant().models.at("deepseek"), std::string("custom-deepseek"));
+        REQUIRE_EQ(std::string(GetConfiguredAiAssistant().models.at("deepseek")), std::string("custom-deepseek"));
 
         REQUIRE(SetConfiguredAiAssistantString("provider", "openai"));
         REQUIRE_EQ(GetConfiguredAiAssistant().token, std::string("test-openai"));
@@ -621,9 +624,9 @@ TEST_CASE(ai_provider_configuration_round_trips_without_mixing_credentials)
         REQUIRE(SetConfiguredAiAssistantString("endpoint", "https://openai.example.test/v1/chat/completions"));
         REQUIRE(SetConfiguredAiAssistantString("model", "custom-openai"));
         InitImeConfig();
-        REQUIRE_EQ(GetConfiguredAiAssistant().endpoints.at("openai"),
+        REQUIRE_EQ(std::string(GetConfiguredAiAssistant().endpoints.at("openai")),
                    std::string("https://openai.example.test/v1/chat/completions"));
-        REQUIRE_EQ(GetConfiguredAiAssistant().models.at("openai"), std::string("custom-openai"));
+        REQUIRE_EQ(std::string(GetConfiguredAiAssistant().models.at("openai")), std::string("custom-openai"));
 
         REQUIRE(SetConfiguredAiAssistantString("provider", "deepseek"));
         REQUIRE_EQ(GetConfiguredAiAssistant().token, std::string("test-deepseek"));
@@ -647,9 +650,9 @@ TEST_CASE(ai_provider_configuration_round_trips_without_mixing_credentials)
         REQUIRE_EQ(GetConfiguredAiAssistant().token, std::string("test-custom"));
         REQUIRE_EQ(GetConfiguredAiAssistant().endpoint, std::string("https://custom.example.test/v1/chat/completions"));
         REQUIRE_EQ(GetConfiguredAiAssistant().model, std::string("custom-model"));
-        REQUIRE_EQ(GetConfiguredAiAssistant().endpoints.at("custom"),
+        REQUIRE_EQ(std::string(GetConfiguredAiAssistant().endpoints.at("custom")),
                    std::string("https://custom.example.test/v1/chat/completions"));
-        REQUIRE_EQ(GetConfiguredAiAssistant().models.at("custom"), std::string("custom-model"));
+        REQUIRE_EQ(std::string(GetConfiguredAiAssistant().models.at("custom")), std::string("custom-model"));
 
         REQUIRE(SetConfiguredAiAssistantString("provider", "openai"));
         REQUIRE_EQ(GetConfiguredAiAssistant().token, std::string("test-openai"));
@@ -711,7 +714,7 @@ TEST_CASE(ai_provider_default_values_are_not_pinned_into_slots)
         REQUIRE_EQ(stored("model_openai"), std::string());
         REQUIRE(SetConfiguredAiAssistantString("endpoint", ""));
         REQUIRE_EQ(GetConfiguredAiAssistant().endpoint, defaults.endpoints.at("openai"));
-        REQUIRE_EQ(GetConfiguredAiAssistant().endpoints.at("openai"), defaults.endpoints.at("openai"));
+        REQUIRE_EQ(std::string(GetConfiguredAiAssistant().endpoints.at("openai")), defaults.endpoints.at("openai"));
         InitImeConfig();
         REQUIRE_EQ(GetConfiguredAiAssistant().endpoint, defaults.endpoints.at("openai"));
         REQUIRE_EQ(GetConfiguredAiAssistant().model, defaults.models.at("openai"));
@@ -736,7 +739,7 @@ TEST_CASE(ai_provider_retired_default_model_follows_new_default)
         const AiAssistantConfig defaults;
         InitImeConfig();
         REQUIRE_EQ(GetConfiguredAiAssistant().model, defaults.models.at("groq"));
-        REQUIRE_EQ(GetConfiguredAiAssistant().models.at("groq"), defaults.models.at("groq"));
+        REQUIRE_EQ(std::string(GetConfiguredAiAssistant().models.at("groq")), defaults.models.at("groq"));
     }
     fs::remove_all(unique_root, ec);
 }
@@ -2283,5 +2286,66 @@ TEST_CASE(credentials_are_stored_encrypted_and_plaintext_is_migrated)
         REQUIRE(GetConfiguredTencentTmt().secret_key.empty());
     }
 
+    fs::remove_all(unique_root, ec);
+}
+
+// macOS 新增：统计线程、worker、主线程定时器都会重载配置，其他线程同时在读。读到的必须是某一次写入的完整值。
+TEST_CASE(config_getters_return_whole_values_while_another_thread_reloads)
+{
+    namespace fs = std::filesystem;
+    const fs::path unique_root = MakeProfileRoot() / L"并发";
+    const fs::path local_app_data = unique_root / L"本地";
+    const fs::path data_dir = local_app_data / L"metasequoiaime";
+    const fs::path config_path = data_dir / L"config.toml";
+    std::error_code ec;
+    fs::remove_all(unique_root, ec);
+    SeedTemplate(data_dir);
+    {
+        ScopedConfigLocation local_app_data_env(local_app_data);
+        InitImeConfig();
+        // 比短字符串优化长，旧的裸读裸写会读到已释放的缓冲区。
+        const std::string first = "First Font Family Name That Is Heap Allocated 0001";
+        const std::string second = "Second Family That Is Also Allocated On The Heap 2";
+        REQUIRE(SetConfiguredCandidateFont(first));
+        const std::string first_text = ReadText(config_path);
+        std::string second_text = first_text;
+        const std::size_t at = second_text.find(first);
+        REQUIRE(at != std::string::npos);
+        second_text.replace(at, first.size(), second);
+
+        const std::uint64_t generation = GetImeConfigGeneration();
+        REQUIRE_EQ(generation % 2, std::uint64_t{0});
+        std::atomic_bool stop{false};
+        std::atomic_bool torn{false};
+        std::vector<std::thread> readers;
+        for (int i = 0; i < 3; ++i)
+        {
+            readers.emplace_back([&] {
+                while (!stop)
+                {
+                    const std::string font = GetConfiguredCandidateFont();
+                    const auto fallback = GetConfiguredCandidateFallbackFonts();
+                    const AiAssistantConfig ai = GetConfiguredAiAssistant();
+                    if ((font != first && font != second) || fallback.empty() || ai.provider.empty() ||
+                        ai.endpoints.empty() || GetConfiguredThemeCand().empty())
+                        torn = true;
+                }
+            });
+        }
+        bool reloaded = true;
+        for (int i = 0; i < 60; ++i)
+        {
+            WriteText(config_path, i % 2 == 0 ? second_text : first_text);
+            InvalidateImeConfigWriteTime();
+            reloaded = ReloadImeConfigIfChanged() && reloaded;
+        }
+        stop = true;
+        for (auto &reader : readers)
+            reader.join();
+        REQUIRE(reloaded);
+        REQUIRE(!torn);
+        REQUIRE_EQ(GetConfiguredCandidateFont(), first);
+        REQUIRE_EQ(GetImeConfigGeneration(), generation + 120);
+    }
     fs::remove_all(unique_root, ec);
 }

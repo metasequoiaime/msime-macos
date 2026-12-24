@@ -187,7 +187,7 @@ VisualPtr BuildFeedbackPage(PageContext &context)
     };
     const Channel channels[] = {
         {FeedbackBrand::GitHub, L"GitHub Issues", L"适合提交可复现的问题、功能建议和开发讨论。",
-         L"github.com/metasequoiaime/MSIME-Windows/issues", "https://github.com/metasequoiaime/MSIME-Windows/issues",
+         L"github.com/metasequoiaime/msime-macos/issues", "https://github.com/metasequoiaime/msime-macos/issues",
          L"查看 Issues", nullptr},
         {FeedbackBrand::QQ, L"QQ 交流群", L"适合中文用户进行日常交流、测试反馈和使用讨论。", L"群号：829919142", nullptr,
          L"复制群号", "829919142"},

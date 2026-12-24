@@ -193,7 +193,7 @@
 - `bool VoiceInput::IsGlobalKeyTapActive()`.
   - When the process is already trusted for Accessibility (never prompted), a session CGEventTap replaces the global WH_KEYBOARD_LL hook. It is gated by the same config check.
   - While the tap is active, the Handle* functions return false and do nothing.
-  - Without Accessibility, a 16 ms main-run-loop poll of `CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)` watches the device-dependent Right Option bit (`0x40`) in parallel with the IMK path. This covers hosts such as kitty with `macos_option_as_alt` that filter Option `flagsChanged` before `NSTextInputClient`/IMK (the frontend never receives the press); duplicate edges from both paths are idempotent in the gesture state machine.
+  - Without Accessibility, a 25 ms (10 ms tolerance) main-run-loop poll of `CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)` watches the device-dependent Right Option bit (`0x40`) in parallel with the IMK path. This covers hosts such as kitty with `macos_option_as_alt` that filter Option `flagsChanged` before `NSTextInputClient`/IMK (the frontend never receives the press); duplicate edges from both paths are idempotent in the gesture state machine.
 - `VoiceInput::kSyntheticEventTag`.
   - Events the service posts (SendInput and Ctrl+V modes) carry this value in `kCGEventSourceUserData`.
   - The controller must pass such events through untouched, otherwise the posted characters go into the composition engine.
@@ -374,3 +374,13 @@
 
 - 新增 macOS 设置页内的本地语音模型管理（对齐 Windows `localAsrModel*`）：随包 `Resources/local-asr-models.json` 列出模型，设置页显示模型下拉、说明、下载/导入/删除按钮和状态进度；下载在后台线程用 libcurl 流式写入 `.part`，校验大小与 SHA-256 后用 `tar -xjf` 在 staging 解压，复制 `resources/voice-models` 的本地附加资源或下载远端 extra，最后写入 `msime-model.json` 并原子落位到 `<DataDir>/models/voice-asr/<id>`；支持导入已下载的模型压缩包和删除已安装模型。设置页每 700ms 轮询 `localAsrModelStatusRequest` 刷新进度；配置新增 `local_asr_model`，本地 provider 启动时优先使用已安装的 `asr_model_path`，否则解析到模型目录。
 - 修复开始提示音被截断：macOS 的 `start.mp3` 时长约 1.46 s，而系统音频静音原先固定在 450 ms 后执行（按 Windows 旧提示音估算）。`CuePlayer` 新增 `start_duration_ms()`，静音延迟改为实际提示音时长 + 120 ms，避免提示音播放中途被静音。
+
+### 性能与并发排查（2026-12-24）
+
+- **配置读写**：`ReloadImeConfigIfChanged` 会在主线程定时器、统计线程、worker 和语音浮层上执行。字符串与结构体全局量改用 `config/config_value.h` 的 `ConfigValue<T>`（自带锁、按值返回），标量改用 `std::atomic`；`GetConfigured*` 不再返回引用。文件变更判断按 `dev/ino/size/mtime/ctime` 加定期摘要（对应参考实现 #1700）。
+- **配置应用**：`TIMER_ID_CONFIG_SYNC` 改为按加载代数 `GetImeConfigGeneration()` 与上次已应用的快照比对。以前由别的线程先重载时，主线程会漏掉界面刷新与广播。
+- **空闲开销**：语音浮层只在显示时跑 16 ms 定时器；提示音播完 5 秒后停掉 CoreAudio 引擎，不再阻止系统睡眠；前台窗口判断先比较便宜的窗口 ID 列表。
+- **导入备份**：导入期间持有具名锁 `MetasequoiaIme.UserDataImport`，被系统提前拉起的输入法进程等锁放开后才打开数据库（最多 120 秒）。
+- **更新检查**：官网清单没有登记 macOS 安装包时不再提示新版本；「自动下载更新」在发布 `.pkg` 之前隐藏（`kMacInstallerPublished`）。
+- **注音选词**：Tab / Shift+Tab 改为整页翻，首尾页不回绕，与参考实现一致。
+- **未移植**：繁体写法记忆（`traditional_variant_choice_*` 以及它依赖的 `attached_items` 展开规则）、日语单独标点（`JapaneseMarkRequest`）、注音共用主候选窗。

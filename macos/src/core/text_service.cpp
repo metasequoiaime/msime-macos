@@ -856,9 +856,16 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
         const std::uint64_t focusToken = std::wcstoull(payload.c_str(), nullptr, 10);
         if (_expectedWorkerFocusToken != 0 && focusToken == _expectedWorkerFocusToken)
         {
+            // server 对每个按键帧都会回声一次，只有第一次确认才算会话就绪。
+            const bool newlyReady = !_workerCommitReady || _acknowledgedWorkerFocusToken != focusToken;
             _acknowledgedWorkerFocusToken = focusToken;
             _workerCommitReady = true;
-            TIP_LOG(L"focus session ready client_id={} token={}", _clientId, focusToken);
+            if (newlyReady)
+            {
+                TIP_LOG(L"focus session ready client_id={} token={}", _clientId, focusToken);
+                // 激活时确认还没到，当时的状态快照没有发出；不补发的话工具栏会停在上一个客户端的状态。
+                _SendCurrentImeStatusSnapshot();
+            }
             _ScheduleDeferredKeyDownDrain();
         }
         break;

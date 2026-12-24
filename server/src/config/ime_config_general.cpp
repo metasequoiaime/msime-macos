@@ -47,7 +47,7 @@ bool SetConfiguredStatisticsEnabled(bool enabled)
     return true;
 }
 
-const std::string &GetConfiguredStatisticsRetention()
+std::string GetConfiguredStatisticsRetention()
 {
     return g_statistics_retention;
 }
@@ -563,6 +563,14 @@ bool SetConfiguredDateTimeMenuEnabled(bool enabled)
     }
     g_date_time_menu_enabled = enabled;
     return true;
+}
+
+// 日期时间模式只在全拼、双拼、五笔里开放，和 Shift+T 的触发条件一致；日语模式下方案是 JapaneseRomaji，自然落到关。
+bool IsDateTimeModeActive()
+{
+    const SchemeType scheme = GetConfiguredActiveInputScheme();
+    return GetConfiguredDateTimeModeEnabled() &&
+           (scheme == SchemeType::Quanpin || scheme == SchemeType::Shuangpin || scheme == SchemeType::Wubi);
 }
 
 bool GetConfiguredDateTimeModeEnabled()

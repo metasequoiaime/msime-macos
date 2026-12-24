@@ -15,7 +15,9 @@ CFMachPortRef g_tap = nullptr;
 CFRunLoopSourceRef g_source = nullptr;
 KeyTapHandler g_handler;
 
-constexpr CFTimeInterval kRightOptionPollInterval = 0.016;
+// 长按才触发，几十毫秒的误差感觉不到；给出容差，系统可以把它和别的定时器合并唤醒。
+constexpr CFTimeInterval kRightOptionPollInterval = 0.025;
+constexpr CFTimeInterval kRightOptionPollTolerance = 0.010;
 constexpr std::uint64_t kDeviceRightOption = 0x40; // NX_DEVICERALTKEYMASK
 CFRunLoopTimerRef g_rightOptionPollTimer = nullptr;
 RightOptionPollHandler g_rightOptionPollHandler;
@@ -133,6 +135,7 @@ bool InstallRightOptionPoll(RightOptionPollHandler handler)
         g_rightOptionPollHandler = {};
         return false;
     }
+    CFRunLoopTimerSetTolerance(g_rightOptionPollTimer, kRightOptionPollTolerance);
     CFRunLoopAddTimer(CFRunLoopGetMain(), g_rightOptionPollTimer, kCFRunLoopCommonModes);
     return true;
 }

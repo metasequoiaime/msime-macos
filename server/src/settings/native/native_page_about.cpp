@@ -26,15 +26,17 @@ namespace native_settings
 namespace
 {
 constexpr char kUpdateManifestUrl[] = "https://msime.app/update.json";
-constexpr char kReleasesPageUrl[] = "https://github.com/metasequoiaime/MSIME-Windows/releases";
+constexpr char kReleasesPageUrl[] = "https://github.com/metasequoiaime/msime-macos/releases";
 constexpr char kDownloadMirrorPrefix[] = "https://dl.msime.app/gh/";
 // macOS：清单里的 installerName / installerSha256 是 Windows 安装包；macOS 包读 macosInstallerName /
 // macosInstallerSha256（MetasequoiaIME_macOS_v<版本>.pkg），与 update_check.cpp 一致。
 constexpr char kInstallerNameField[] = "macosInstallerName";
 constexpr char kInstallerSha256Field[] = "macosInstallerSha256";
+// 打包脚本目前只产出 zip，没有自动下载要的 .pkg。发布 .pkg 并写进清单之后改成 true，自动下载的开关才显示。
+constexpr bool kMacInstallerPublished = false;
 constexpr char kWebsiteUrl[] = "https://msime.app/";
-constexpr char kLicenseUrl[] = "https://github.com/metasequoiaime/MSIME-Windows/blob/main/LICENSE";
-constexpr char kPrivacyUrl[] = "https://github.com/metasequoiaime/MSIME-Windows/blob/main/PRIVACY.md";
+constexpr char kLicenseUrl[] = "https://github.com/metasequoiaime/msime-macos/blob/main/LICENSE";
+constexpr char kPrivacyUrl[] = "https://github.com/metasequoiaime/msime-macos/blob/main/PRIVACY.md";
 // The version the page shows (partials/about-settings.html), sourced from version.txt.
 constexpr char kShownVersion[] = "v" MSIME_PRODUCT_VERSION;
 
@@ -43,6 +45,24 @@ struct Version
     std::string display;
     std::vector<long> parts;
 };
+
+// 官网清单由各平台共用，version 是最近一次发布的版本。没有登记 macOS 安装包时，那一版只有 Windows 包，
+// 不能当成 macOS 的新版本提示，更不能把人带去 Windows 的发布页。
+bool ManifestHasMacInstaller(const nlohmann::json &manifest)
+{
+    const auto field = [&manifest](const char *key) {
+        const auto found = manifest.find(key);
+        return found != manifest.end() && found->is_string() ? found->get<std::string>() : std::string();
+    };
+    return update_download::IsInstallerName(field(kInstallerNameField)) &&
+           update_download::IsSha256Hex(field(kInstallerSha256Field));
+}
+
+// macOS 包可能挂在本仓或共用的 Release 上，只要求是组织下的发布页。
+bool IsTrustedReleaseUrl(const std::string &url)
+{
+    return url == kReleasesPageUrl || !update_channel::TagFromReleaseUrl(url).empty();
+}
 
 bool ParseVersion(const std::string &value, Version &version)
 {
@@ -433,7 +453,6 @@ void CheckForUpdate(PageContext &context, const std::shared_ptr<AboutState> &sta
             state->check->SetDisabled(false);
             state->check->SetText(L"检查更新");
             const nlohmann::json manifest = nlohmann::json::parse(body, nullptr, false);
-            const std::string releases = kReleasesPageUrl;
             Version latest;
             std::string releaseUrl;
             bool valid = manifest.is_object() && manifest.contains("version") && manifest["version"].is_string() &&
@@ -441,12 +460,16 @@ void CheckForUpdate(PageContext &context, const std::shared_ptr<AboutState> &sta
             if (valid)
             {
                 releaseUrl = manifest["releaseUrl"].get<std::string>();
-                valid = (releaseUrl == releases || releaseUrl.rfind(releases + "/", 0) == 0) &&
-                        ParseVersion(manifest["version"].get<std::string>(), latest);
+                valid = IsTrustedReleaseUrl(releaseUrl) && ParseVersion(manifest["version"].get<std::string>(), latest);
             }
             if (!valid)
             {
                 setStatus(L"检查失败，请稍后重试", TextRole::Danger);
+                return;
+            }
+            if (!ManifestHasMacInstaller(manifest))
+            {
+                setStatus(L"暂无新的 macOS 版本", TextRole::Accent);
                 return;
             }
             if (CompareVersions(latest, current) <= 0)
@@ -508,13 +531,16 @@ void DownloadUpdate(PageContext &context, const std::shared_ptr<AboutState> &sta
             if (valid)
             {
                 releaseUrl = manifest["releaseUrl"].get<std::string>();
-                valid =
-                    (releaseUrl == kReleasesPageUrl || releaseUrl.rfind(std::string(kReleasesPageUrl) + "/", 0) == 0) &&
-                    ParseVersion(manifest["version"].get<std::string>(), latest);
+                valid = IsTrustedReleaseUrl(releaseUrl) && ParseVersion(manifest["version"].get<std::string>(), latest);
             }
             if (!valid)
             {
                 FinishUpdateDownload(state, false, L"检查更新失败，请稍后重试");
+                return;
+            }
+            if (!ManifestHasMacInstaller(manifest))
+            {
+                FinishUpdateDownload(state, true, L"暂无新的 macOS 版本");
                 return;
             }
             if (CompareVersions(latest, current) <= 0)
@@ -651,7 +677,7 @@ VisualPtr BuildAboutPage(PageContext &context)
     }
     // 自动下载是一个独立设置行，不塞进上面的按钮行：它改的是后台行为，和「现在检查一次」
     // 是两件事。只有正式版参与自动更新，dev 与 nightly 渲染出来只会是个勾了也没用的开关。
-    if (update_download::IsReleaseVersion(MSIME_PRODUCT_VERSION))
+    if (kMacInstallerPublished && update_download::IsReleaseVersion(MSIME_PRODUCT_VERSION))
     {
         auto left = std::make_shared<Column>(4.0f);
         auto title = MakeLabel(L"自动下载更新", DocStyle(13.0f, CORETEXT_FONT_WEIGHT_MEDIUM), TextRole::Primary);

@@ -77,7 +77,10 @@ std::mutex &KeyMutex()
 }
 } // namespace
 
-std::optional<std::vector<std::uint8_t>> Read(const std::string &service, const std::string &account)
+namespace
+{
+std::optional<std::vector<std::uint8_t>> ReadWithStatus(const std::string &service, const std::string &account,
+                                                        OSStatus &status)
 {
     @autoreleasepool
     {
@@ -85,13 +88,39 @@ std::optional<std::vector<std::uint8_t>> Read(const std::string &service, const 
         query[(__bridge id)kSecReturnData] = @YES;
         query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
         CFTypeRef result = nullptr;
-        const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+        status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
         if (status != errSecSuccess || result == nullptr)
             return std::nullopt;
         NSData *data = (__bridge_transfer NSData *)result;
         const auto *bytes = static_cast<const std::uint8_t *>(data.bytes);
         return std::vector<std::uint8_t>(bytes, bytes + data.length);
     }
+}
+
+OSStatus AddItem(const std::string &service, const std::string &account, const std::vector<std::uint8_t> &data,
+                 const std::vector<std::string> &trusted_app_paths)
+{
+    @autoreleasepool
+    {
+        NSMutableDictionary *item = BaseQuery(service, account);
+        [item removeObjectForKey:(__bridge id)kSecMatchSearchList];
+        if (SecKeychainRef keychain = OverrideKeychain())
+            item[(__bridge id)kSecUseKeychain] = (__bridge id)keychain;
+        item[(__bridge id)kSecValueData] = [NSData dataWithBytes:data.data() length:data.size()];
+        item[(__bridge id)kSecAttrLabel] = [NSString stringWithUTF8String:service.c_str()];
+        item[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
+        SecAccessRef access = CreateAccess(service, trusted_app_paths);
+        if (access)
+            item[(__bridge id)kSecAttrAccess] = (__bridge_transfer id)access;
+        return SecItemAdd((__bridge CFDictionaryRef)item, nullptr);
+    }
+}
+} // namespace
+
+std::optional<std::vector<std::uint8_t>> Read(const std::string &service, const std::string &account)
+{
+    OSStatus status = errSecSuccess;
+    return ReadWithStatus(service, account, status);
 }
 
 bool Write(const std::string &service, const std::string &account, const std::vector<std::uint8_t> &data,
@@ -102,24 +131,13 @@ bool Write(const std::string &service, const std::string &account, const std::ve
         NSData *payload = [NSData dataWithBytes:data.data() length:data.size()];
         NSMutableDictionary *query = BaseQuery(service, account);
         NSDictionary *update = @{(__bridge id)kSecValueData : payload};
-        OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
+        const OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
         if (status == errSecSuccess)
             return true;
         if (status != errSecItemNotFound)
             return false;
 
-        NSMutableDictionary *item = BaseQuery(service, account);
-        [item removeObjectForKey:(__bridge id)kSecMatchSearchList];
-        if (SecKeychainRef keychain = OverrideKeychain())
-            item[(__bridge id)kSecUseKeychain] = (__bridge id)keychain;
-        item[(__bridge id)kSecValueData] = payload;
-        item[(__bridge id)kSecAttrLabel] = [NSString stringWithUTF8String:service.c_str()];
-        item[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
-        SecAccessRef access = CreateAccess(service, trusted_app_paths);
-        if (access)
-            item[(__bridge id)kSecAttrAccess] = (__bridge_transfer id)access;
-        status = SecItemAdd((__bridge CFDictionaryRef)item, nullptr);
-        return status == errSecSuccess;
+        return AddItem(service, account, data, trusted_app_paths) == errSecSuccess;
     }
 }
 
@@ -143,13 +161,26 @@ std::optional<std::vector<std::uint8_t>> GetOrCreateRandomKey(const std::string 
                                                               const std::vector<std::string> &trusted_app_paths)
 {
     std::lock_guard lock(KeyMutex());
-    if (auto existing = Read(service, account); existing && existing->size() == size)
+    OSStatus status = errSecSuccess;
+    if (auto existing = ReadWithStatus(service, account, status); existing && existing->size() == size)
         return existing;
+    // 用户拒绝授权、钥匙串锁定等读取失败不等于密钥不存在。这时绝不能生成新密钥覆盖旧的，否则已保存的凭证全都解不开。
+    if (status != errSecSuccess && status != errSecItemNotFound)
+        return std::nullopt;
     std::vector<std::uint8_t> key(size);
     if (!crypto::RandomBytes(key.data(), key.size()))
         return std::nullopt;
-    if (!Write(service, account, key, trusted_app_paths))
-        return std::nullopt;
+    if (status == errSecItemNotFound)
+    {
+        // 只新增、不更新：另一个进程抢先建好时保留它那份，下面重新读取。
+        const OSStatus added = AddItem(service, account, key, trusted_app_paths);
+        if (added != errSecSuccess && added != errSecDuplicateItem)
+            return std::nullopt;
+    }
+    else if (!Write(service, account, key, trusted_app_paths))
+    {
+        return std::nullopt; // 已有条目的长度不对
+    }
     // 两个进程可能同时生成：以钥匙串里最终落下的那一份为准。
     if (auto stored = Read(service, account); stored && stored->size() == size)
         return stored;

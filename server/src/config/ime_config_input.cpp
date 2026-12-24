@@ -33,7 +33,7 @@ bool IsZhuyinDictionaryAvailable()
 
 SchemeType GetConfiguredActiveInputScheme()
 {
-    return GetActiveInputMode() == "japanese" ? SchemeType::JapaneseRomaji : g_input_scheme;
+    return GetActiveInputMode() == "japanese" ? SchemeType::JapaneseRomaji : g_input_scheme.load();
 }
 
 std::string GetConfiguredInputSchemeName()
@@ -70,7 +70,7 @@ bool SetConfiguredInputScheme(const std::string &scheme)
     return true;
 }
 
-const std::string &GetConfiguredCharacterSet()
+std::string GetConfiguredCharacterSet()
 {
     return g_character_set;
 }
@@ -136,7 +136,7 @@ bool SetConfiguredPinyinCommitShortcutEnabled(bool enabled)
     return true;
 }
 
-const std::string &GetConfiguredDefaultImeMode()
+std::string GetConfiguredDefaultImeMode()
 {
     return g_default_ime_mode;
 }
@@ -155,7 +155,7 @@ bool SetConfiguredDefaultImeMode(const std::string &mode)
     return true;
 }
 
-const std::string &GetConfiguredImeModeScope()
+std::string GetConfiguredImeModeScope()
 {
     return g_ime_mode_scope;
 }
@@ -224,7 +224,7 @@ bool SetConfiguredSwitchLanguageCtrlAltSpaceEnabled(bool enabled)
     return true;
 }
 
-const InputStateShortcutValues &GetConfiguredInputStateShortcuts()
+InputStateShortcutValues GetConfiguredInputStateShortcuts()
 {
     return g_input_state_shortcuts;
 }
@@ -234,21 +234,22 @@ bool SetConfiguredInputStateShortcut(std::size_t index, const std::string &bindi
     using namespace FanyImeInputStateShortcuts;
     if (index >= Definitions.size())
         return false;
-    if (!Validate(index, binding, InputStateShortcutViews(g_input_state_shortcuts)).empty() ||
+    const InputStateShortcutValues shortcuts = g_input_state_shortcuts;
+    if (!Validate(index, binding, InputStateShortcutViews(shortcuts)).empty() ||
         !WriteConfiguredValue("keybindings", std::string(Definitions[index].key), EscapeTomlBasicString(binding)))
         return false;
-    g_input_state_shortcuts[index] = binding;
+    g_input_state_shortcuts.update([&](auto &shortcuts) { shortcuts[index] = binding; });
     return true;
 }
 
-const std::string &GetConfiguredShuangpinSchema()
+std::string GetConfiguredShuangpinSchema()
 {
     return g_shuangpin_schema;
 }
 
 bool IsConfiguredShuangpinSemicolonFinal()
 {
-    return ShuangpinProfileUsesSemicolonFinal(GetShuangpinProfile(g_shuangpin_schema));
+    return ShuangpinProfileUsesSemicolonFinal(GetShuangpinProfile(g_shuangpin_schema.load()));
 }
 
 bool SetConfiguredShuangpinSchema(const std::string &schema)
@@ -265,7 +266,7 @@ bool SetConfiguredShuangpinSchema(const std::string &schema)
     return true;
 }
 
-const std::string &GetConfiguredWubiSchema()
+std::string GetConfiguredWubiSchema()
 {
     return g_wubi_schema;
 }
@@ -284,7 +285,7 @@ bool SetConfiguredWubiSchema(const std::string &schema)
     return true;
 }
 
-const std::string &GetConfiguredWubiZMode()
+std::string GetConfiguredWubiZMode()
 {
     return g_wubi_z_mode;
 }
@@ -566,12 +567,12 @@ bool SetConfiguredEnterLearnsEnglishWord(bool enabled)
     return true;
 }
 
-const std::string &GetConfiguredShuangpinPreeditMode()
+std::string GetConfiguredShuangpinPreeditMode()
 {
     return g_shuangpin_preedit_mode;
 }
 
-const std::string &GetConfiguredTsfPreeditStyle()
+std::string GetConfiguredTsfPreeditStyle()
 {
     return g_tsf_preedit_style;
 }
@@ -658,9 +659,9 @@ namespace
 struct HelpcodeTriggerPair
 {
     const char *end_key;
-    bool *end_value;
+    std::atomic<bool> *end_value;
     const char *mid_key;
-    bool *mid_value;
+    std::atomic<bool> *mid_value;
 };
 
 HelpcodeTriggerPair HelpcodeTriggerKeys(char trigger)
@@ -692,9 +693,9 @@ bool SetHelpcodeTrigger(char trigger, bool end, bool enabled)
 {
     const HelpcodeTriggerPair keys = HelpcodeTriggerKeys(trigger);
     const char *key = end ? keys.end_key : keys.mid_key;
-    bool *value = end ? keys.end_value : keys.mid_value;
+    std::atomic<bool> *value = end ? keys.end_value : keys.mid_value;
     const char *other_key = end ? keys.mid_key : keys.end_key;
-    bool *other_value = end ? keys.mid_value : keys.end_value;
+    std::atomic<bool> *other_value = end ? keys.mid_value : keys.end_value;
     if (!enabled && end && *value && CountEndHelpcodeTriggers() == 1)
     {
         return false;
@@ -948,7 +949,7 @@ bool IsConfiguredDirectHelpcodeEndTriggerKey(wchar_t ch)
     {
         return false;
     }
-    return ch == L'`' ? g_shuangpin_helpcode_trigger_backtick : ch == L';' && g_shuangpin_helpcode_trigger_semicolon;
+    return ch == L'`' ? g_shuangpin_helpcode_trigger_backtick.load() : ch == L';' && g_shuangpin_helpcode_trigger_semicolon;
 }
 
 std::wstring FormatDirectHelpcodeEndTriggerWorkerPayload()
@@ -991,7 +992,7 @@ std::wstring FormatMidSentenceHelpcodeSemicolonWorkerPayload()
                : L"0";
 }
 
-const std::string &GetConfiguredShuangpinHelpcodeSchema()
+std::string GetConfiguredShuangpinHelpcodeSchema()
 {
     return g_shuangpin_helpcode_schema;
 }
@@ -1211,7 +1212,7 @@ bool SetConfiguredFuzzyPinyinRule(const std::string &key, bool enabled)
     return true;
 }
 
-const std::string &GetConfiguredQuanpinHelpcodeSchema()
+std::string GetConfiguredQuanpinHelpcodeSchema()
 {
     return g_quanpin_helpcode_schema;
 }
@@ -1282,7 +1283,7 @@ bool SetConfiguredShowQuanpinHelpcodeInCandidateWindow(bool enabled)
     return true;
 }
 
-const std::string &GetConfiguredInputMode()
+std::string GetConfiguredInputMode()
 {
     return g_input_mode;
 }
@@ -1404,7 +1405,7 @@ bool SetConfiguredJapaneseSchema(const std::string &schema)
     return true;
 }
 
-const FrequencyAdjustmentConfig &GetConfiguredFrequencyAdjustment()
+FrequencyAdjustmentConfig GetConfiguredFrequencyAdjustment()
 {
     return g_frequency_adjustment;
 }
@@ -1416,11 +1417,11 @@ bool SetConfiguredFrequencyAdjustmentString(const std::string &key, const std::s
         !WriteConfiguredValue("frequency_adjustment", key, EscapeTomlBasicString(value)))
         return false;
     if (key == "japanese_mode")
-        g_frequency_adjustment.japanese_mode = value;
+        g_frequency_adjustment.update([&](auto &config) { config.japanese_mode = value; });
     else if (key == "wubi_mode")
-        g_frequency_adjustment.wubi_mode = value;
+        g_frequency_adjustment.update([&](auto &config) { config.wubi_mode = value; });
     else
-        g_frequency_adjustment.mode = value;
+        g_frequency_adjustment.update([&](auto &config) { config.mode = value; });
     return true;
 }
 
@@ -1430,8 +1431,8 @@ bool SetConfiguredFrequencyAdjustmentInt(const std::string &key, int value)
         !WriteConfiguredValue("frequency_adjustment", key, std::to_string(value)))
         return false;
     if (key == "trigger_count")
-        g_frequency_adjustment.trigger_count = value;
+        g_frequency_adjustment.update([&](auto &config) { config.trigger_count = value; });
     else
-        g_frequency_adjustment.linear_step = value;
+        g_frequency_adjustment.update([&](auto &config) { config.linear_step = value; });
     return true;
 }

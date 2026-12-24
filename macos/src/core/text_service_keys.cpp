@@ -9,6 +9,7 @@
 //   * WM_Async* 的「轮询上屏回复」改成等 OnRequestSettled（见 text_service.h 文件头）。
 
 #include "text_service.h"
+#include "engine/contracts/candidate_digit_key.h"
 
 #include <cwctype>
 
@@ -1805,7 +1806,7 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
         {
             return setKeyState(CATEGORY_CANDIDATE, FUNCTION_SELECT_BY_NUMBER);
         }
-        if (*classifiedCode >= L'1' && *classifiedCode <= L'9')
+        if (FanyImeCandidateDigitKey::IsCandidateDigitKey(*classifiedCode))
         {
             return setKeyState(CATEGORY_CANDIDATE, FUNCTION_SELECT_BY_NUMBER);
         }
@@ -1825,7 +1826,11 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
     {
         return setKeyState(CATEGORY_COMPOSING, FUNCTION_DOUBLE_SINGLE_BYTE);
     }
-    if (!shadow.imeOpen && *classifiedWch != L'\0' && std::iswprint(static_cast<wint_t>(*classifiedWch)) != 0)
+    // macOS：IMK 的回复是异步的，中文状态下也可能有选词还在路上。这时直接放行的数字等可打印键会越过候选先进文档，
+    // 所以同样排队按原文补写。只剩焦点握手未完成时没有待上屏的文本，照旧交给宿主。
+    const bool textPending = _hasDeferredKeyInFlight || !_deferredKeyDowns.empty();
+    if ((!shadow.imeOpen || textPending) && *classifiedWch != L'\0' &&
+        std::iswprint(static_cast<wint_t>(*classifiedWch)) != 0)
     {
         // A queued Shift may make this future key English: replay it as application text.
         return true;
