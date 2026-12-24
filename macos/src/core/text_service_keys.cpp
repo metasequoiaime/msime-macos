@@ -22,7 +22,7 @@
 #include "engine/contracts/key_chord.h"
 #include "engine/contracts/mid_sentence_helpcode.h"
 #include "engine/contracts/paging_helpcode.h"
-#include "engine/contracts/trilingual_input.h"
+#include "engine/contracts/multilingual_input.h"
 #include "ipc/inproc_transport.h"
 #include "platform/mac/main_thread.h"
 #include "secure_input.h"
@@ -157,10 +157,10 @@ bool IsCharacterSetInputModeToggle(UINT code, UINT modifiers)
            SupportsCharacterSetShortcut() && FanyUtils::ReadConfiguredSwitchLanguageHotkeys().character_set_ctrl_shift_f;
 }
 
-bool IsTrilingualCycleEnabled()
+bool UsesLanguageSwitchTargetRequest()
 {
-    return Global::TrilingualCycleEnabled.load(std::memory_order_relaxed) && !IsWinKeyDown() &&
-           SupportsTrilingualCycle();
+    return SupportsLanguageSwitchTarget() && !IsWinKeyDown() &&
+           GetEffectiveLanguageSwitchTarget() != FanyImeMultilingualInput::Target::Follow;
 }
 
 void ClearReleasedShiftModifierState()
@@ -289,16 +289,18 @@ void ApplyDeferredKeyState(DeferredShadowState &shadow, const _KEYSTROKE_STATE &
     case FUNCTION_CONVERT:
         clearComposition();
         break;
-    case FUNCTION_CYCLE_INPUT_MODE: {
+    case FUNCTION_LANGUAGE_SWITCH_MODE: {
         shadow.temporaryJapanesePolicy = FanyImeTemporaryJapanese::LeaveEnglish(shadow.temporaryJapanesePolicy);
-        const auto destination = code == 'R' ? (shadow.japaneseMode ? FanyImeTrilingualInput::Mode::Chinese
-                                                                    : FanyImeTrilingualInput::Mode::Japanese)
-                                             : FanyImeTrilingualInput::Next(shadow.imeOpen, shadow.japaneseMode);
+        const auto destination = code == 'R' ? (shadow.japaneseMode ? FanyImeMultilingualInput::Mode::Chinese
+                                                                    : FanyImeMultilingualInput::Mode::Japanese)
+                                             : FanyImeMultilingualInput::DestinationForTarget(
+                                                   shadow.imeOpen, shadow.japaneseMode,
+                                                   GetEffectiveLanguageSwitchTarget(), false);
         const bool wasImeOpen = shadow.imeOpen;
-        shadow.imeOpen = destination != FanyImeTrilingualInput::Mode::English;
+        shadow.imeOpen = destination != FanyImeMultilingualInput::Mode::English;
         if (shadow.imeOpen)
         {
-            shadow.japaneseMode = destination == FanyImeTrilingualInput::Mode::Japanese;
+            shadow.japaneseMode = destination == FanyImeMultilingualInput::Mode::Japanese;
         }
         if (shadow.imeOpen != wasImeOpen)
         {
@@ -338,6 +340,25 @@ void ApplyDeferredKeyState(DeferredShadowState &shadow, const _KEYSTROKE_STATE &
         if (shadow.caret < shadow.rawInput.size())
         {
             ++shadow.caret;
+        }
+        break;
+    case FUNCTION_MOVE_HOME:
+        shadow.caret = FanyImeTemporaryJapanese::MinimumCaret(shadow.japaneseMode, shadow.temporaryJapanesePolicy,
+                                                              shadow.rawInput.data(), shadow.rawInput.size());
+        break;
+    case FUNCTION_MOVE_END:
+        shadow.caret = shadow.rawInput.size();
+        break;
+    case FUNCTION_SERVER_CANDIDATE_KEY:
+        // F6–F9 与日语的标点选词都会把当前组合上屏。
+        if (FanyImeTemporaryJapanese::IsScriptKey(code) ||
+            (SupportsJapaneseCandidateKeys() &&
+             FanyImeTemporaryJapanese::IsMode(shadow.japaneseMode, shadow.temporaryJapanesePolicy,
+                                              shadow.rawInput.data(), shadow.rawInput.size()) &&
+             FanyImeTemporaryJapanese::CandidatePunctuation(code, wch) &&
+             !(code == VK_OEM_PLUS && (wch == L'=' || wch == L'+'))))
+        {
+            clearComposition();
         }
         break;
     case FUNCTION_FINALIZE_TEXTSTORE:
@@ -595,7 +616,7 @@ BOOL TextService::_IsKeyEaten(UINT codeIn, WCHAR translatedWch, UINT *pCodeOut, 
             if (pKeyState)
             {
                 pKeyState->Category = CATEGORY_COMPOSING;
-                pKeyState->Function = *pCodeOut == 'R' ? FUNCTION_CYCLE_INPUT_MODE : FUNCTION_TOGGLE_CHARACTER_SET;
+                pKeyState->Function = *pCodeOut == 'R' ? FUNCTION_LANGUAGE_SWITCH_MODE : FUNCTION_TOGGLE_CHARACTER_SET;
             }
             return TRUE;
         }
@@ -680,12 +701,26 @@ BOOL TextService::_IsKeyEaten(UINT codeIn, WCHAR translatedWch, UINT *pCodeOut, 
             return TRUE;
         }
 
+        if (SupportsJapaneseStandaloneMarks() &&
+            FanyImeTemporaryJapanese::RouteStandaloneMark(
+                Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed), GetTemporaryJapanesePolicy(),
+                buffer.data(), freshCompositionState ? 0 : buffer.size(), *pCodeOut, wch, shortcutModifiers))
+        {
+            if (pKeyState)
+            {
+                pKeyState->Category = CATEGORY_CANDIDATE;
+                pKeyState->Function = FUNCTION_SERVER_CANDIDATE_KEY;
+            }
+            return TRUE;
+        }
+
         WCHAR classifyWch = wch;
         const BOOL ret = freshCompositionState
                              ? pCompositionProcessorEngine->IsVirtualKeyNeedForFreshComposition(*pCodeOut, &classifyWch,
                                                                                                  pKeyState)
                              : pCompositionProcessorEngine->IsVirtualKeyNeed(*pCodeOut, &classifyWch, isComposing,
                                                                              candidateMode, _isCandidateWithWildcard,
+                                                                             shortcutModifiers,
                                                                              pKeyState);
         if (ret)
         {
@@ -991,8 +1026,8 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
         {
             return KeyDownDispatchResult::Complete;
         }
-        if (KeystrokeState.Function == FUNCTION_CYCLE_INPUT_MODE &&
-            !(code == 'R' ? SupportsJapaneseModeShortcut() : SupportsTrilingualCycle()))
+        if (KeystrokeState.Function == FUNCTION_LANGUAGE_SWITCH_MODE &&
+            !(code == 'R' ? SupportsJapaneseModeShortcut() : SupportsLanguageSwitchTarget()))
         {
             _ResetSessionAfterFailure(DeferredKeyFailureKind::Resync);
             return KeyDownDispatchResult::Complete;
@@ -1010,6 +1045,9 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
             modifiersForServer |= FanyImePipeFlags::JapaneseUnitEditKey;
         if (KeystrokeState.Function == FUNCTION_JIS_KANA)
             modifiersForServer |= FanyImePipeFlags::JapaneseKanaKey;
+        if (KeystrokeState.Function == FUNCTION_SERVER_CANDIDATE_KEY && SupportsJapaneseStandaloneMarks() &&
+            FanyImeTemporaryJapanese::JapaneseMark(wch))
+            modifiersForServer |= FanyImePipeFlags::JapaneseMarkRequest;
         if (KeystrokeState.Function == FUNCTION_SERVER_COMPOSITION_REWRITE)
         {
             if (pagingLetter || pagingBackspace)
@@ -1035,9 +1073,9 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
             // 同一条路径。分类时已经按当时的设置判过，这里不再查：设置刚改时两边仍按同一颗键走。
             modifiersForServer |= FanyImePipeFlags::CandidateSlotSelect;
         }
-        if (KeystrokeState.Function == FUNCTION_CYCLE_INPUT_MODE)
+        if (KeystrokeState.Function == FUNCTION_LANGUAGE_SWITCH_MODE)
         {
-            modifiersForServer |= FanyImeTrilingualInput::EncodeCycleRequest(
+            modifiersForServer |= FanyImeMultilingualInput::EncodeLanguageSwitchRequest(
                 _engine.GetIMEMode() != FALSE, Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed));
         }
         // 敏感输入框（参考实现：输入范围是密码 / PIN）。macOS：系统打开了安全输入（密码框获得焦点时
@@ -1102,9 +1140,9 @@ TextService::KeyDownDispatchResult TextService::_DispatchKeyDown(UINT vk, bool r
             return deferredReplayToken != 0 ? KeyDownDispatchResult::AwaitingCompletion
                                             : KeyDownDispatchResult::Complete;
         }
-        if (KeystrokeState.Function == FUNCTION_CYCLE_INPUT_MODE)
+        if (KeystrokeState.Function == FUNCTION_LANGUAGE_SWITCH_MODE)
         {
-            request.kind = PendingKeyRequest::Kind::CycleInputMode;
+            request.kind = PendingKeyRequest::Kind::LanguageSwitchMode;
             _AwaitKeyRequest(std::move(request));
             return deferredReplayToken != 0 ? KeyDownDispatchResult::AwaitingCompletion
                                             : KeyDownDispatchResult::Complete;
@@ -1389,7 +1427,7 @@ bool TextService::_TryQueueCandidateSlotRelease(UINT code, bool right)
         return false;
     }
 
-    // 预先定好的选词键，派发时不再分类（同三语循环的 VK_SHIFT）：_DispatchKeyDown 见到二三候选键码就打上
+    // 预先定好的选词键，派发时不再分类（同目标语言切换的 VK_SHIFT）：_DispatchKeyDown 见到二三候选键码就打上
     // FanyImePipeFlags::CandidateSlotSelect。
     _KEYSTROKE_STATE slotState{};
     slotState.Category = CATEGORY_CANDIDATE;
@@ -1417,11 +1455,11 @@ bool TextService::_QueueInputHotkey(CompositionEngine::PreservedKey hotkey, BOOL
         return false;
     }
     if (_engine.GetPreservedKeyAction(hotkey) == CompositionEngine::PreservedKeyAction::ToggleImeMode &&
-        !_serverUnavailableFallbackActive && IsTrilingualCycleEnabled())
+        !_serverUnavailableFallbackActive && UsesLanguageSwitchTargetRequest())
     {
         _KEYSTROKE_STATE cycleState{};
         cycleState.Category = CATEGORY_COMPOSING;
-        cycleState.Function = FUNCTION_CYCLE_INPUT_MODE;
+        cycleState.Function = FUNCTION_LANGUAGE_SWITCH_MODE;
         *pIsEaten = _QueueDeferredKeyDown(VK_SHIFT, false, L'\0', 0, cycleState) ? TRUE : FALSE;
     }
     else
@@ -1561,7 +1599,7 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
          IsCharacterSetInputModeToggle(*classifiedCode, capturedModifiers)))
     {
         keyState->Category = CATEGORY_COMPOSING;
-        keyState->Function = *classifiedCode == 'R' ? FUNCTION_CYCLE_INPUT_MODE : FUNCTION_TOGGLE_CHARACTER_SET;
+        keyState->Function = *classifiedCode == 'R' ? FUNCTION_LANGUAGE_SWITCH_MODE : FUNCTION_TOGGLE_CHARACTER_SET;
         return true;
     }
     if (projectedImeOpen && !_serverUnavailableFallbackActive && !_IsKeyboardDisabled() &&
@@ -1635,7 +1673,8 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
     shadow.temporaryJapanesePolicy = static_cast<FanyImeTemporaryJapanese::Policy>(
         (shadow.temporaryJapanesePolicy & FanyImeTemporaryJapanese::EnglishCandidates) |
         (GetTemporaryJapanesePolicy() &
-         (FanyImeTemporaryJapanese::Allowed | FanyImeTemporaryJapanese::JisKana | FanyImeTemporaryJapanese::EditByKana)));
+         (FanyImeTemporaryJapanese::Allowed | FanyImeTemporaryJapanese::Reverse | FanyImeTemporaryJapanese::JisKana |
+          FanyImeTemporaryJapanese::EditByKana)));
 
     const auto setKeyState = [keyState](KEYSTROKE_CATEGORY category, KEYSTROKE_FUNCTION function) {
         keyState->Category = category;
@@ -1719,6 +1758,13 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
             isInputKey = CompositionEngine::IsDateTimeInputKey(*classifiedCode, *classifiedWch, shadow.rawInput.data(),
                                                                shadow.rawInput.size(), shadow.caret);
         }
+        // V 模式列着候选时，字母是选词键而不是输入：否则上面那个空组合判定会把它当字母输入。
+        if (isInputKey && shadow.candidateActive &&
+            CompositionEngine::IsVModeSelectionLetterKey(*classifiedCode, shadow.rawInput.data(),
+                                                         shadow.rawInput.size()))
+        {
+            isInputKey = false;
+        }
         if (!isInputKey && !shadow.japaneseMode)
         {
             isInputKey = CompositionEngine::IsVModeInputKey(*classifiedWch, shadow.rawInput.data(),
@@ -1734,12 +1780,26 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
         }
     }
 
+    if (shadow.imeOpen &&
+        (FanyImeTemporaryJapanese::RouteScriptKey(
+             SupportsJapaneseScriptKeys(), shadow.japaneseMode, shadow.temporaryJapanesePolicy, shadow.rawInput.data(),
+             shadow.rawInput.size(), *classifiedCode, capturedModifiers) ||
+         (SupportsJapaneseStandaloneMarks() &&
+          FanyImeTemporaryJapanese::RouteStandaloneMark(shadow.japaneseMode, shadow.temporaryJapanesePolicy,
+                                                        shadow.rawInput.data(), shadow.rawInput.size(), *classifiedCode,
+                                                        *classifiedWch, capturedModifiers)) ||
+         FanyImeTemporaryJapanese::RouteCandidateKey(
+             SupportsJapaneseCandidateKeys(), shadow.japaneseMode, shadow.temporaryJapanesePolicy,
+             shadow.rawInput.data(), shadow.rawInput.size(), *classifiedCode, *classifiedWch, capturedModifiers)))
+        return setKeyState(CATEGORY_CANDIDATE, FUNCTION_SERVER_CANDIDATE_KEY);
     const auto japaneseKey = ClassifyJapaneseKey(*classifiedCode, *classifiedWch, capturedModifiers,
                                                  shadow.japaneseMode, shadow.temporaryJapanesePolicy,
                                                  shadow.rawInput.data(), shadow.rawInput.size(), shadow.inputLength > 0);
     const bool japaneseKeyMode = FanyImeTemporaryJapanese::IsMode(shadow.japaneseMode, shadow.temporaryJapanesePolicy,
                                                                   shadow.rawInput.data(), shadow.rawInput.size());
-    if (isInputKey && japaneseKey.Function == FUNCTION_INPUT)
+    if (isInputKey &&
+        (japaneseKey.Function == FUNCTION_INPUT ||
+         (japaneseKeyMode && shadow.inputLength > 0 && *classifiedCode == VK_OEM_7 && *classifiedWch == L'\'')))
         return setKeyState(CATEGORY_COMPOSING, FUNCTION_INPUT);
     if (shadow.candidateActive && isInputKey)
     {
@@ -1777,9 +1837,9 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
                                                        ? FUNCTION_MOVE_RIGHT_CANDIDATE
                                                        : FUNCTION_MOVE_RIGHT);
         case VK_HOME:
-            return setKeyState(CATEGORY_CANDIDATE, FUNCTION_MOVE_PAGE_TOP);
+            return setKeyState(CATEGORY_COMPOSING, FUNCTION_MOVE_HOME);
         case VK_END:
-            return setKeyState(CATEGORY_CANDIDATE, FUNCTION_MOVE_PAGE_BOTTOM);
+            return setKeyState(CATEGORY_COMPOSING, FUNCTION_MOVE_END);
         case VK_OEM_MINUS:
         case VK_OEM_PLUS:
             if (japaneseKeyMode)
@@ -1801,6 +1861,12 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
             break;
         }
 
+        // V 模式的字母选词（a 是第一个候选），与同步路径同序。
+        if (shadow.candidateActive && CompositionEngine::IsVModeSelectionLetterKey(
+                                          *classifiedCode, shadow.rawInput.data(), shadow.rawInput.size()))
+        {
+            return setKeyState(CATEGORY_CANDIDATE, FUNCTION_SELECT_BY_NUMBER);
+        }
         // 二三候选的 ; '：与同步路径一样排在标点顶高亮候选之前。
         if (candidateSlotCharacterKey)
         {
@@ -1976,7 +2042,7 @@ void TextService::_FailDeferredKey(std::uint64_t replayToken, DeferredKeyFailure
         return;
     }
     DeferredKeyFailureKind kind = ResolveDeferredKeyFailure(
-        reason, _serverUnavailableFallbackActive, _deferredKeyInFlight.keyState.Function == FUNCTION_CYCLE_INPUT_MODE);
+        reason, _serverUnavailableFallbackActive, _deferredKeyInFlight.keyState.Function == FUNCTION_LANGUAGE_SWITCH_MODE);
     if (_deferredKeyInFlight.focusGeneration != _deferredKeyFocusGeneration)
     {
         kind = DeferredKeyFailureKind::Stale;
@@ -2068,7 +2134,7 @@ void TextService::_DrainOneDeferredKeyDown()
         _KEYSTROKE_STATE offlineState = key.keyState;
         if (offlineState.Function == FUNCTION_TOGGLE_ENGLISH_CANDIDATES)
             offlineState.Function = FUNCTION_CANCEL;
-        if (offlineState.Function == FUNCTION_CYCLE_INPUT_MODE)
+        if (offlineState.Function == FUNCTION_LANGUAGE_SWITCH_MODE)
         {
             _FailDeferredKey(replayToken, DeferredKeyFailureReason::HostEditRejected);
             return;
@@ -2205,8 +2271,8 @@ void TextService::_RunPendingKeyRequest(PendingKeyRequest request)
     case PendingKeyRequest::Kind::ServerCandidateKey:
         _RunServerCandidateKey(request);
         break;
-    case PendingKeyRequest::Kind::CycleInputMode:
-        _RunCycleInputMode(request);
+    case PendingKeyRequest::Kind::LanguageSwitchMode:
+        _RunLanguageSwitchMode(request);
         break;
     }
 }
@@ -2295,10 +2361,10 @@ void TextService::_RunServerCandidateKey(PendingKeyRequest &request)
 }
 
 // WM_AsyncCycleInputMode
-void TextService::_RunCycleInputMode(PendingKeyRequest &request)
+void TextService::_RunLanguageSwitchMode(PendingKeyRequest &request)
 {
     const ServerReply reply = _TryReadCommitReply(request.requestId);
-    if (reply.msgType != FanyImeReplyType::TrilingualCycle)
+    if (reply.msgType != FanyImeReplyType::LanguageSwitchDestination)
     {
         if (request.deferredReplayToken != 0)
             _FailDeferredKey(request.deferredReplayToken, DeferredKeyFailureReason::DeliveryAmbiguous);
@@ -2308,7 +2374,7 @@ void TextService::_RunCycleInputMode(PendingKeyRequest &request)
     }
     _KEYSTROKE_STATE keyState{};
     keyState.Category = CATEGORY_COMPOSING;
-    keyState.Function = FUNCTION_CYCLE_INPUT_MODE;
+    keyState.Function = FUNCTION_LANGUAGE_SWITCH_MODE;
     _InvokeKeyHandler(request.code, request.wch, keyState, request.requestId, reply.text, request.deferredReplayToken);
 }
 

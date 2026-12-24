@@ -30,6 +30,7 @@ class ImkTextClient final : public TextClient
     bool CanRewriteWithoutDocumentReadback() override;
     bool DeleteForward();
     bool MoveCaret(int delta) override;
+    bool MoveCaretNow(int delta) override;
     std::string BundleIdentifier() override;
     std::string ApplicationName() override;
 

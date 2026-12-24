@@ -35,6 +35,9 @@ namespace
 std::string g_jev_word;
 std::string g_jev_identity;
 uint64_t g_jev_generation = 0;
+// ui.items 里的混输行属于哪次输入。不合进来的重建会把这些行一并丢掉，所以行在、且这里等于当前输入，
+// 就说明它们是为当前输入查出来的。
+std::string g_mixed_rows_input;
 } // namespace
 
 namespace event_listener_detail
@@ -44,6 +47,11 @@ void ClearJevSelection()
     g_jev_word.clear();
     g_jev_identity.clear();
     g_jev_generation = 0;
+}
+
+const std::string &MixedRowsInput()
+{
+    return g_mixed_rows_input;
 }
 
 const std::string &JevSelectionWord()
@@ -499,6 +507,7 @@ void ApplyMixedCandidates(MixedCandidates::Result result, const std::string &inp
     auto &items = Global::candidate_ui.items;
     const size_t size_before = items.size();
     bool changed = false;
+    g_mixed_rows_input = input;
 
     if (GetConfiguredDateTimeCandidatesEnabled())
     {

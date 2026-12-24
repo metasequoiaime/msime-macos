@@ -62,7 +62,7 @@ bool g_caret_fallback_pinned = false;
 struct ConfigSyncSnapshot
 {
     SchemeType input_scheme = GetConfiguredActiveInputScheme();
-    bool trilingual_cycle = GetConfiguredTrilingualCycleEnabled();
+    FanyImeMultilingualInput::Target language_switch_target = GetConfiguredLanguageSwitchTarget();
     std::string shuangpin_schema = GetConfiguredShuangpinSchema();
     std::string character_set = GetConfiguredCharacterSet();
     bool translation_show_pos = GetConfiguredCandidateTranslationShowPos();
@@ -88,6 +88,7 @@ struct ConfigSyncSnapshot
     bool smart_punctuation_repeat_to_chinese =
         GetConfiguredSmartPunctuationRepeatToChineseEnabled();
     bool paired_punctuation = GetConfiguredPairedPunctuationEnabled();
+    std::wstring fullwidth_follows_language = FormatFullwidthFollowsLanguageWorkerPayload();
     bool discard_spelling_on_blur = GetConfiguredDiscardSpellingOnBlurEnabled();
     std::wstring enumeration_comma = FormatEnumerationCommaWorkerPayload();
     std::wstring horizontal_arrow_selection = FormatHorizontalArrowSelectionWorkerPayload();
@@ -706,8 +707,8 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
                     BroadcastToTsfWorkerThreadViaNamedpipe(FanyImeWorkerReplyType::TemporaryJapanesePolicyChanged,
                                                            FanyNamedPipe::TemporaryJapanesePolicyPayload());
                 if (applied->input_scheme == GetConfiguredActiveInputScheme() &&
-                    applied->trilingual_cycle != GetConfiguredTrilingualCycleEnabled())
-                    BroadcastTrilingualCycleState();
+                    applied->language_switch_target != GetConfiguredLanguageSwitchTarget())
+                    BroadcastLanguageSwitchState();
                 if (applied->character_set != GetConfiguredCharacterSet())
                 {
                     UpdateFtbCharacterSetState();
@@ -819,6 +820,12 @@ LRESULT CALLBACK WndProcCandWindow(HWND hwnd, UINT message, WPARAM wParam, LPARA
                     BroadcastToTsfWorkerThreadViaNamedpipe(
                         Global::DataFromServerMsgTypeToTsfWorkerThread::PairedPunctuationChanged,
                         GetConfiguredPairedPunctuationEnabled() ? L"1" : L"0");
+                }
+                if (applied->fullwidth_follows_language != FormatFullwidthFollowsLanguageWorkerPayload())
+                {
+                    BroadcastToTsfWorkerThreadViaNamedpipe(
+                        Global::DataFromServerMsgTypeToTsfWorkerThread::FullwidthFollowsLanguageChanged,
+                        FormatFullwidthFollowsLanguageWorkerPayload());
                 }
                 if (applied->discard_spelling_on_blur != GetConfiguredDiscardSpellingOnBlurEnabled())
                 {

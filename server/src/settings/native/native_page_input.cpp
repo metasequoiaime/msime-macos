@@ -1542,8 +1542,6 @@ VisualPtr BuildInputPage(PageContext &context)
     {
         Dropdown::Options settings;
         settings.paddingLeft = 9.0f;
-        settings.minWidth = 110.0f;
-        settings.menuMinWidth = 110.0f;
         s->modeSelect = std::make_shared<Dropdown>(Options({{"chinese", L"中文"}, {"japanese", L"日文"}}), settings);
         s->modeSelect->SetValue("chinese");
         s->modeSelect->SetOnChanged([s, model](size_t, const DropdownOption &option) {
@@ -1620,8 +1618,6 @@ VisualPtr BuildInputPage(PageContext &context)
     {
         Dropdown::Options settings;
         settings.paddingLeft = 9.0f;
-        settings.minWidth = 110.0f;
-        settings.menuMinWidth = 110.0f;
         s->shuangpin = BindDropdown(context, "input.shuangpin_schema", BuiltinShuangpin(), settings);
         s->shuangpinSections.push_back(AddHideableSection(page, MakeRow(L"双拼方案", L"", s->shuangpin), false));
     }
@@ -1681,8 +1677,6 @@ VisualPtr BuildInputPage(PageContext &context)
     {
         Dropdown::Options settings;
         settings.paddingLeft = 9.0f;
-        settings.minWidth = 110.0f;
-        settings.menuMinWidth = 110.0f;
         auto scheme = BindDropdown(
             context, "input.wubi_schema",
             Options({{"wubi86", L"86 五笔"}, {"wubi98", L"98 五笔"}, {"wubixsj", L"新世纪五笔"}}), settings);
@@ -1743,7 +1737,17 @@ VisualPtr BuildInputPage(PageContext &context)
              std::make_shared<Divider>(Divider::Kind::Option),
              FrequencyRow(MakeSubTitle(L"候选窗"), BindDropdown(context, "input.japanese_candidate_style", formats)),
              std::make_shared<Divider>(Divider::Kind::Option),
-             FrequencyRow(MakeSubTitle(L"按假名移动和删除"), BindToggle(context, "input.japanese_edit_by_kana"))});
+             FrequencyRow(MakeSubTitle(L"按假名移动和删除"), BindToggle(context, "input.japanese_edit_by_kana")),
+             std::make_shared<Divider>(Divider::Kind::Option),
+             FrequencyRow(SubBlock(L"组字时逗号和句点翻页",
+                                   L"默认关闭：按逗号、句点提交候选并输入「、」「。」；开启后改为翻页，"
+                                   L"还需在快捷键中开启 , / . 翻页"),
+                          BindToggle(context, "input.japanese_comma_period_paging")),
+             std::make_shared<Divider>(Divider::Kind::Option),
+             FrequencyRow(SubBlock(L"括号键显示候选列表",
+                                   L"开启日文标点后，输入 [ ] { } 优先显示「」『』【】等括号候选，"
+                                   L"再用空格、数字或鼠标选择；关闭或半角标点时直接上屏"),
+                          BindToggle(context, "input.japanese_bracket_candidates"))});
         s->japaneseDisplaySection = AddHideableSection(page, Card({MakeTitle(L"罗马音预编辑"), displayRows}), false);
         s->japaneseFrequencySection = AddHideableSection(
             page, frequencySection(L"日语候选词调频", L"", "frequency_adjustment.japanese_mode"), false);
@@ -1978,6 +1982,14 @@ VisualPtr BuildInputPage(PageContext &context)
 
     page.AddSection(MakeRow(L"成对标点自动补全", L"输入左侧符号时自动补全右侧符号，并将光标置于中间",
                             Toggle(context, "input.paired_punctuation")));
+    page.AddSection(MakeRow(L"全半角跟随语言",
+                            L"开启后切换到中文/日文时恢复该语言上次使用的全半角，英文保持半角；默认都为半角，"
+                            L"输入中按 Ctrl+Shift+Space 会修改当前语言的记忆",
+                            Toggle(context, "input.fullwidth_follows_language")));
+    page.AddSection(MakeRow(L"中文使用全角", L"「全半角跟随语言」开启时，中文输入使用全角；关闭为半角",
+                            Toggle(context, "input.fullwidth_chinese")));
+    page.AddSection(MakeRow(L"日文使用全角", L"「全半角跟随语言」开启时，日文输入使用全角；关闭为半角",
+                            Toggle(context, "input.fullwidth_japanese")));
     page.AddSection(MakeRow(
         L"默认中英文", L"",
         BindDropdown(context, "input.default_ime_mode", Options({{"chinese", L"中文"}, {"english", L"英文"}}))));
@@ -2136,10 +2148,7 @@ void BuildTranslationServicePanel(PageContext &context, TranslationServicePanel 
     std::vector<DropdownOption> bilibiliModels;
     for (const auto &info : BilibiliTranslation::Models())
         bilibiliModels.push_back({info.label, info.id});
-    Dropdown::Options modelWidth;
-    modelWidth.fixedWidth = 256.0f;
-    modelWidth.menuMinWidth = 256.0f;
-    auto bilibiliModel = BindDropdown(context, "bilibili_translate.model", std::move(bilibiliModels), modelWidth);
+    auto bilibiliModel = BindDropdown(context, "bilibili_translate.model", std::move(bilibiliModels));
     auto bilibili =
         Col({heading(L"哔哩哔哩 Index-Translate",
                      L"哔哩哔哩开源翻译模型的免费接口，无需注册或填写凭据；本地词库未命中的候选词会发送到 "
@@ -2193,10 +2202,8 @@ VisualPtr BuildTranslationPage(PageContext &context)
     SettingsModel *model = &context.model;
     PageBuilder page(L"翻译与英文候选");
 
-    // <Select width={36}>
-    Dropdown::Options language;
-    language.fixedWidth = 144.0f;
-    language.menuMinWidth = 144.0f;
+    // <Select>, sized to its longest option.
+    const Dropdown::Options language;
     const auto providerOptions = [] {
         return Options({{"bilibili", L"哔哩哔哩"},
                         {"tencent", L"腾讯云"},
@@ -2319,8 +2326,8 @@ VisualPtr BuildTranslationPage(PageContext &context)
     // ---- 英文候选模式 ----
     page.AddSection(MakeRow(L"英文候选显示音标",
                             L"在英文候选（含中文候选里混输的英文）旁显示音标，取自 CMU 发音词典（CMUdict），"
-                            // macOS：没有 DR Dict，说明里不提词典弹窗。
-                            L"不依赖英文候选翻译开关",
+                            L"不依赖英文候选翻译开关。词典里的音标与释义可由停靠在候选窗旁的 "
+                            L"DR Dict 弹窗显示，见「高级」里的 DR Dict 词典联动",
                             Toggle(context, "general.english_candidate_phonetics")));
     page.AddSection(MakeRow(L"英文上屏后自动补空格",
                             L"英文候选模式（Ctrl+Shift+E）下用空格、数字键或鼠标上屏英文单词后自动补一个空格；"

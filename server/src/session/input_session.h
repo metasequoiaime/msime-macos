@@ -139,8 +139,11 @@ class IInputSession
     virtual std::string pending_suffix() const = 0;
 
     virtual int store_user_phrase(std::string pinyin, std::string word) = 0;
-    virtual int store_user_phrase_from_canonical_pinyin(std::string pinyin, std::string word) = 0;
+    virtual int store_user_phrase_from_canonical_pinyin(std::string pinyin, std::string word,
+                                                         bool permanent = false) = 0;
     // 混输组合里五笔与拼音候选共存，删除必须带上候选自己的方案。
+    // remove_candidate 删除成功时的返回值。
+    static constexpr int kRemoveCandidateSucceeded = 0;
     virtual int remove_candidate(std::string pinyin, std::string word, SchemeType scheme) = 0;
     virtual int cache_dynamic_candidate(const std::string &pinyin, const std::string &word, CandidateSource source) = 0;
     // SchemeType 标明被选中候选由哪个方案产出，五笔与拼音混输时上屏推进按它分流。

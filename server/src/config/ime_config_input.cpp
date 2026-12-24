@@ -100,9 +100,9 @@ bool SetConfiguredJapaneseShortcutEnabled(bool enabled)
 {
     if (!WriteConfiguredValue("keybindings", "toggle_japanese_ctrl_shift_r", enabled ? "true" : "false"))
         return false;
-    // Without the shortcut or the cycle nothing can switch back, so drop the runtime language.
+    // Without the shortcut or a Chinese-Japanese target nothing can switch back, so drop the runtime language.
     if (g_japanese_shortcut_enabled.exchange(enabled) && !enabled &&
-        !g_trilingual_cycle_enabled.load(std::memory_order_relaxed))
+        GetConfiguredLanguageSwitchTarget() == FanyImeMultilingualInput::Target::Follow)
     {
         g_active_input_mode.store(ActiveInputMode::Configured, std::memory_order_relaxed);
         RefreshEffectiveTsfPreeditStyle();
@@ -1300,27 +1300,30 @@ bool SetConfiguredInputMode(const std::string &mode)
     }
     g_input_mode = mode;
     g_configured_input_mode_japanese.store(mode == "japanese", std::memory_order_relaxed);
-    // Choosing a language in settings is where the next cycle starts from;
-    // the cycle switch itself is independent of it.
+    // Choosing a language in settings is where the next language switch starts
+    // from; the target setting itself is independent of it.
     g_active_input_mode.store(ActiveInputMode::Configured, std::memory_order_relaxed);
     RefreshEffectiveTsfPreeditStyle();
     NotifyImeServerInputSchemeChanged();
     return true;
 }
 
-bool GetConfiguredTrilingualCycleEnabled()
+FanyImeMultilingualInput::Target GetConfiguredLanguageSwitchTarget()
 {
-    return g_trilingual_cycle_enabled.load(std::memory_order_relaxed);
+    return g_language_switch_target.load(std::memory_order_relaxed);
 }
 
-bool SetConfiguredTrilingualCycleEnabled(bool enabled)
+bool SetConfiguredLanguageSwitchTarget(FanyImeMultilingualInput::Target target)
 {
-    if (!WriteConfiguredValue("keybindings", "trilingual_cycle", enabled ? "true" : "false"))
+    if (!WriteConfiguredValue("keybindings", "language_switch_target",
+                              EscapeTomlBasicString(FanyImeMultilingualInput::TargetConfigName(target))))
     {
         return false;
     }
-    if (g_trilingual_cycle_enabled.exchange(enabled, std::memory_order_relaxed) != enabled)
+    if (g_language_switch_target.exchange(target, std::memory_order_relaxed) != target)
+    {
         g_active_input_mode.store(ActiveInputMode::Configured, std::memory_order_relaxed);
+    }
     RefreshEffectiveTsfPreeditStyle();
     return true;
 }
@@ -1344,8 +1347,10 @@ const std::string &GetActiveInputMode()
 
 bool SetActiveInputMode(const std::string &mode, bool direct_shortcut)
 {
-    if (!(direct_shortcut ? GetConfiguredJapaneseShortcutEnabled() : GetConfiguredTrilingualCycleEnabled()) ||
-        (mode != "chinese" && mode != "japanese"))
+    const bool native_switch_allowed =
+        direct_shortcut ? GetConfiguredJapaneseShortcutEnabled()
+                        : GetConfiguredLanguageSwitchTarget() != FanyImeMultilingualInput::Target::Follow;
+    if (!native_switch_allowed || (mode != "chinese" && mode != "japanese"))
     {
         return false;
     }
@@ -1371,6 +1376,37 @@ bool SetConfiguredJapaneseEditByKana(bool enabled)
     if (!WriteConfiguredValue("input", "japanese_edit_by_kana", enabled ? "true" : "false"))
         return false;
     g_japanese_edit_by_kana.store(enabled);
+    return true;
+}
+
+bool GetConfiguredJapaneseCommaPeriodPaging()
+{
+    return g_japanese_comma_period_paging.load();
+}
+
+bool SetConfiguredJapaneseCommaPeriodPaging(bool enabled)
+{
+    if (!WriteConfiguredValue("input", "japanese_comma_period_paging", enabled ? "true" : "false"))
+        return false;
+    g_japanese_comma_period_paging.store(enabled);
+    return true;
+}
+
+bool JapaneseCommaPeriodPagingActive()
+{
+    return GetConfiguredJapaneseCommaPeriodPaging() && GetConfiguredPagingCommaPeriodEnabled();
+}
+
+bool GetConfiguredJapaneseBracketCandidates()
+{
+    return g_japanese_bracket_candidates.load();
+}
+
+bool SetConfiguredJapaneseBracketCandidates(bool enabled)
+{
+    if (!WriteConfiguredValue("input", "japanese_bracket_candidates", enabled ? "true" : "false"))
+        return false;
+    g_japanese_bracket_candidates.store(enabled);
     return true;
 }
 

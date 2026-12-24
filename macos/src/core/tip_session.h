@@ -7,6 +7,8 @@
 
 #include <cstdint>
 
+#include "engine/contracts/multilingual_input.h"
+
 #include "engine/contracts/ipc_negotiation.h"
 #include "engine/contracts/temporary_japanese_input.h"
 
@@ -23,7 +25,11 @@ const TipBoundState &TipBound();
 
 inline FanyImeTemporaryJapanese::Policy GetTemporaryJapanesePolicy()
 {
-    return TipBound().temporaryJapanesePolicy;
+    // 方案保持日语时按 R 临时输入中文（全拼）；连接支持时才放行，和参考实现一样并进策略位。
+    const bool reverse = TipBound().mainConnected &&
+                         (TipBound().negotiatedCapabilities & FanyImeProtocol::ReverseTemporaryInput) != 0;
+    return static_cast<FanyImeTemporaryJapanese::Policy>(TipBound().temporaryJapanesePolicy |
+                                                         (reverse ? FanyImeTemporaryJapanese::Reverse : 0));
 }
 
 inline bool TipHasCapability(std::uint32_t capability)
@@ -43,9 +49,25 @@ inline bool SupportsCaretStateIndicator()
 {
     return TipHasCapability(FanyImeProtocol::CaretStateIndicator);
 }
-inline bool SupportsTrilingualCycle()
+inline bool SupportsLanguageSwitchTarget()
 {
-    return TipHasCapability(FanyImeProtocol::TrilingualCycle);
+    return TipHasCapability(FanyImeProtocol::LanguageSwitchTarget);
+}
+inline bool SupportsJapaneseCandidateKeys()
+{
+    return TipHasCapability(FanyImeProtocol::JapaneseCandidateKeys);
+}
+inline bool SupportsJapaneseScriptKeys()
+{
+    return TipHasCapability(FanyImeProtocol::JapaneseScriptKeys);
+}
+inline bool SupportsJapaneseStandaloneMarks()
+{
+    return TipHasCapability(FanyImeProtocol::JapaneseStandaloneMarks);
+}
+inline bool SupportsReverseTemporaryInput()
+{
+    return TipHasCapability(FanyImeProtocol::ReverseTemporaryInput);
 }
 inline bool SupportsInputStateShortcuts()
 {
@@ -58,3 +80,4 @@ inline bool SupportsJapaneseModeShortcut()
 // 横排候选左右键交给 server。
 bool UsesHorizontalArrowSelection();
 bool UsesDirectHelpcodeEndTrigger();
+FanyImeMultilingualInput::Target GetEffectiveLanguageSwitchTarget();

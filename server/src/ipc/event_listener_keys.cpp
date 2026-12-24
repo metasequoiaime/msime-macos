@@ -19,11 +19,14 @@
 #include "engine/contracts/date_time_input.h"
 #include "engine/contracts/direct_helpcode.h"
 #include "engine/contracts/paging_helpcode.h"
+#include "engine/local_modes/v_mode_query.h"
 #include "engine/contracts/ipc_negotiation.h"
 #include "engine/contracts/mid_sentence_helpcode.h"
-#include "engine/contracts/trilingual_input.h"
-#include "engine/contracts/temporary_japanese_input.h"
+#include "engine/contracts/multilingual_input.h"
+#include <CoreFoundation/CoreFoundation.h>
 #include "engine/contracts/jis_kana.h"
+#include "engine/contracts/temporary_japanese_input.h"
+#include "engine/contracts/japanese_bracket_candidates.h"
 #include "engine/japanese/romaji_converter.h"
 #include "defines/defines.h"
 #include "defines/globals.h"
@@ -44,9 +47,9 @@ namespace
 {
 bool IsShiftLetterSpecialModeTriggered()
 {
-    return g_quick_phrase_triggered || g_radical_mode_triggered || g_date_time_mode_triggered ||
-           g_emoji_mode_triggered || g_kaomoji_mode_triggered || g_symbol_mode_triggered || g_jianpin_mode_triggered ||
-           g_y_mode_triggered || g_r_mode_triggered;
+    return g_radical_mode_triggered || g_date_time_mode_triggered || g_emoji_mode_triggered ||
+           g_kaomoji_mode_triggered || g_symbol_mode_triggered || g_jianpin_mode_triggered || g_y_mode_triggered ||
+           g_r_mode_triggered;
 }
 
 // 字母键写进 raw 的那个字母：键产生了字母就照收（保留大小写），否则取键位本身的小写字母。
@@ -69,8 +72,6 @@ bool IsJapaneseInputMode()
                                             raw.data(), raw.size());
 }
 
-// macOS：参考实现这里还给 F6–F9 换写法键用，那组键没有移植；假名直输与按假名编辑只用 F6（平假名），
-// 所以没有搬 F8 的半角片假名（LCMapStringW）分支。
 std::wstring JapaneseScriptText(std::string_view raw, UINT key)
 {
     std::wstring text;
@@ -95,24 +96,50 @@ std::wstring JapaneseScriptText(std::string_view raw, UINT key)
         text.append(pending.begin(), pending.end());
         raw.remove_prefix(static_cast<size_t>(segment.data() - raw.data()) + segment.size());
     }
+    if (key == VK_F8 && !text.empty())
+    {
+        // macOS：参考实现用 LCMapStringW(LCMAP_HALFWIDTH)，这里用等价的 CFStringTransform。
+        const std::string utf8 = wstring_to_string(text);
+        CFMutableStringRef half = CFStringCreateMutable(kCFAllocatorDefault, 0);
+        CFStringAppendCString(half, utf8.c_str(), kCFStringEncodingUTF8);
+        const bool converted = CFStringTransform(half, nullptr, kCFStringTransformFullwidthHalfwidth, false);
+        std::string buffer(static_cast<size_t>(CFStringGetMaximumSizeForEncoding(CFStringGetLength(half),
+                                                                                 kCFStringEncodingUTF8)) + 1, '\0');
+        const bool copied = converted && CFStringGetCString(half, buffer.data(), static_cast<CFIndex>(buffer.size()),
+                                                            kCFStringEncodingUTF8);
+        CFRelease(half);
+        if (copied)
+            return string_to_wstring(buffer.c_str());
+    }
     return text;
 }
 
-// 日语模式下 '-' 不翻页，而是长音符（ー）的输入键。空编码时也要起头组合，
+bool g_route_japanese_candidate_key = false;
+
+bool JapaneseKeyTurnsPage(UINT keycode)
+{
+    return FanyImeTemporaryJapanese::CandidateKeyTurnsPage(
+        g_route_japanese_candidate_key, GetConfiguredPagingMinusEqualEnabled(), keycode, Global::Wch,
+        Global::candidate_ui.page_index, GetConfiguredPagingBracketsEnabled());
+}
+
+// 日语模式下第一页的 '-' 不翻页，而是长音符（ー）的输入键。空编码时也要起头组合，
 // 候选框第一项是长音符 ー、第二项是普通连字符 '-'（见日语候选提供者）。
 bool IsJapaneseLongVowelKey(UINT keycode, WCHAR wch)
 {
-    return FanyImeIpc::ResolveJapaneseKeyRoute(IsJapaneseInputMode(), keycode, wch, Global::ModifiersDown,
+    return !JapaneseKeyTurnsPage(keycode) &&
+           FanyImeIpc::ResolveJapaneseKeyRoute(IsJapaneseInputMode(), keycode, wch, Global::ModifiersDown,
                                                g_inputSession != nullptr)
-        .long_vowel;
+               .long_vowel;
 }
 
-// 日语模式下 '-' '=' 一律不当翻页键用。
+// 未协商的客户端仍按旧规则处理。
 bool IsJapaneseDisabledPagingKey(UINT keycode)
 {
-    return FanyImeIpc::ResolveJapaneseKeyRoute(IsJapaneseInputMode(), keycode, Global::Wch, Global::ModifiersDown,
+    return !JapaneseKeyTurnsPage(keycode) &&
+           FanyImeIpc::ResolveJapaneseKeyRoute(IsJapaneseInputMode(), keycode, Global::Wch, Global::ModifiersDown,
                                                g_inputSession != nullptr)
-        .suppress_paging;
+               .suppress_paging;
 }
 
 bool IsCommitWithHighlightedCandidatePunctuationInCandidateMode(UINT keycode, WCHAR wch)
@@ -177,7 +204,8 @@ bool IsCommitWithHighlightedCandidatePunctuationInCandidateMode(UINT keycode, WC
 bool IsManualPinyinSeparatorKey(UINT keycode, WCHAR wch)
 {
     return keycode == VK_OEM_7 && wch == L'\'' && g_inputSession != nullptr &&
-           g_inputSession->current_scheme_type() != SchemeType::Wubi && !g_inputSession->get_pinyin_sequence().empty();
+           g_inputSession->current_scheme_type() != SchemeType::Wubi &&
+           (!g_inputSession->get_pinyin_sequence().empty() || g_r_mode_triggered);
 }
 
 bool IsMicrosoftShuangpinIngKeyAt(UINT keycode, WCHAR wch, const std::string &raw_input, size_t caret)
@@ -389,7 +417,7 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
     auto &composition = GlobalIme::composition;
     // The R prefix makes display raw differ from engine raw even at a valid body-start caret.
     composition.caret_position = FanyImeIpc::ResolveCompositionCaret(
-        composition.caret_position, composition.raw_input_with_cases, raw, g_r_mode_triggered && IsJapaneseInputMode());
+        composition.caret_position, composition.raw_input_with_cases, raw, g_r_mode_triggered);
     composition.caret_position = (std::min)(composition.caret_position, raw.size());
 
     // R2/R10：光标前缀重算总门控（与 Ctrl+Backspace / Ctrl+方向同一谓词族）。未协商、
@@ -446,6 +474,14 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
         {
             ++composition.caret_position;
         }
+        resegment_by_caret();
+        return true;
+    }
+
+    // Home / End: TSF moves its own caret to the same edge, as it does for plain Left / Right.
+    if (keycode == VK_HOME || keycode == VK_END)
+    {
+        composition.caret_position = keycode == VK_HOME ? 0 : raw.size();
         resegment_by_caret();
         return true;
     }
@@ -532,7 +568,7 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
         if (!composition_restored &&
             FanyImeIpc::ShouldRetreatCreatingWordSelection(
                 composition.creating_word.active, false, client_supports_restore, raw.size(),
-                composition.selection_history.size(), composition.last_selection_raw_edited()))
+                composition.selection_history.size(), composition.last_selection_raw_edited() && !IsJapaneseInputMode()))
         {
             // This Backspace must not also delete the character: the retraction
             // removes the segment and restores its raw spelling instead. The
@@ -540,6 +576,8 @@ bool ApplyCompositionEditKey(UINT keycode, WCHAR wch, UINT modifiers_down, bool 
             // the restored-caret prefix are applied exactly once by the tail
             // below, so nothing here may rebuild them; a helper that did cost
             // a second full candidate query on every retraction.
+            // The visible R marker is not part of the engine spelling being restored.
+            composition.raw_input_with_cases = raw;
             composition_restored = composition.restore_last_selection();
             if (composition_restored)
             {
@@ -1079,40 +1117,49 @@ void HandleCreatingWordEscape(uint64_t client_id, uint64_t activation_epoch, uin
 // Switches g_inputSession to the active language's scheme. The outgoing session
 // is parked rather than dropped, so cycling back reuses it instead of building
 // a new engine (and reopening msime.db) while the client waits for the reply.
-void SwitchSessionForLanguageCycle()
+void SwitchSessionForLanguageSwitch()
 {
     const SchemeType wanted = GetConfiguredActiveInputScheme();
     if (g_inputSession && g_inputSession->current_scheme_type() == wanted)
         return;
     std::shared_ptr<IInputSession> next;
-    if (g_language_cycle_parked_session && g_language_cycle_parked_session->current_scheme_type() == wanted)
-        next = std::move(g_language_cycle_parked_session);
+    if (g_language_switch_parked_session && g_language_switch_parked_session->current_scheme_type() == wanted)
+        next = std::move(g_language_switch_parked_session);
     else
         next = CreateInputSessionFromConfig();
-    g_language_cycle_parked_session = std::move(g_inputSession);
+    g_language_switch_parked_session = std::move(g_inputSession);
     g_inputSession = std::move(next);
 }
 
-void HandleTrilingualCycleKey(uint64_t client_id, uint64_t activation_epoch, uint64_t request_id,
-                              bool requester_ime_enabled, bool requester_japanese, bool direct = false)
+void HandleLanguageSwitchKey(uint64_t client_id, uint64_t activation_epoch, uint64_t request_id,
+                             bool requester_ime_enabled, bool requester_japanese, bool direct = false)
 {
-    using FanyImeTrilingualInput::Mode;
-    // Cycle from the requester's own state. With ime_mode_scope=app the Server's
-    // global CN/EN mode can describe another host. When the switch was turned
-    // off while this request was queued, the active language is the configured
-    // one again and the request is answered as the binary toggle.
-    Mode destination =
-        FanyImeTrilingualInput::Destination(requester_ime_enabled, requester_japanese,
-                                            GetConfiguredTrilingualCycleEnabled(), GetActiveInputMode() == "japanese");
-
+    using FanyImeMultilingualInput::Mode;
+    // Switch from the requester's own state. With ime_mode_scope=app the
+    // Server's global CN/EN mode can describe another host.
+    Mode destination;
     if (direct)
     {
-        // Toggle from the requester's own language, like the cycle above: TSF
+        // Toggle from the requester's own language: TSF
         // projects the following keys from that state, not from the Server's.
         // A shortcut disabled while queued keeps the active language.
         const bool japanese =
             GetConfiguredJapaneseShortcutEnabled() ? !requester_japanese : GetActiveInputMode() == "japanese";
         destination = japanese ? Mode::Japanese : Mode::Chinese;
+    }
+    else if (ClientNegotiatedLanguageSwitchTarget(client_id))
+    {
+        destination = FanyImeMultilingualInput::DestinationForTarget(requester_ime_enabled, requester_japanese,
+                                                                     GetConfiguredLanguageSwitchTarget(),
+                                                                     GetActiveInputMode() == "japanese");
+    }
+    else
+    {
+        // Older clients have no configured-target capability; keep the
+        // default-language/English behavior for them.
+        destination = FanyImeMultilingualInput::DestinationForTarget(requester_ime_enabled, requester_japanese,
+                                                                     FanyImeMultilingualInput::Target::Follow,
+                                                                     GetActiveInputMode() == "japanese");
     }
     // Match the existing language toggle: retain an already selected word
     // prefix, then commit the remaining raw spelling without choosing or
@@ -1130,7 +1177,7 @@ void HandleTrilingualCycleKey(uint64_t client_id, uint64_t activation_epoch, uin
             native_mode_changed = SetActiveInputMode(wanted_mode, direct);
             if (!native_mode_changed)
             {
-                // The switch was turned off after Destination() read it. Never
+                // The target was turned off after it was read. Never
                 // claim a language the Server is not in.
                 destination = GetActiveInputMode() == "japanese" ? Mode::Japanese : Mode::Chinese;
             }
@@ -1138,7 +1185,7 @@ void HandleTrilingualCycleKey(uint64_t client_id, uint64_t activation_epoch, uin
     }
     SetEnglishInputMode(false);
     ClearState();
-    SwitchSessionForLanguageCycle();
+    SwitchSessionForLanguageSwitch();
 
     const bool next_ime_enabled = destination != Mode::English;
     g_authoritative_cn_mode = next_ime_enabled ? 1 : 0;
@@ -1155,8 +1202,8 @@ void HandleTrilingualCycleKey(uint64_t client_id, uint64_t activation_epoch, uin
     // The exact commit and destination share one correlated reply. TSF applies
     // them in one edit session before it drains the next key, so a fast Shift then
     // letter cannot be classified using the old language/compartment.
-    Global::MsgTypeToTsf = Global::DataFromServerMsgType::TrilingualCycle;
-    Global::candidate_ui.selected_text = FanyImeTrilingualInput::BuildPayload(destination, commit_text);
+    Global::MsgTypeToTsf = Global::DataFromServerMsgType::LanguageSwitchDestination;
+    Global::candidate_ui.selected_text = FanyImeMultilingualInput::BuildPayload(destination, commit_text);
     SendCurrentDataToClient(client_id, activation_epoch, request_id);
 }
 
@@ -1166,10 +1213,10 @@ void HandleTrilingualCycleKey(uint64_t client_id, uint64_t activation_epoch, uin
 // ordinary worker switches, Chinese <-> Japanese is a Server-side change only.
 void HandleToolbarLanguageToggle(bool from_ime_enabled)
 {
-    using FanyImeTrilingualInput::Mode;
+    using FanyImeMultilingualInput::Mode;
     const bool japanese = GetActiveInputMode() == "japanese";
-    const Mode destination = FanyImeTrilingualInput::Destination(from_ime_enabled, japanese,
-                                                                 GetConfiguredTrilingualCycleEnabled(), japanese);
+    const Mode destination = FanyImeMultilingualInput::DestinationForTarget(
+        from_ime_enabled, japanese, GetConfiguredLanguageSwitchTarget(), japanese);
     if (destination == Mode::English)
     {
         SendToTsfWorkerThreadViaNamedpipe(Global::DataFromServerMsgTypeToTsfWorkerThread::SwitchToEn, L"");
@@ -1182,7 +1229,7 @@ void HandleToolbarLanguageToggle(bool from_ime_enabled)
         SetEnglishInputMode(false);
         PostMessage(::global_hwnd, WM_HIDE_MAIN_WINDOW, 0, 0);
         ClearState();
-        SwitchSessionForLanguageCycle();
+        SwitchSessionForLanguageSwitch();
         PostMessage(::global_hwnd_ftb, UPDATE_FTB_INPUT_MODE, wanted_mode == "japanese" ? 1 : 0, 0);
         // Every client, the focused one included: no key reply carries this change.
         BroadcastConfiguredInputModeState();
@@ -1265,6 +1312,42 @@ static void HandleJapaneseKanaEdit(uint64_t client_id, uint64_t activation_epoch
     PublishRestoredCompositionCandidates(client_id, activation_epoch);
 }
 
+void StartJapaneseBracketCandidateComposition(const std::string &raw, uint64_t client_id, uint64_t activation_epoch,
+                                              uint64_t request_id)
+{
+    ClearSpecialModeTriggers();
+    g_japanese_bracket_triggered = true;
+    g_japanese_bracket_key = raw.front();
+    if (g_inputSession)
+    {
+        // The Roman scheme strips punctuation from a raw spelling. Keep an
+        // allowed one-character sentinel in the engine for page identity and
+        // candidate expansion, while the TSF payload and composition state
+        // still describe the real bracket the user pressed.
+        g_inputSession->set_pinyin_sequence("q");
+        g_inputSession->set_pinyin_sequence_with_cases("q");
+        g_inputSession->set_caret(std::nullopt);
+        g_inputSession->recompute_candidates();
+    }
+    auto &composition = GlobalIme::composition;
+    composition.clear_creating_word();
+    composition.selection_history.clear();
+    composition.restored_selection_highlight = {};
+    composition.japanese_romaji = true;
+    composition.japanese_kana = false;
+    composition.temporary_japanese = false;
+    composition.segmented_pinyin = raw;
+    composition.raw_input_with_cases = raw;
+    composition.caret_position = raw.size();
+    // Keep the same payload shape as a Roman Japanese key: the DLL derives its
+    // local preedit from the buffer, and the Server owns the candidate page.
+    Global::candidate_ui.selected_text =
+        string_to_wstring(raw) + L'\t' + string_to_wstring(composition.creating_word.prefix_text) + L'\t';
+    Global::MsgTypeToTsf = Global::DataFromServerMsgType::CompositionRestored;
+    SendCurrentDataToClient(client_id, activation_epoch, request_id);
+    PublishRestoredCompositionCandidates(client_id, activation_epoch);
+}
+
 /**
  * @brief
  *
@@ -1273,6 +1356,16 @@ static void HandleJapaneseKanaEdit(uint64_t client_id, uint64_t activation_epoch
  */
 namespace
 {
+// 前端报来的是光标所在行的左下角（逻辑点，不乘缩放），补上估算的行高，弹窗翻到上方时不会盖住这一行。
+std::optional<RECT> DrDictLookupCaret()
+{
+    if (Global::Point[1] == Global::INVALID_Y)
+        return std::nullopt;
+    const DrDictLookup::CaretRect line = DrDictLookup::CaretRectFromAnchor(Global::Point[0], Global::Point[1], 1.0);
+    return RECT{static_cast<LONG>(line.left), static_cast<LONG>(line.top), static_cast<LONG>(line.right),
+                static_cast<LONG>(line.bottom)};
+}
+
 void DrDictLookupCandidateAndClear(uint64_t client_id, uint64_t activation_epoch, uint64_t request_id)
 {
     Global::MsgTypeToTsf = Global::DataFromServerMsgType::NavigationIgnored;
@@ -1289,10 +1382,7 @@ void DrDictLookupCandidateAndClear(uint64_t client_id, uint64_t activation_epoch
     bool posted = false;
     if (!word.empty())
     {
-        std::optional<RECT> caret;
-        if (Global::Point[1] != Global::INVALID_Y)
-            caret = RECT{Global::Point[0], Global::Point[1], Global::Point[0] + 1, Global::Point[1]};
-        DrDictLookup::LookupFromKeyboard(word, caret);
+        DrDictLookup::LookupFromKeyboard(word, DrDictLookupCaret());
         posted = true;
     }
     if (!posted)
@@ -1327,7 +1417,7 @@ void DrDictLookupPreeditAndClear(uint64_t client_id, uint64_t activation_epoch, 
         SendCurrentDataToClient(client_id, activation_epoch, request_id);
         return;
     }
-    DrDictLookup::LookupFromKeyboard(std::move(word), std::nullopt);
+    DrDictLookup::LookupFromKeyboard(std::move(word), DrDictLookupCaret());
     ClearState();
     if (ClientNegotiatedCompositionRestore(client_id))
     {
@@ -1367,6 +1457,9 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
                                           ? FanyNamedPipe::TemporaryJapanesePolicy()
                                           : FanyImeTemporaryJapanese::Policy{0};
 
+    if (ClientNegotiatedReverseTemporaryInput(client_id))
+        g_key_temporary_japanese_policy |= FanyImeTemporaryJapanese::Reverse;
+
     const bool jis_request = (Global::ModifiersDown & FanyImePipeFlags::JapaneseKanaKey) != 0 &&
                              ClientNegotiatedJapaneseKanaLayout(client_id);
     const bool unit_request = (Global::ModifiersDown & FanyImePipeFlags::JapaneseUnitEditKey) != 0 &&
@@ -1375,7 +1468,25 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     GlobalIme::composition.japanese_kana = (g_key_temporary_japanese_policy & FanyImeTemporaryJapanese::JisKana) &&
                                            ClientNegotiatedJapaneseKanaLayout(client_id);
     const auto &previous_raw = GlobalIme::composition.raw_input_with_cases;
-
+    if (Global::Keycode != VK_OEM_MINUS && Global::Keycode != VK_OEM_PLUS && !IsCandidateNavigationKey(Global::Keycode))
+        GlobalIme::composition.japanese_minus_guard = false;
+    g_route_japanese_candidate_key = FanyImeTemporaryJapanese::RouteCandidateKey(
+        ClientNegotiatedJapaneseCandidateKeys(client_id), GetActiveInputMode() == "japanese",
+        g_key_temporary_japanese_policy, previous_raw.data(), previous_raw.size(), Global::Keycode, Global::Wch,
+        Global::ModifiersDown);
+    const bool standalone_mark =
+        ((Global::ModifiersDown & FanyImePipeFlags::JapaneseMarkRequest) != 0 ||
+         (jis_request && japanese::JisMark(Global::Wch))) &&
+        FanyImeTemporaryJapanese::RouteStandaloneMark(
+            GetActiveInputMode() == "japanese", g_key_temporary_japanese_policy, previous_raw.data(),
+            previous_raw.size(), Global::Keycode, Global::Wch, Global::ModifiersDown);
+    Global::ModifiersDown &= ~FanyImePipeFlags::JapaneseMarkRequest;
+    // The requester's punctuation compartment (bit 0 of its StatusSnapshot). With
+    // Chinese punctuation off, Japanese marks stay ASCII as in Chinese mode.
+    // Character width is applied by the TSF when it commits the text, after the
+    // Japanese-specific marks above have already resolved to their fixed glyphs.
+    const int requester_status = RecallClientStatusSnapshot(client_id);
+    const bool ascii_punctuation = requester_status >= 0 && (requester_status & 1) == 0;
     const bool sensitive_field = (Global::ModifiersDown & FanyImePipeFlags::SensitiveField) != 0;
     Global::ModifiersDown &= ~FanyImePipeFlags::SensitiveField;
     NoteAiContextKeySource(client_id, activation_epoch, sensitive_field);
@@ -1397,23 +1508,24 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         return;
     }
 
-    // Only the explicit request bit cycles: a plain VK_SHIFT is still the binary
-    // toggle, which the client also uses when it decides not to cycle.
-    const UINT cycle_request = Global::ModifiersDown & FanyImeTrilingualInput::CycleRequestMask;
-    Global::ModifiersDown &= ~FanyImeTrilingualInput::CycleRequestMask;
-    if (cycle_request && FanyImeProtocol::IsJapaneseModeShortcut(Global::Keycode, Global::ModifiersDown) &&
+    // Only the explicit request bit carries a target destination: a plain
+    // VK_SHIFT is still the legacy binary toggle.
+    const UINT language_switch_request = Global::ModifiersDown & FanyImeMultilingualInput::LanguageSwitchRequestMask;
+    Global::ModifiersDown &= ~FanyImeMultilingualInput::LanguageSwitchRequestMask;
+    if (language_switch_request && FanyImeProtocol::IsJapaneseModeShortcut(Global::Keycode, Global::ModifiersDown) &&
         ClientNegotiatedJapaneseModeShortcut(client_id))
     {
-        HandleTrilingualCycleKey(client_id, activation_epoch, request_id, true,
-                                 FanyImeTrilingualInput::CycleRequestJapanese(cycle_request), true);
+        HandleLanguageSwitchKey(client_id, activation_epoch, request_id, true,
+                                FanyImeMultilingualInput::LanguageSwitchRequestJapanese(language_switch_request), true);
         return;
     }
-    if (FanyImeTrilingualInput::IsCycleRequest(Global::Keycode, Global::ModifiersDown | cycle_request) &&
-        ClientNegotiatedTrilingualCycle(client_id))
+    if (FanyImeMultilingualInput::IsLanguageSwitchRequest(Global::Keycode,
+                                                          Global::ModifiersDown | language_switch_request) &&
+        ClientNegotiatedLanguageSwitchRequest(client_id))
     {
-        HandleTrilingualCycleKey(client_id, activation_epoch, request_id,
-                                 FanyImeTrilingualInput::CycleRequestImeEnabled(cycle_request),
-                                 FanyImeTrilingualInput::CycleRequestJapanese(cycle_request));
+        HandleLanguageSwitchKey(client_id, activation_epoch, request_id,
+                                FanyImeMultilingualInput::LanguageSwitchRequestImeEnabled(language_switch_request),
+                                FanyImeMultilingualInput::LanguageSwitchRequestJapanese(language_switch_request));
         return;
     }
 
@@ -1509,6 +1621,138 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         HandleJapaneseKanaEdit(client_id, activation_epoch, request_id, jis_request);
         return;
     }
+    if (FanyImeTemporaryJapanese::IsScriptKey(Global::Keycode) && ClientNegotiatedJapaneseScriptKeys(client_id))
+    {
+        Global::MsgTypeToTsf = Global::DataFromServerMsgType::OutofRange;
+        const auto &display = GlobalIme::composition.raw_input_with_cases;
+        if (!g_english_input_mode && g_inputSession &&
+            FanyImeTemporaryJapanese::RouteScriptKey(true, GetActiveInputMode() == "japanese",
+                                                     g_key_temporary_japanese_policy, display.data(), display.size(),
+                                                     Global::Keycode, Global::ModifiersDown))
+        {
+            const auto suffix = JapaneseScriptText(g_inputSession->get_pinyin_sequence_with_cases(), Global::Keycode);
+            if (!suffix.empty())
+            {
+                Global::candidate_ui.selected_text =
+                    string_to_wstring(GlobalIme::composition.creating_word.prefix_text) + suffix;
+                Global::MsgTypeToTsf = Global::DataFromServerMsgType::CommitExactText;
+            }
+        }
+        SendCurrentDataToClient(client_id, activation_epoch, request_id);
+        return;
+    }
+    if (standalone_mark)
+    {
+        if (previous_raw.empty() && !GlobalIme::composition.creating_word.active &&
+            GetConfiguredJapaneseSchema() == "romaji" &&
+            FanyImeJapaneseBrackets::ShouldStartCandidates(GetConfiguredJapaneseBracketCandidates(),
+                                                           ClientNegotiatedJapaneseBracketCandidates(client_id),
+                                                           ascii_punctuation, Global::Wch))
+        {
+            StartJapaneseBracketCandidateComposition(std::string(1, static_cast<char>(Global::Wch)), client_id,
+                                                     activation_epoch, request_id);
+            return;
+        }
+        Global::candidate_ui.selected_text.assign(
+            1, ascii_punctuation ? Global::Wch : FanyImeTemporaryJapanese::JapaneseMark(Global::Wch));
+        Global::MsgTypeToTsf = Global::DataFromServerMsgType::CommitExactText;
+        SendCurrentDataToClient(client_id, activation_epoch, request_id);
+        return;
+    }
+    // Navigation, including PageDown/Tab, can overtake the host's ShowCandidate
+    // notification. Resolve this key against the page for the current spelling.
+    if (g_route_japanese_candidate_key || (IsJapaneseInputMode() && IsCandidateNavigationKey(Global::Keycode) &&
+                                           g_inputSession && !g_inputSession->get_pinyin_sequence().empty()))
+    {
+        const bool ready = EnsureCandidatePageForComposition(client_id, activation_epoch);
+        if (ready && g_route_japanese_candidate_key && GetConfiguredPagingMinusEqualEnabled() &&
+            Global::Keycode == VK_OEM_MINUS && Global::Wch == L'-' && Global::candidate_ui.page_index == 0 &&
+            GlobalIme::composition.japanese_minus_guard)
+        {
+            GlobalIme::composition.japanese_minus_guard = false;
+            Global::MsgTypeToTsf = Global::DataFromServerMsgType::NavigationIgnored;
+            SendCurrentDataToClient(client_id, activation_epoch, request_id);
+            return;
+        }
+        WCHAR punctuation = FanyImeTemporaryJapanese::CandidatePunctuation(Global::Keycode, Global::Wch);
+        // ASCII punctuation keeps the typed character, as in Chinese mode.
+        if (punctuation && ascii_punctuation && Global::Wch >= 0x21 && Global::Wch <= 0x7e)
+            punctuation = Global::Wch;
+        if (g_route_japanese_candidate_key && punctuation && !JapaneseKeyTurnsPage(Global::Keycode) &&
+            !FanyImeIpc::JapaneseCommaPeriodTurnsPage(g_route_japanese_candidate_key, JapaneseCommaPeriodPagingActive(),
+                                                      Global::Keycode))
+        {
+            auto &ui = Global::candidate_ui;
+            // Like Chinese punctuation, commit the highlighted candidate, not the first one.
+            const int highlighted =
+                ui.selected_index_in_page >= 0 && static_cast<size_t>(ui.selected_index_in_page) < ui.page_words.size()
+                    ? ui.selected_index_in_page
+                    : 0;
+            const auto candidate = FanyImeIpc::HighlightedCandidateText(ui.page_words, highlighted);
+            Global::MsgTypeToTsf = Global::DataFromServerMsgType::OutofRange;
+            if (g_inputSession)
+            {
+                // Preserve unfinished keys when a separator or incomplete spelling has no candidate.
+                const auto &raw = g_inputSession->get_pinyin_sequence_with_cases();
+                std::wstring body = ready ? candidate : std::wstring{};
+                WordItem selected;
+                if (body.empty())
+                    body = JapaneseScriptText(raw, VK_F6);
+                else if (ResolveCandidateItem(highlighted + 1, selected) && !selected.pinyin.empty() &&
+                         selected.pinyin.size() < raw.size() &&
+                         raw.compare(0, selected.pinyin.size(), selected.pinyin) == 0)
+                    body += JapaneseScriptText(std::string_view(raw).substr(selected.pinyin.size()), VK_F6);
+                Global::MsgTypeToTsf = Global::DataFromServerMsgType::CommitExactText;
+                ui.selected_text = body + punctuation;
+            }
+            SendCurrentDataToClient(client_id, activation_epoch, request_id);
+            return;
+        }
+    }
+
+    // Set when this letter pushed the highlighted bracket out: the rest of the function then handles the letter
+    // as the first key of a new composition, and the candidate window has to be asked for again at the end.
+    bool letter_committed_bracket = false;
+    if (IsJapaneseBracketCompositionActive(previous_raw))
+    {
+        const bool letter_key = Global::Keycode >= 'A' && Global::Keycode <= 'Z';
+        const bool continuesBracketList = Global::Keycode == VK_ESCAPE || Global::Keycode == VK_BACK ||
+                                          Global::Keycode == VK_DELETE || IsSelectionKey(Global::Keycode) ||
+                                          IsPagingKey(Global::Keycode) || IsCandidateNavigationKey(Global::Keycode);
+        if (!continuesBracketList)
+        {
+            std::wstring bracket;
+            if (letter_key)
+            {
+                ScopedKeyStage commit_bracket{client_id, activation_epoch, request_id, L"handle-selection"};
+                EnsureCandidatePageForComposition(client_id, activation_epoch);
+                ProcessSelectionKey(VK_SPACE, client_id, activation_epoch, /*forced_index_in_page=*/-1,
+                                    /*count_first_word=*/false);
+                commit_bracket.Stop();
+                if (Global::MsgTypeToTsf == Global::DataFromServerMsgType::Normal)
+                    bracket = Global::candidate_ui.selected_text;
+            }
+            // Every other key drops the one-key list. A letter continues below exactly like one typed with no
+            // composition, so mode prefixes such as the temporary-pinyin R are recognized as usual.
+            ClearState();
+            Global::MsgTypeToTsf = Global::DataFromServerMsgType::Normal;
+            Global::candidate_ui.selected_text.clear();
+            if (!bracket.empty())
+            {
+                // The letter's own reply is not read in every preedit style, so the bracket travels on the worker
+                // pipe. TSF trims the one bracket from its buffer and keeps the letters typed after it.
+                ScopedKeyStage push_bracket_commit{client_id, activation_epoch, request_id, L"handle-worker-push"};
+                if (SendToTsfWorkerThreadClientViaNamedpipe(
+                        client_id, activation_epoch,
+                        Global::DataFromServerMsgTypeToTsfWorkerThread::CommitCandidateAndContinue, L"1\t" + bracket))
+                {
+                    NoteTopCommitPushed(client_id, activation_epoch);
+                    letter_committed_bracket = true;
+                }
+                push_bracket_commit.Stop();
+            }
+        }
+    }
 
     if (g_r_mode_triggered && !GlobalIme::composition.raw_input_with_cases.empty() &&
         GlobalIme::composition.raw_input_with_cases.front() == 'R' && GlobalIme::composition.caret_position > 0)
@@ -1531,9 +1775,57 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         g_inputSession ? std::optional<SchemeType>(g_inputSession->current_scheme_type()) : std::nullopt;
     const bool chinese_scheme = scheme == SchemeType::Quanpin || scheme == SchemeType::Shuangpin;
     const bool shuangpin_scheme = scheme == SchemeType::Shuangpin;
-    // T 模式对五笔同样开放，但五笔不能并进 chinese_scheme：那个变量还给 K/U/E/M/S/J/Y/R 触发与
+    // T 模式对五笔同样开放，但五笔不能并进 chinese_scheme：那个变量还给 U/E/M/S/J/Y/R 触发与
     // ShouldLearnEnteredEnglishWord 用，并进去会让五笔连带打开其它本地模式（R7）。
     const bool date_time_scheme = chinese_scheme || scheme == SchemeType::Wubi;
+    // V 模式（V + 数字 / 算式）：候选是现算的，不进词库也不调频，顺序固定。字母选词，a 是第一个；
+    // ￥ 把当前数字或算式上屏成金额；回车（含小键盘回车）上屏第一个候选，也就是算式结果。
+    // 这段必须排在回车提交原文和「上屏高亮候选 + 标点」之前，否则 V1+2 回车上屏的是原文、￥ 被当标点。
+    if (!g_english_input_mode && IsVModeCompositionActive(input_before_key))
+    {
+        const bool command_modifier_down = (Global::ModifiersDown & 0b00000110u) != 0;
+        // 输入不完整 / 算式算不了时列表里只有兜底的原样上屏那条，它不是候选，别让字母和回车选中它。
+        const bool has_v_mode_candidates = !Global::candidate_ui.items.empty() &&
+                                           Global::candidate_ui.items.front().source == CandidateSource::Generated;
+        const WCHAR selection_char =
+            FanyImeVModeInput::IsSelectionLetter(Global::Wch) ? Global::Wch : static_cast<WCHAR>(Global::Keycode);
+        const int selection_index =
+            has_v_mode_candidates && !command_modifier_down && FanyImeVModeInput::IsSelectionLetter(selection_char)
+                ? FanyImeVModeInput::SelectionIndex(selection_char)
+                : -1;
+        if (selection_index >= 0 && static_cast<std::size_t>(selection_index) < Global::candidate_ui.items.size())
+        {
+            ScopedKeyStage select_v_mode{client_id, activation_epoch, request_id, L"handle-selection"};
+            ProcessSelectionKey(static_cast<UINT>(selection_char), client_id, activation_epoch, selection_index);
+            select_v_mode.Stop();
+            SendCurrentDataToClient(client_id, activation_epoch, request_id);
+            return;
+        }
+        // 中文标点下 Shift+4 打的是 '$'，PunctuationTable 把它映射成 ￥；直接按出全角 ￥ / 半角 ¥ 的键盘也认。
+        // TSF 那边两条都走「上屏高亮候选 + 标点」，等的是这里的 CommitExactText。
+        const unsigned int wch_code = static_cast<unsigned int>(Global::Wch);
+        const bool currency_key =
+            wch_code == static_cast<unsigned int>(L'$') || FanyImeVModeInput::IsCurrencySymbol(wch_code);
+        if (!command_modifier_down && currency_key)
+        {
+            const std::string money = metasequoia::local_modes::v_mode_money_text(input_before_key.substr(1));
+            if (!money.empty())
+            {
+                Global::candidate_ui.selected_text = string_to_wstring(money);
+                Global::MsgTypeToTsf = Global::DataFromServerMsgType::CommitExactText;
+                SendCurrentDataToClient(client_id, activation_epoch, request_id);
+                return;
+            }
+        }
+        if (!command_modifier_down && Global::Keycode == VK_RETURN && has_v_mode_candidates)
+        {
+            ScopedKeyStage select_v_mode_result{client_id, activation_epoch, request_id, L"handle-selection"};
+            ProcessSelectionKey(Global::Keycode, client_id, activation_epoch, 0);
+            select_v_mode_result.Stop();
+            SendCurrentDataToClient(client_id, activation_epoch, request_id);
+            return;
+        }
+    }
     const bool pinyin_commit =
         FanyImeIpc::IsPinyinCommitKey(Global::Keycode, Global::ModifiersDown) && !input_before_key.empty();
     const bool convert_shuangpin = pinyin_commit && g_inputSession->current_scheme_type() == SchemeType::Shuangpin &&
@@ -1561,9 +1853,6 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         SendCurrentDataToClient(client_id, activation_epoch, request_id);
         return;
     }
-    if (chinese_scheme && !g_english_input_mode && GetConfiguredQuickPhraseEnabled() && input_before_key.empty() &&
-        Global::Keycode == 'K' && Global::Wch == L'K' && shift_only)
-        g_quick_phrase_triggered = true;
     if (chinese_scheme && !g_english_input_mode && GetConfiguredRadicalModeEnabled() && input_before_key.empty() &&
         Global::Keycode == 'U' && Global::Wch == L'U' && shift_only)
         g_radical_mode_triggered = true;
@@ -1586,13 +1875,15 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     if (chinese_scheme && !g_english_input_mode && GetConfiguredYModeEnabled() && input_before_key.empty() &&
         Global::Keycode == 'Y' && Global::Wch == L'Y' && shift_only)
         g_y_mode_triggered = true;
-    const bool r_mode_trigger_key = chinese_scheme && !g_english_input_mode && GetConfiguredRModeEnabled() &&
-                                    input_before_key.empty() && Global::Keycode == 'R' && Global::Wch == L'R' &&
-                                    shift_only;
+    const bool reverse_r =
+        scheme == SchemeType::JapaneseRomaji && (g_key_temporary_japanese_policy & FanyImeTemporaryJapanese::Reverse);
+    const bool r_mode_trigger_key = (chinese_scheme || reverse_r) && !g_r_mode_triggered && !g_english_input_mode &&
+                                    GetConfiguredRModeEnabled() && input_before_key.empty() && Global::Keycode == 'R' &&
+                                    Global::Wch == L'R' && shift_only;
     if (r_mode_trigger_key)
     {
         g_r_mode_original_session = g_inputSession;
-        g_inputSession = CreateTemporaryJapaneseInputSession();
+        g_inputSession = CreateTemporaryInputSession(reverse_r ? SchemeType::Quanpin : SchemeType::JapaneseRomaji);
         g_r_mode_triggered = true;
     }
 
@@ -1643,25 +1934,25 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     const bool is_v_mode_input_key = IsVModeInputKey(Global::Wch, input_before_key);
     // V 模式里数字键用来输入，Shift+数字选词。Shift+1 出的是 !，不排除就会被当成「上屏高亮候选
     // + 标点」；Shift+8/9/0 出 * ( ) 是编码键，上一行已经收下。
-    const bool is_v_mode_shift_digit_selection = !is_v_mode_input_key && shift_only && Global::Keycode >= '1' &&
-                                                 Global::Keycode <= '9' && IsVModeCompositionActive(input_before_key);
     // 日语模式下 '-' 是长音符输入键，既不翻页也不做词转字。
     const bool is_japanese_long_vowel = IsJapaneseLongVowelKey(Global::Keycode, Global::Wch);
     const int word_character_direction = FanyImeIpc::WordToCharacterDirection(
         Global::Keycode, Global::Wch, Global::ModifiersDown,
-        GetConfiguredWordToCharacterEnabled() && !is_v_mode_input_key,
+        GetConfiguredWordToCharacterEnabled() && !is_v_mode_input_key && !JapaneseKeyTurnsPage(Global::Keycode),
         GetConfiguredWordToCharacterKeys() == "minus_equal", is_japanese_long_vowel);
     const bool is_commit_with_highlighted_candidate_punctuation =
         word_character_direction != 0 ||
         (!is_manual_pinyin_separator && !is_microsoft_shuangpin_ing_key && !is_mid_sentence_helpcode_marker &&
          !is_direct_helpcode_slash && !is_direct_helpcode_end_trigger && !is_date_time_input_key &&
-         !is_v_mode_input_key && !is_v_mode_shift_digit_selection &&
+         !is_v_mode_input_key &&
          IsCommitWithHighlightedCandidatePunctuationInCandidateMode(Global::Keycode, Global::Wch));
     const bool is_selection_key = IsSelectionKey(Global::Keycode);
     // 移高亮的左右键不碰组合，交给下面的候选导航分支。
-    const bool is_composition_edit_key =
+    const bool is_caret_move_key =
         ((Global::Keycode == VK_LEFT || Global::Keycode == VK_RIGHT) && !arrow_moves_selection) ||
-        Global::Keycode == VK_BACK || Global::Keycode == VK_DELETE ||
+        Global::Keycode == VK_HOME || Global::Keycode == VK_END;
+    const bool is_composition_edit_key =
+        is_caret_move_key || Global::Keycode == VK_BACK || Global::Keycode == VK_DELETE ||
         (Global::Keycode >= 'A' && Global::Keycode <= 'Z') || is_manual_pinyin_separator ||
         is_microsoft_shuangpin_ing_key || is_mid_sentence_helpcode_marker || is_direct_helpcode_slash ||
         is_direct_helpcode_end_trigger || is_japanese_long_vowel || is_date_time_input_key || is_v_mode_input_key;
@@ -1787,7 +2078,8 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     // Ctrl+方向）的键位与修饰键条件仍由各自的 chord 判定把守，这里放宽键位限制不影
     // 响它们。
     const bool client_supports_restore = is_composition_edit_key && ClientNegotiatedCompositionRestore(client_id);
-    const bool r_mode_prefix_backspace = g_r_mode_triggered && Global::Keycode == VK_BACK && input_before_key.empty();
+    const bool r_mode_prefix_backspace = g_r_mode_triggered && Global::Keycode == VK_BACK && input_before_key.empty() &&
+                                         GlobalIme::composition.selection_history.empty();
     if (r_mode_prefix_backspace)
     {
         ClearState();
@@ -1843,11 +2135,6 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     }
     if (!g_english_input_mode && IsDateTimeCompositionActive(GlobalIme::composition.raw_input_with_cases))
     {
-        GlobalIme::composition.segmented_pinyin = GlobalIme::composition.raw_input_with_cases;
-    }
-    if (!g_english_input_mode && IsQuickPhraseCompositionActive(GlobalIme::composition.raw_input_with_cases))
-    {
-        // Keep preedit identical to the typed K-prefixed code.
         GlobalIme::composition.segmented_pinyin = GlobalIme::composition.raw_input_with_cases;
     }
     if (!g_english_input_mode && IsEmojiCompositionActive(GlobalIme::composition.raw_input_with_cases))
@@ -2051,8 +2338,8 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
     //
     // The client deferred its edit. Even when the spelling is incomplete or paging failed,
     // return the ordinary edit through the same buffer restoration protocol.
-    if (g_key_paging_helpcode_request && client_supports_restore && !false &&
-        (letter_key || Global::Keycode == VK_BACK))
+    if ((g_key_paging_helpcode_request && client_supports_restore && (letter_key || Global::Keycode == VK_BACK)) ||
+        (g_route_japanese_candidate_key && is_japanese_long_vowel && client_supports_restore))
     {
         Global::MsgTypeToTsf = Global::DataFromServerMsgType::CompositionRestored;
         Global::candidate_ui.selected_text =
@@ -2066,12 +2353,24 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
                                                is_manual_pinyin_separator, is_microsoft_shuangpin_ing_key,
                                                is_japanese_long_vowel, is_date_time_input_key || is_v_mode_input_key))
     {
-        if (GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Pinyin)
+        if (GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Pinyin ||
+            (GlobalSettings::getTsfPreeditStyle() == GlobalSettings::TsfPreeditStyle::Raw && g_r_mode_triggered &&
+             g_inputSession->current_scheme_type() == SchemeType::Quanpin))
         {
             std::wstring preedit = GetTsfPreedit();
             Global::MsgTypeToTsf = Global::DataFromServerMsgType::Preedit;
             Global::candidate_ui.selected_text = preedit;
             SendCurrentDataToClient(client_id, activation_epoch, request_id);
+        }
+        if (letter_committed_bracket)
+        {
+            // TSF ends the bracket's composition and hides the window; the new composition needs it back.
+            if (!false)
+            {
+                ScopedKeyStage prepare_next_letter{client_id, activation_epoch, request_id, L"handle-candidates"};
+                PrepareCandidateList(client_id, activation_epoch);
+            }
+            RequestShowCandidateWindow();
         }
     }
     else if (Global::Keycode == VK_BACK || Global::Keycode == VK_DELETE || composition_restored)
@@ -2136,7 +2435,7 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
         select_space_digit.Stop();
         SendCurrentDataToClient(client_id, activation_epoch, request_id);
     }
-    else if ((Global::Keycode == VK_LEFT || Global::Keycode == VK_RIGHT) && !arrow_moves_selection)
+    else if (is_caret_move_key)
     {
         {
             // R2/R4：前缀重算生效时光标移动会改变候选内容——前缀为空则收起候选窗，
@@ -2189,6 +2488,8 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
             ScopedKeyStage move_page_nav{client_id, activation_epoch, request_id, L"handle-candidates"};
             if (MoveCandidatePage(offset) != PageMoveResult::Unchanged)
             {
+                if (offset > 0 && g_route_japanese_candidate_key && Global::Keycode == VK_OEM_PLUS)
+                    GlobalIme::composition.japanese_minus_guard = true;
                 refresh = true;
             }
         };

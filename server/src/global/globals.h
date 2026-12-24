@@ -62,8 +62,10 @@ struct CreatingWordState
     bool all_first_spellings = true;
     // 第一段选中时的字形（"traditional" 或 "simplified"）；还没选过段时是空串。
     std::string first_segment_character_set;
+    // 已选各段选中时的字形都相同。变成 false 之后不再变回 true。
+    bool all_segments_same_character_set = true;
     // 前缀的输出文字（规则见 FanyImeIpc::ChosenTextForOutput）。工作线程在每段选中后写（ProcessSelectionKey），
-    // 撤回快照恢复时随整个结构一起回来。读方：工作线程上的造词中间态管道载荷、三语循环键与 TSF 行内预编辑
+    // 撤回快照恢复时随整个结构一起回来。读方：工作线程上的造词中间态管道载荷、语言切换键与 TSF 行内预编辑
     // （GetTsfPreedit），界面线程上的候选窗预编辑（GetPreedit）。界面线程不碰会话与转换器，所以算好存成字段。
     std::string prefix_text;
     bool active = false;
@@ -78,6 +80,7 @@ struct CreatingWordState
         output_text.clear();
         all_first_spellings = true;
         first_segment_character_set.clear();
+        all_segments_same_character_set = true;
         prefix_text.clear();
         active = false;
         all_segments_first = true;
@@ -125,6 +128,7 @@ struct CompositionState
     bool japanese_romaji = false;
     bool japanese_kana = false;
     bool temporary_japanese = false;
+    bool japanese_minus_guard = false;
     std::string segmented_pinyin;
     // 双拼会话的原串切分与转换后的全拼切分，给外观里「双拼显示全拼」两个开关用。只在
     // shuangpin_forms_source 仍等于 segmented_pinyin 时有效：特殊模式、英文模式等改写了
@@ -173,6 +177,7 @@ struct CompositionState
         japanese_romaji = false;
         japanese_kana = false;
         temporary_japanese = false;
+        japanese_minus_guard = false;
         segmented_pinyin.clear();
         shuangpin_raw_segmentation.clear();
         shuangpin_quanpin_segmentation.clear();
@@ -603,6 +608,8 @@ struct CandidatePageSnapshot
     // 当前页第一个候选的绝对下标；界面回报一页放得下几个时带回去，工作线程据此认页。
     int page_start = 0;
     int selected_index_in_page = 0;
+    // V 模式按字母选词，候选序号显示 a、b、c……
+    bool letter_labels = false;
     // page_count mirrors current_page_count() and page_item_count mirrors cur_page_item_cnt. Both are carried because
     // the height estimate prefers the derived count and only falls back to the rendered one.
     int page_count = 0;

@@ -1,49 +1,39 @@
 #include "ipc/input_key_policy.h"
-#include "engine/contracts/trilingual_input.h"
+#include "engine/contracts/multilingual_input.h"
 #include "tests/includes/test_framework.h"
 
-TEST_CASE(trilingual_shift_cycles_chinese_japanese_english_and_returns_to_chinese)
+TEST_CASE(language_switch_target_destinations)
 {
-    using FanyImeTrilingualInput::Mode;
-    using FanyImeTrilingualInput::Next;
-    REQUIRE(Next(true, false) == Mode::Japanese);
-    REQUIRE(Next(true, true) == Mode::English);
-    // English can retain either native-language scheme; both return to Chinese.
-    REQUIRE(Next(false, true) == Mode::Chinese);
-    REQUIRE(Next(false, false) == Mode::Chinese);
+    using FanyImeMultilingualInput::Mode;
+    using FanyImeMultilingualInput::Target;
+    REQUIRE(FanyImeMultilingualInput::DestinationForTarget(true, false, Target::Follow, false) == Mode::English);
+    REQUIRE(FanyImeMultilingualInput::DestinationForTarget(true, true, Target::Follow, false) == Mode::English);
+    REQUIRE(FanyImeMultilingualInput::DestinationForTarget(false, true, Target::Follow, false) == Mode::Chinese);
+    REQUIRE(FanyImeMultilingualInput::DestinationForTarget(false, false, Target::Follow, true) == Mode::Japanese);
+    REQUIRE(FanyImeMultilingualInput::DestinationForTarget(true, false, Target::ChineseJapanese, false) ==
+            Mode::Japanese);
+    REQUIRE(FanyImeMultilingualInput::DestinationForTarget(true, true, Target::ChineseJapanese, false) ==
+            Mode::Chinese);
+    REQUIRE(FanyImeMultilingualInput::DestinationForTarget(false, false, Target::ChineseJapanese, false) ==
+            Mode::Chinese);
 }
 
-TEST_CASE(trilingual_cycle_needs_an_explicit_request_not_a_plain_shift)
+TEST_CASE(language_switch_target_needs_an_explicit_request_not_a_plain_shift)
 {
-    using FanyImeTrilingualInput::EncodeCycleRequest;
-    using FanyImeTrilingualInput::IsCycleRequest;
+    using FanyImeMultilingualInput::EncodeLanguageSwitchRequest;
+    using FanyImeMultilingualInput::IsLanguageSwitchRequest;
     // The binary toggle (Win held, fallback, setting not yet delivered) still
-    // sends a plain VK_SHIFT; the Server must not turn it into a cycle.
-    REQUIRE(!IsCycleRequest(0x10, 0));
-    REQUIRE(!IsCycleRequest(0x10, 0x80000000u));
-    REQUIRE(IsCycleRequest(0x10, EncodeCycleRequest(true, false)));
-    REQUIRE(IsCycleRequest(0x10, EncodeCycleRequest(false, false) | 0x80000000u));
-    REQUIRE(!IsCycleRequest('A', EncodeCycleRequest(true, false)));
+    // sends a plain VK_SHIFT; the Server must not turn it into a target request.
+    REQUIRE(!IsLanguageSwitchRequest(0x10, 0));
+    REQUIRE(!IsLanguageSwitchRequest(0x10, FanyImeIpc::kModifierUiLess));
+    REQUIRE(IsLanguageSwitchRequest(0x10, EncodeLanguageSwitchRequest(true, false)));
+    REQUIRE(IsLanguageSwitchRequest(0x10, EncodeLanguageSwitchRequest(false, false) | FanyImeIpc::kModifierUiLess));
+    REQUIRE(!IsLanguageSwitchRequest('A', EncodeLanguageSwitchRequest(true, false)));
     for (unsigned modifiers = 1; modifiers < 8; ++modifiers)
     {
-        REQUIRE(!IsCycleRequest(0x10, EncodeCycleRequest(true, false) | modifiers));
-        REQUIRE(!IsCycleRequest(0x09, EncodeCycleRequest(true, false) | modifiers));
+        REQUIRE(!IsLanguageSwitchRequest(0x10, EncodeLanguageSwitchRequest(true, false) | modifiers));
+        REQUIRE(!IsLanguageSwitchRequest(0x09, EncodeLanguageSwitchRequest(true, false) | modifiers));
     }
-}
-
-TEST_CASE(trilingual_cycle_starts_from_the_requesting_client_state)
-{
-    using FanyImeTrilingualInput::Destination;
-    using FanyImeTrilingualInput::Mode;
-    // ime_mode_scope=app: one host is English while another is Chinese. The
-    // request's own state decides; the configured language does not.
-    REQUIRE(Destination(false, false, true, true) == Mode::Chinese);
-    REQUIRE(Destination(true, false, true, true) == Mode::Japanese);
-    REQUIRE(Destination(true, true, true, false) == Mode::English);
-    // Switch turned off while the request was queued: binary toggle reply.
-    REQUIRE(Destination(true, false, false, false) == Mode::English);
-    REQUIRE(Destination(false, true, false, false) == Mode::Chinese);
-    REQUIRE(Destination(false, false, false, true) == Mode::Japanese);
 }
 
 TEST_CASE(pinyin_commit_requires_shift_enter)
@@ -566,6 +556,34 @@ TEST_CASE(wubi_top_word_commit_follows_its_switch_and_guards_its_preconditions)
     REQUIRE(!ShouldCommitCompleteWubiCodeOnNextKey(false, false, true, true, true, true));
 }
 
+TEST_CASE(japanese_comma_period_paging_only_while_composing)
+{
+    using namespace FanyImeIpc;
+    REQUIRE(JapaneseCommaPeriodTurnsPage(true, true, 0xBC));
+    REQUIRE(JapaneseCommaPeriodTurnsPage(true, true, 0xBE));
+    REQUIRE(!JapaneseCommaPeriodTurnsPage(true, false, 0xBC));
+    REQUIRE(!JapaneseCommaPeriodTurnsPage(true, false, 0xBE));
+    // No active composition: the standalone mark branch commits 「、」「。」.
+    REQUIRE(!JapaneseCommaPeriodTurnsPage(false, true, 0xBC));
+    REQUIRE(!JapaneseCommaPeriodTurnsPage(false, true, 0xBE));
+    // Minus/equals keep their long-vowel priority and existing paging logic.
+    REQUIRE(!JapaneseCommaPeriodTurnsPage(true, true, 0xBD));
+    REQUIRE(!JapaneseCommaPeriodTurnsPage(true, true, 0xBB));
+    REQUIRE(!JapaneseCommaPeriodTurnsPage(true, true, 0xDB));
+    REQUIRE(!JapaneseCommaPeriodTurnsPage(true, true, 0xDD));
+}
+
+TEST_CASE(fullwidth_preference_updates_only_from_explicit_user_toggle)
+{
+    using FanyImeIpc::ShouldUpdateFullwidthPreference;
+    REQUIRE(ShouldUpdateFullwidthPreference(true, false, true));
+    REQUIRE(ShouldUpdateFullwidthPreference(true, true, false));
+    REQUIRE(!ShouldUpdateFullwidthPreference(true, true, true));
+    REQUIRE(!ShouldUpdateFullwidthPreference(true, false, false));
+    REQUIRE(!ShouldUpdateFullwidthPreference(false, false, true));
+    REQUIRE(!ShouldUpdateFullwidthPreference(false, true, false));
+}
+
 TEST_CASE(temporary_japanese_key_route_excludes_paging_and_word_conversion)
 {
     using namespace FanyImeIpc;
@@ -594,4 +612,23 @@ TEST_CASE(temporary_japanese_key_route_excludes_paging_and_word_conversion)
     REQUIRE_EQ(ResolveCompositionCaret(0, "Rko", "ko", false), std::size_t(2));
     REQUIRE_EQ(ResolveCompositionCaret(1, "Rko", "ko", true), std::size_t(1));
     REQUIRE_EQ(ResolveCompositionCaret(0, "R", "", true), std::size_t(0));
+}
+
+TEST_CASE(japanese_bracket_paging_takes_precedence_over_punctuation)
+{
+    using namespace FanyImeTemporaryJapanese;
+    // Brackets only turn pages when the bracket paging switch is on; otherwise
+    // they keep their Japanese punctuation meaning.
+    REQUIRE(CandidateKeyTurnsPage(true, false, 0xDB, L'[', 0, true));
+    REQUIRE(CandidateKeyTurnsPage(true, false, 0xDD, L']', 0, true));
+    REQUIRE(!CandidateKeyTurnsPage(true, false, 0xDB, L'[', 0, false));
+    REQUIRE(!CandidateKeyTurnsPage(true, false, 0xDD, L']', 0, false));
+    REQUIRE(!CandidateKeyTurnsPage(false, true, 0xDB, L'[', 0, true));
+    // Minus keeps the existing first-page long-vowel exception and equals keeps
+    // its minus/equal paging switch.
+    REQUIRE(!CandidateKeyTurnsPage(true, true, 0xBD, L'-', 0));
+    REQUIRE(CandidateKeyTurnsPage(true, true, 0xBD, L'-', 1));
+    REQUIRE(!CandidateKeyTurnsPage(true, false, 0xBD, L'-', 1));
+    REQUIRE(CandidateKeyTurnsPage(true, true, 0xBB, L'=', 0));
+    REQUIRE(!CandidateKeyTurnsPage(true, false, 0xBB, L'=', 0));
 }

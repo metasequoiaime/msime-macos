@@ -20,6 +20,7 @@
 #include "config/ime_config.h"
 #include "config/ime_config_internal.h"
 #include "config/paging_helpcode_groups.h"
+#include "engine/core/data_path.h"
 #include "engine/user_dictionary/user_dictionary_journal.h"
 #include "global/globals.h"
 #include "ipc/ipc.h"
@@ -53,7 +54,9 @@ std::string U8(const std::wstring &s)
 class FakeClient final : public TextClient
 {
   public:
-    std::wstring document;
+    std::wstring document; // 光标前的文字
+    std::wstring after;    // 光标后的文字，只有 movable 时才会有
+    bool movable = false;  // 宿主支持读光标两侧的文字并当场移动光标
     std::wstring marked;
     size_t markedCaret = 0;
     std::vector<std::wstring> commits;
@@ -83,9 +86,9 @@ class FakeClient final : public TextClient
     {
         return document.size() <= count ? document : document.substr(document.size() - count);
     }
-    std::wstring TextAfterCaret(size_t) override
+    std::wstring TextAfterCaret(size_t count) override
     {
-        return {};
+        return after.substr(0, count);
     }
     bool ReplaceTextBeforeCaret(size_t count, const std::wstring &replacement) override
     {
@@ -94,9 +97,30 @@ class FakeClient final : public TextClient
         document.replace(document.size() - count, count, replacement);
         return true;
     }
-    bool MoveCaret(int) override
+    bool MoveCaret(int delta) override
     {
-        return false;
+        return MoveCaretNow(delta);
+    }
+    bool MoveCaretNow(int delta) override
+    {
+        if (!movable || (delta < 0 ? document.size() : after.size()) < static_cast<size_t>(std::abs(delta)))
+            return false;
+        for (; delta < 0; ++delta)
+        {
+            after.insert(after.begin(), document.back());
+            document.pop_back();
+        }
+        for (; delta > 0; --delta)
+        {
+            document.push_back(after.front());
+            after.erase(after.begin());
+        }
+        return true;
+    }
+    void ResetDocument()
+    {
+        document.clear();
+        after.clear();
     }
     std::string BundleIdentifier() override
     {
@@ -876,6 +900,122 @@ int RunPipeline(bool checkReload)
             CHECK(SetConfiguredJapanesePreeditStyle(true, "kana"));
             CHECK(SetConfiguredJapaneseEditByKana(true));
 
+            // 与参考实现 v0.16 对齐的日语按键。
+            reload();
+            CHECK(policyReaches(japanese::PreeditStyle::Kana, EditByKana));
+            client.movable = true;
+            // 回车上屏行内显示的假名；F6–F9 分别是平假名、片假名、半角片假名、全角罗马字。
+            for (const auto &[vk, text] : std::vector<std::pair<UINT, std::wstring>>{
+                     {VK_RETURN, L"かな"}, {0x75, L"かな"}, {0x76, L"カナ"}, {0x77, L"ｶﾅ"}, {0x78, L"ｋａｎａ"}})
+            {
+                client.ResetDocument();
+                Type(service, "kana");
+                Settle(service);
+                CHECK(Press(service, vk, vk == VK_RETURN ? L'\r' : L'\0'));
+                Settle(service);
+                std::printf("japanese key 0x%02x: %s\n", vk, U8(client.document).c_str());
+                CHECK(client.document == text);
+                CHECK(!service.IsComposing());
+            }
+            // 没有组合时 F 键还给应用；单独的标点直接出日语标点。
+            CHECK(!Press(service, 0x76, L'\0'));
+            client.ResetDocument();
+            CHECK(Press(service, VK_OEM_COMMA, L','));
+            Settle(service);
+            CHECK(Press(service, VK_OEM_PERIOD, L'.'));
+            Settle(service);
+            CHECK(Press(service, VK_OEM_2, L'?', true));
+            Settle(service);
+            std::printf("japanese marks: %s\n", U8(client.document).c_str());
+            CHECK(client.document == L"、。？");
+            // 标点顶首选上屏。
+            client.ResetDocument();
+            Type(service, "kana");
+            Settle(service);
+            CHECK(Press(service, VK_OEM_PERIOD, L'.'));
+            Settle(service);
+            std::printf("japanese candidate + mark: %s\n", U8(client.document).c_str());
+            CHECK(client.document.size() >= 2 && client.document.back() == L'。');
+            CHECK(!service.IsComposing());
+            // Home / End 移动读音里的光标。
+            Type(service, "kana");
+            Settle(service);
+            CHECK(Press(service, VK_HOME, L'\0'));
+            Settle(service);
+            CHECK(client.markedCaret == 0);
+            CHECK(Press(service, VK_END, L'\0'));
+            Settle(service);
+            CHECK(client.markedCaret == client.marked.size());
+            cancel();
+            // 单独的括号：候选关着时直接成对，光标在中间；再打右括号跨过去。
+            client.ResetDocument();
+            CHECK(Press(service, VK_OEM_4, L'['));
+            Settle(service);
+            std::printf("japanese bracket: %s|%s\n", U8(client.document).c_str(), U8(client.after).c_str());
+            CHECK(client.document == L"「" && client.after == L"」");
+            CHECK(Press(service, VK_OEM_6, L']'));
+            Settle(service);
+            CHECK(client.document == L"「」" && client.after.empty());
+            // 括号候选。
+            CHECK(!GetConfiguredJapaneseBracketCandidates());
+            CHECK(SetConfiguredJapaneseBracketCandidates(true));
+            reload();
+            client.ResetDocument();
+            CHECK(Press(service, VK_OEM_4, L'['));
+            Settle(service);
+            CHECK(service.IsComposing());
+            CHECK(PumpUntil([] {
+                const auto page = Global::LoadCandidatePageSnapshot();
+                return !page->page_words.empty() && page->page_words.front() == L"「";
+            }));
+            CHECK(client.document.empty());
+            CHECK(Press(service, '2', L'2'));
+            Settle(service);
+            std::printf("japanese bracket candidate: %s|%s\n", U8(client.document).c_str(), U8(client.after).c_str());
+            CHECK(client.document.size() == 1 && client.document != L"「" && client.after.size() == 1);
+            CHECK(!service.IsComposing());
+            // 括号候选开着时接着打字母：括号成对上屏，字母在两半之间开始新的组合。
+            client.ResetDocument();
+            Press(service, VK_OEM_4, L'[');
+            Settle(service);
+            Type(service, "ka");
+            Settle(service);
+            std::printf("japanese bracket + letters: %s[%s]%s\n", U8(client.document).c_str(),
+                        U8(client.marked).c_str(), U8(client.after).c_str());
+            CHECK(client.document == L"「" && client.after == L"」" && client.marked == L"か");
+            CHECK(Press(service, VK_SPACE, L' '));
+            Settle(service);
+            const std::wstring opened = client.document;
+            CHECK(opened.size() >= 2 && client.after == L"」");
+            // 右括号候选跨过刚才补出的那一半。
+            Press(service, VK_OEM_6, L']');
+            Settle(service);
+            Press(service, VK_SPACE, L' ');
+            Settle(service);
+            CHECK(client.document == opened + L"」" && client.after.empty());
+            // 宿主不支持当场移动光标时照原样写，不留下错位的另一半。
+            client.movable = false;
+            client.ResetDocument();
+            Press(service, VK_OEM_4, L'[');
+            Settle(service);
+            Type(service, "ka");
+            Settle(service);
+            CHECK(client.document == L"「" && client.after.empty() && client.marked == L"か");
+            cancel();
+            CHECK(SetConfiguredJapaneseBracketCandidates(false));
+            // 默认日语时按 R 临时输入全拼。
+            Type(service, "");
+            CHECK(Press(service, 'R', L'R', true));
+            Type(service, "nihao");
+            Settle(service);
+            {
+                const auto page = Global::LoadCandidatePageSnapshot();
+                std::printf("reverse temporary: %s -> %s\n", U8(service.KeystrokeBuffer()).c_str(),
+                            page->page_words.empty() ? "" : U8(page->page_words.front()).c_str());
+                CHECK(!page->page_words.empty() && page->page_words.front() == L"你好");
+            }
+            cancel();
+
             // JIS 假名直输：按物理键位取假名（T 位置是「か」，I 位置是「に」，@ 位置是浊音符）。
             CHECK(SetConfiguredJapaneseSchema("jis_kana"));
             reload();
@@ -930,6 +1070,152 @@ int RunPipeline(bool checkReload)
             CHECK(!pressCtrlShiftR() || !service.IsJapaneseMode());
             CHECK(GetActiveInputMode() == "chinese");
             reload();
+
+            // 这两项平时由候选窗的配置同步推送，无界面测试里自己推。
+            const auto pushLanguageSettings = [&] {
+                BroadcastLanguageSwitchState();
+                BroadcastToTsfWorkerThreadViaNamedpipe(FanyImeWorkerReplyType::FullwidthFollowsLanguageChanged,
+                                                       FormatFullwidthFollowsLanguageWorkerPayload());
+                Pump(0.1);
+            };
+            // 切换目标设成中文 ↔ 日文后，单按 Shift 在两者之间切换，不经过英文。
+            CHECK(SetConfiguredLanguageSwitchTarget(FanyImeMultilingualInput::Target::ChineseJapanese));
+            reload();
+            pushLanguageSettings();
+            TapShift(service);
+            CHECK(PumpUntil([&] { return service.IsJapaneseMode() && service.IsImeOpen(); }));
+            TapShift(service);
+            CHECK(PumpUntil([&] { return !service.IsJapaneseMode() && service.IsImeOpen(); }));
+
+            // 全半角跟随语言：中文切全角被记住，日语保持自己的半角，切回中文恢复全角。
+            CHECK(SetConfiguredFullwidthFollowsLanguage(true));
+            reload();
+            pushLanguageSettings();
+            CHECK(!service.IsFullWidth());
+            service.ToggleDoubleSingleByteFromExternal();
+            CHECK(service.IsFullWidth());
+            CHECK(PumpUntil([] { return GetConfiguredChineseFullwidth(); }));
+            CHECK(!GetConfiguredJapaneseFullwidth());
+            TapShift(service);
+            CHECK(PumpUntil([&] { return service.IsJapaneseMode(); }));
+            CHECK(!service.IsFullWidth());
+            TapShift(service);
+            CHECK(PumpUntil([&] { return !service.IsJapaneseMode(); }));
+            CHECK(service.IsFullWidth());
+            CHECK(SetConfiguredLanguageSwitchTarget(FanyImeMultilingualInput::Target::Follow));
+            reload();
+            pushLanguageSettings();
+            TapShift(service);
+            CHECK(!service.IsImeOpen() && !service.IsFullWidth()); // 英文总是半角
+            TapShift(service);
+            CHECK(service.IsImeOpen() && service.IsFullWidth());
+            service.ToggleDoubleSingleByteFromExternal();
+            CHECK(PumpUntil([] { return !GetConfiguredChineseFullwidth(); }));
+            CHECK(SetConfiguredFullwidthFollowsLanguage(false));
+            pushLanguageSettings();
+            reload();
+
+            // V 模式：字母选词，数字是编码。
+            CHECK(SetConfiguredVModeEnabled(true));
+            reload();
+            Pump(0.2); // worker 推送到前端
+            Press(service, 'V', L'v');
+            Type(service, "12");
+            Settle(service);
+            {
+                const auto page = Global::LoadCandidatePageSnapshot();
+                CHECK(page->page_words.size() >= 2);
+                const std::wstring second = page->page_words.size() >= 2 ? page->page_words[1] : L"";
+                CHECK(Press(service, 'B', L'b'));
+                Settle(service);
+                std::printf("V mode 'b' selects: %s\n", U8(second).c_str());
+                CHECK(!client.commits.empty() && client.commits.back() == second);
+                CHECK(!service.IsComposing());
+            }
+
+            // 亲手造的词直接正式入库，不当成 30 天后会过期的自动新词。
+            client.ResetDocument();
+            Type(service, "nipiao");
+            Settle(service);
+            {
+                const auto page = Global::LoadCandidatePageSnapshot();
+                const auto found = std::find(page->page_words.begin(), page->page_words.end(), L"你");
+                CHECK(found != page->page_words.end());
+                if (found != page->page_words.end())
+                {
+                    const UINT digit = static_cast<UINT>('1' + (found - page->page_words.begin()));
+                    Press(service, digit, static_cast<WCHAR>(digit));
+                    Settle(service);
+                    Press(service, VK_SPACE, L' ');
+                    Settle(service);
+                    const std::string word = U8(client.document);
+                    const std::string user_db = user_dictionary::default_user_db_path();
+                    CHECK(client.document.size() == 2);
+                    CHECK(PumpUntil([&] {
+                        return user_dictionary::is_user_inserted(user_db, user_dictionary::DictionaryKind::Pinyin,
+                                                                 "ni'piao", word);
+                    }));
+                    const bool temporary = user_dictionary::confirm_temporary_pinyin_word(
+                        metasequoia::data_file_path("msime.db").string(), user_db, "ni'piao", word);
+                    std::printf("composed word: %s temporary=%d\n", word.c_str(), temporary);
+                    CHECK(!temporary);
+                }
+            }
+
+            // 繁体写法记忆：选过一次排在后面的写法，下次它排在这组最前；选回地区默认写法就忘掉。
+            client.ResetDocument();
+            const std::string before_character_set = GetConfiguredCharacterSet();
+            CHECK(SetConfiguredCharacterSet("traditional"));
+            reload();
+            const auto first_fa = [&] {
+                Type(service, "fa");
+                Settle(service);
+                const auto typed = std::chrono::steady_clock::now();
+                // 繁体转换表第一次用时才加载，候选可能晚一点到。
+                CHECK(PumpUntil([] { return !Global::LoadCandidatePageSnapshot()->page_words.empty(); }));
+                std::printf("fa page wait: %lld ms\n",
+                            static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::steady_clock::now() - typed)
+                                                       .count()));
+                const auto page = Global::LoadCandidatePageSnapshot();
+                const auto at = [&](const wchar_t *spelling) {
+                    return std::find(page->page_words.begin(), page->page_words.end(), spelling) -
+                           page->page_words.begin();
+                };
+                return std::make_tuple(at(L"發"), at(L"髮"), static_cast<std::ptrdiff_t>(page->page_words.size()));
+            };
+            const auto choose = [&](std::ptrdiff_t index) {
+                const UINT digit = static_cast<UINT>('1' + index);
+                Press(service, digit, static_cast<WCHAR>(digit));
+                Settle(service);
+            };
+            const std::string journal = user_dictionary::default_user_db_path();
+            {
+                auto [fa, hair, count] = first_fa();
+                std::printf("fa before: 發=%td 髮=%td\n", fa, hair);
+                CHECK(fa < hair && hair < count);
+                if (hair < count)
+                {
+                    choose(hair);
+                    CHECK(!client.commits.empty() && client.commits.back() == L"髮");
+                    CHECK(PumpUntil([&] {
+                        return user_dictionary::traditional_variant_choice(journal, "fa", "发") == "髮";
+                    }));
+                    std::tie(fa, hair, count) = first_fa();
+                    std::printf("fa after: 發=%td 髮=%td\n", fa, hair);
+                    CHECK(hair < fa && fa < count);
+                    if (fa < count)
+                    {
+                        choose(fa);
+                        CHECK(PumpUntil([&] {
+                            return !user_dictionary::traditional_variant_choice(journal, "fa", "发").has_value();
+                        }));
+                    }
+                }
+            }
+            CHECK(SetConfiguredCharacterSet(before_character_set));
+            reload();
+            client.ResetDocument();
         }
         CHECK(SetConfiguredInputScheme("shuangpin"));
         CHECK(SetConfiguredShuangpinSchema("xiaohe"));

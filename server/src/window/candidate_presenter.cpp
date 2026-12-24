@@ -367,7 +367,8 @@ std::uint64_t CandidatePresenter::FillItemsFromUi()
         const auto &view = page->page_views[i];
         words.push_back({string_to_wstring(view.text), string_to_wstring(view.badge)});
         msimeui::CandidateList::Item item;
-        item.label = std::to_wstring(i + 1);
+        item.label =
+            page->letter_labels && i < 26 ? std::wstring(1, static_cast<wchar_t>(L'a' + i)) : std::to_wstring(i + 1);
         item.text = words.back().text + words.back().badge;
         item.pinned = view.fixed_position;
         item.annotation = string_to_wstring(view.annotation);

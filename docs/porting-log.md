@@ -344,13 +344,12 @@
   - 移植 `utils/dr_dict_lookup_policy.h` / `dr_dict_dock_policy.h`，并针对 macOS 32 位 `wchar_t` 调整 UTF-8 编码。
   - 新增 `utils/dr_dict_lookup.{h,cpp}`、`utils/dr_dict_dock.{h,cpp}`：用 `CFMessagePort`（`com.yldm.drdict.lookup`，消息号 `DRLK` / `DOCK`）发送与 Windows `WM_COPYDATA` 相同的 UTF-8 JSON；查词未运行时按 bundle id `com.yldm.drdict` 启动并传 `--lookup` / `--caret` / `--keyboard`。
   - 新增 `[dr_dict]` 配置键与读取/写入、设置页快照字段；候选窗右键菜单增加「查词典」；候选页快照记下英文候选停靠词，`CandidatePresenter` 在候选卡片显示/隐藏时调用 `DrDictDock::Show/Hide`；主键 Ctrl+Shift+Enter / Ctrl+Alt+Enter 经前端转给 server 查高亮候选 / 当前预编辑。
-- **DR Dict macOS 引擎**：`~/EDisk/CppCodes/dr-dict` 的 `macos-port` 分支提交 `45476e4`，`dr_engine` 与 `dr-dict-cli` 已可在 macOS 编译；WebView 主程序与桥接层仍待移植。
+- **DR Dict macOS 引擎**：`~/EDisk/CppCodes/dr-dict-macos`（原 `dr-dict`）的 `macos-port` 分支提交 `45476e4`，`dr_engine` 与 `dr-dict-cli` 已可在 macOS 编译；WebView 主程序与桥接层仍待移植。
 
 ### 仍然待办
 
 - `dr-dict` macOS 的 C++ + WKWebView 主程序 / 弹窗、资源协议与 web 前端桥接。
 - sherpa-onnx 本地语音模型下载、bz2 解包与流式识别（需要 macOS 运行库资产锁）。
-- 繁体写法记录：`traditional_variant_choice_policy.h` / journal 与服务端选词、置顶、删除、造词路径接线尚未移植。
 - 窗口优化（候选右键菜单避让屏幕边缘、指针派发合并）、工程命名与依赖头目录清理、真机验证项。
 
 
@@ -383,9 +382,22 @@
 - **导入备份**：导入期间持有具名锁 `MetasequoiaIme.UserDataImport`，被系统提前拉起的输入法进程等锁放开后才打开数据库（最多 120 秒）。
 - **更新检查**：官网清单没有登记 macOS 安装包时不再提示新版本；「自动下载更新」在发布 `.pkg` 之前隐藏（`kMacInstallerPublished`）。
 - **注音选词**：Tab / Shift+Tab 改为整页翻，首尾页不回绕，与参考实现一致。
-- **未移植**：繁体写法记忆（`traditional_variant_choice_*` 以及它依赖的 `attached_items` 展开规则）、日语单独标点（`JapaneseMarkRequest`）、注音共用主候选窗。
+- **未移植**：注音共用主候选窗。（繁体写法记忆、日语单独标点已在「对齐 v0.16.0」补上。）
 
 ### 新装默认配置与中英文状态（2026-12-24）
 
 - **默认配置**：新装的 `voice_input.asr_provider` 改为 `local`，`general.caret_state_indicator` 改为关闭，与参考实现的安装模板一致。两项都列入 `KeepsPreviousDefaultOnUpgrade`，升级用户保留原值；同时补齐参考实现已有的符号混输、快捷短语、日期时间三类条目。
 - **中英文状态**：`input.ime_mode_scope` 以前在 macOS 上不起作用，所有应用总是共享一个状态，切到其他输入法再切回来也不会回到 `default_ime_mode`。现由 `imk/ime_mode_memory.h` 处理：`app` 按应用（bundle identifier）分别记忆，应用退出后忘掉；`global` 全局统一；切到其他输入法时全部清空。
+
+### 对齐 v0.16.0（2026-12-24，参考 `0a3012bf`）
+
+- **语言切换**：`keybindings.trilingual_cycle` 换成「切换输入语言」加「切换目标」，与参考实现同一套键；`engine/contracts/trilingual_input.h` 由 `multilingual_input.h` 取代。旧键不迁移，与参考实现一致。
+- **快捷短语**：移除 Shift+K 前缀模式，短语只在普通候选里混排。
+- **全半角**：可以让全半角跟随中文 / 日文分别记忆，英文总是半角。
+- **日语**：Enter 上屏假名，F6–F9 转写，单独标点，括号候选、自动配对与配对内继续输入（IMK 侧新增 `TextClient::MoveCaretNow`），Home / End 移动光标；中文方案下的临时日语可反向使用（日语方案里按 R 临时输入中文）。
+- **V 模式**：字母选词，候选序号显示 a、b、c。
+- **繁体写法记忆**：选过、置顶、固定或造词时用过的写法记进用户日志，下次排在这组最前；选回地区默认写法或删除候选时忘掉。写法全被别的底词占走的候选挂在组首的 `attached_items` 上，切换简繁不再丢失。
+- **候选整理**：简拼或没打完的输入正好是一个英文词时，隐藏整句猜测；同一输入重排时，emoji、符号、日期等混输行不再先消失再出现。
+- **修复**：亲手造的词以前按自动新词入库，30 天后会过期，现在直接正式入库。
+- **DR Dict**：设置「高级」页新增词典联动一节，右键「查词典」、两个快捷键与英文释义弹窗均可开关；查词请求带上光标所在行，DR Dict 正在启动时等它的端口开了再发。macOS 版 app 在 `~/EDisk/CppCodes/dr-dict-macos`。
+- **仍有差异**：注音的独立按键流与共用主候选窗。

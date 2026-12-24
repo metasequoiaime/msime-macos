@@ -63,6 +63,12 @@ class TextClient
     }
     // 光标左右移动 delta 个字符（成对标点把光标放回两半之间）。宿主不支持时返回 false。
     virtual bool MoveCaret(int delta) = 0;
+    // 同上，但必须在返回前就移到位并确认过（紧接着还要往那里写字）；做不到时返回 false，文档不变。
+    virtual bool MoveCaretNow(int delta)
+    {
+        (void)delta;
+        return false;
+    }
 
     // 宿主应用的 bundle id（参考实现：宿主进程名），用于 Vim 模式与成对标点的排除名单。
     virtual std::string BundleIdentifier() = 0;

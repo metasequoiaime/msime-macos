@@ -1,3 +1,4 @@
+#include "settings/native/native_color_picker.h"
 #include "settings/native/native_page_skin_common.h"
 #include "settings/native/native_settings_pages.h"
 
@@ -19,8 +20,6 @@
 #include <cmath>
 #include <optional>
 #include <set>
-
-#pragma comment(lib, "comdlg32.lib")
 
 // partials/appearance.html + modules/appearance.ts (+ the appearance part of
 // config-sync.ts and theme.ts), candidate preview from partials/candidate/*.html with
@@ -340,9 +339,7 @@ class FallbackFontEditor
             settings.compact = true;
             settings.searchable = true;
             settings.fixedWidth = 150.0f;
-            settings.menuAlignLeft = true;
-            settings.menuMinWidth = 168.0f;
-            settings.menuMaxWidth = 320.0f;
+            settings.matchToggleWidth = true;
             settings.placeholder = L"搜索字体";
             auto dropdown = std::make_shared<Dropdown>(std::move(options), settings);
             if (!font.empty())

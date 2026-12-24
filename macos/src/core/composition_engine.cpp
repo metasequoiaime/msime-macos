@@ -1,6 +1,7 @@
 // 参考实现 CompositionProcessorEngine.cpp、_KeyClassify.cpp、_Modes.cpp、_PreservedKeys.cpp 的移植。
 // 判断逻辑逐行保留；TSF compartment / 语言栏 / edit session 相关的部分换成本类的成员与 Host 回调。
 #include "composition_engine.h"
+#include "character_width_follows_language.h"
 #include "engine/contracts/candidate_digit_key.h"
 
 #include <algorithm>
@@ -210,6 +211,12 @@ bool UsesHorizontalArrowSelection()
     return Global::HorizontalArrowSelectionEnabled.load(std::memory_order_relaxed) && SupportsCompositionRestore();
 }
 
+FanyImeMultilingualInput::Target GetEffectiveLanguageSwitchTarget()
+{
+    return SupportsLanguageSwitchTarget() ? Global::LanguageSwitchTarget.load(std::memory_order_relaxed)
+                                          : FanyImeMultilingualInput::Target::Follow;
+}
+
 bool UsesDirectHelpcodeEndTrigger()
 {
     return Global::DirectHelpcodeEndTriggerKeys.load(std::memory_order_relaxed) != 0 && SupportsCompositionRestore();
@@ -288,7 +295,7 @@ BOOL CompositionEngine::IsVirtualKeyNeedForFreshComposition(UINT uCode, WCHAR *p
 }
 
 BOOL CompositionEngine::IsVirtualKeyNeed(UINT uCode, WCHAR *pwch, BOOL fComposing, CANDIDATE_MODE candidateMode,
-                                         BOOL hasCandidateWithWildcard, _KEYSTROKE_STATE *pKeyState)
+                                         BOOL hasCandidateWithWildcard, UINT modifiers, _KEYSTROKE_STATE *pKeyState)
 {
     (void)hasCandidateWithWildcard;
     if (pKeyState)
@@ -320,6 +327,16 @@ BOOL CompositionEngine::IsVirtualKeyNeed(UINT uCode, WCHAR *pwch, BOOL fComposin
         return set(CATEGORY_COMPOSING, FUNCTION_INPUT);
     }
 
+    const bool japaneseMode = Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed);
+    if (FanyImeTemporaryJapanese::RouteScriptKey(SupportsJapaneseScriptKeys(), japaneseMode,
+                                                 GetTemporaryJapanesePolicy(), buffer, length, uCode, modifiers) ||
+        FanyImeTemporaryJapanese::RouteCandidateKey(SupportsJapaneseCandidateKeys(), japaneseMode,
+                                                    GetTemporaryJapanesePolicy(), buffer, length, uCode,
+                                                    pwch ? *pwch : 0, modifiers))
+    {
+        return set(CATEGORY_CANDIDATE, FUNCTION_SERVER_CANDIDATE_KEY);
+    }
+
     if (IsJapaneseLongVowelKey(uCode, pwch ? *pwch : 0, buffer, length))
     {
         return set(CATEGORY_COMPOSING, FUNCTION_INPUT);
@@ -331,10 +348,17 @@ BOOL CompositionEngine::IsVirtualKeyNeed(UINT uCode, WCHAR *pwch, BOOL fComposin
     {
         return set(CATEGORY_COMPOSING, FUNCTION_INPUT);
     }
-    // V-mode: bare digits are input, so Shift+1..9 selects.
-    if (IsVModeShiftDigitSelectionKey(uCode, buffer, length))
+    // V-mode: letters select, a is the first candidate. Without a page on screen there is nothing to select
+    // and the letter keeps its usual meaning.
+    if (candidateMode != CANDIDATE_NONE && IsVModeSelectionLetterKey(uCode, buffer, length))
     {
         return set(CATEGORY_CANDIDATE, FUNCTION_SELECT_BY_NUMBER);
+    }
+    // V-mode: a layout that produces ￥ / ¥ directly commits with punctuation, same as '$'.
+    if (candidateMode != CANDIDATE_NONE && FanyImeVModeInput::IsCurrencySymbol(pwch ? *pwch : 0) &&
+        FanyImeVModeInput::IsComposition(buffer, length, Global::VModeTrigger.load(std::memory_order_relaxed)))
+    {
+        return set(CATEGORY_COMPOSING, FUNCTION_PUNCTUATION);
     }
 
     if (IsJapaneseMinusEqualPunctuationKey(uCode, pwch ? *pwch : 0, fComposing, candidateMode, length, buffer))
@@ -363,6 +387,12 @@ BOOL CompositionEngine::IsVirtualKeyNeed(UINT uCode, WCHAR *pwch, BOOL fComposin
                        uCode == VK_LEFT ? FUNCTION_MOVE_LEFT_CANDIDATE : FUNCTION_MOVE_RIGHT_CANDIDATE);
         }
         return set(CATEGORY_COMPOSING, uCode == VK_LEFT ? FUNCTION_MOVE_LEFT : FUNCTION_MOVE_RIGHT);
+    }
+
+    // Home / End jump the caret to the edges of the spelling, same as Left / Right in every candidate mode.
+    if ((fComposing || candidateMode != CANDIDATE_NONE) && (uCode == VK_HOME || uCode == VK_END))
+    {
+        return set(CATEGORY_COMPOSING, uCode == VK_HOME ? FUNCTION_MOVE_HOME : FUNCTION_MOVE_END);
     }
 
     if (IsMicrosoftShuangpinIngKeyAt(uCode, pwch ? *pwch : 0, buffer, length, _caretPosition))
@@ -590,11 +620,10 @@ bool CompositionEngine::IsDateTimeInputKey(UINT uCode, WCHAR wch, const WCHAR *b
            FanyImeDateTimeInput::AcceptsAt(buffer, length, (std::min)(caret, length), wch, IsDateTimeModeActive());
 }
 
-bool CompositionEngine::IsVModeShiftDigitSelectionKey(UINT uCode, const WCHAR *buffer, size_t length)
+bool CompositionEngine::IsVModeSelectionLetterKey(UINT uCode, const WCHAR *buffer, size_t length)
 {
-    const KeyModifiers &m = KeyboardState::Current().Modifiers();
-    const bool shift_only = m.shift && !m.ctrl && !m.alt;
-    return shift_only && uCode >= L'1' && uCode <= L'9' &&
+    // 字母是 V 模式的选词键（a 是第一个候选），不算编码键，所以这里不看光标位置：怎么按都是选词。
+    return FanyImeVModeInput::IsSelectionLetter(uCode) &&
            FanyImeVModeInput::IsComposition(buffer, length, Global::VModeTrigger.load(std::memory_order_relaxed));
 }
 
@@ -765,6 +794,14 @@ BOOL CompositionEngine::MoveCaret(int offset)
     }
     _caretPosition = static_cast<size_t>(next);
     return TRUE;
+}
+
+void CompositionEngine::MoveCaretToEdge(bool toEnd)
+{
+    _caretPosition = toEnd ? _keystrokeBuffer.size()
+                           : FanyImeTemporaryJapanese::MinimumCaret(
+                                 Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed),
+                                 GetTemporaryJapanesePolicy(), _keystrokeBuffer.data(), _keystrokeBuffer.size());
 }
 
 void CompositionEngine::SetRenderedPreedit(std::wstring preedit, size_t prefixLength, std::vector<size_t> caretMap)
@@ -991,6 +1028,7 @@ HRESULT CompositionEngine::SetKeyboardOpenCompartment(BOOL isOpen)
             if (_host)
                 _host->OnCompartmentChanged(Compartment::Punctuation, false);
         }
+        SyncCharacterWidthWithImeMode(_keyboardOpen);
         if (_host)
             _host->OnCompartmentChanged(Compartment::KeyboardOpen, false);
     }
@@ -1018,7 +1056,7 @@ void CompositionEngine::SetIMEMode(BOOL bOpen)
     }
 }
 
-HRESULT CompositionEngine::SetIMEModeForLanguageCycle(BOOL bOpen)
+HRESULT CompositionEngine::SetIMEModeForLanguageSwitch(BOOL bOpen)
 {
     if (_keyboardOpen == (bOpen ? TRUE : FALSE))
     {
@@ -1083,9 +1121,37 @@ void CompositionEngine::SetDoubleSingleByteMode(BOOL bOpen)
     if (_doubleSingleByteOpen != (bOpen ? TRUE : FALSE))
     {
         _doubleSingleByteOpen = bOpen ? TRUE : FALSE;
+        if (FanyCharacterWidthFollowsLanguage::ShouldLearnWidthPreference(
+                _suppressWidthPreferenceLearning,
+                Global::FullwidthFollowsLanguageEnabled.load(std::memory_order_relaxed), _keyboardOpen != FALSE))
+        {
+            const bool fullwidth = _doubleSingleByteOpen != FALSE;
+            const bool japanese = Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed);
+            std::atomic_bool &remembered =
+                japanese ? Global::JapaneseFullwidthEnabled : Global::ChineseFullwidthEnabled;
+            if (remembered.exchange(fullwidth, std::memory_order_relaxed) != fullwidth && _host)
+                _host->NotifyFullwidthPreference(fullwidth, japanese);
+        }
         if (_host)
             _host->OnCompartmentChanged(Compartment::DoubleSingleByte, false);
     }
+}
+
+void CompositionEngine::SyncCharacterWidthWithImeMode(BOOL isOpen)
+{
+    const int width = FanyCharacterWidthFollowsLanguage::WidthModeForLanguage(
+        Global::FullwidthFollowsLanguageEnabled.load(std::memory_order_relaxed), isOpen != FALSE,
+        Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed),
+        Global::ChineseFullwidthEnabled.load(std::memory_order_relaxed),
+        Global::JapaneseFullwidthEnabled.load(std::memory_order_relaxed));
+    if (width < 0)
+    {
+        return;
+    }
+    const bool previousSuppression = _suppressWidthPreferenceLearning;
+    _suppressWidthPreferenceLearning = true;
+    SetDoubleSingleByteMode(width != 0 ? TRUE : FALSE);
+    _suppressWidthPreferenceLearning = previousSuppression;
 }
 
 void CompositionEngine::InitializeCompartments()
@@ -1102,6 +1168,7 @@ void CompositionEngine::InitializeCompartments()
     FanyUtils::RefreshPunctuationLockFromConfig();
     _punctuationOpen = Global::ResolvePunctuationOpen(
         FollowedPunctuationOpen(openChinese != FALSE, _capsLockPunctuationApplied) ? TRUE : FALSE);
+    SyncCharacterWidthWithImeMode(openChinese);
     if (_host)
         _host->OnCompartmentChanged(Compartment::KeyboardOpen, false);
 }
@@ -1123,6 +1190,7 @@ void CompositionEngine::SetKeyboardOpenFromExternal(BOOL isOpen)
         if (_host)
             _host->OnCompartmentChanged(Compartment::Punctuation, true);
     }
+    SyncCharacterWidthWithImeMode(_keyboardOpen);
     if (_host)
         _host->OnCompartmentChanged(Compartment::KeyboardOpen, wasOpen && !isOpen);
 }

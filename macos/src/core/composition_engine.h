@@ -59,13 +59,15 @@ class CompositionEngine
         virtual FanyImeTemporaryJapanese::Policy TemporaryJapanesePolicy() const = 0;
         // Shift 切换语言时把 VK_SHIFT 当按键发给 server（参考实现 OnPreservedKey 里的 SendKeyEventToUIProcess）。
         virtual void NotifyServerImeToggleKey() = 0;
+        // 用户改了全半角，server 要记住当前语言的宽度（参考实现 WM_NotifyFullwidthPreference）。
+        virtual void NotifyFullwidthPreference(bool fullwidth, bool japanese) = 0;
     };
 
     explicit CompositionEngine(Host *host);
 
     // ---- 按键分类（CompositionProcessorEngine_KeyClassify.cpp）----
     BOOL IsVirtualKeyNeed(UINT uCode, WCHAR *pwch, BOOL fComposing, CANDIDATE_MODE candidateMode,
-                          BOOL hasCandidateWithWildcard, _KEYSTROKE_STATE *pKeyState);
+                          BOOL hasCandidateWithWildcard, UINT modifiers, _KEYSTROKE_STATE *pKeyState);
     BOOL IsVirtualKeyNeedForFreshComposition(UINT uCode, WCHAR *pwch, _KEYSTROKE_STATE *pKeyState);
 
     static bool IsMidSentenceHelpcodeTriggerKey(UINT uCode, WCHAR wch, const WCHAR *buffer, size_t length,
@@ -75,7 +77,7 @@ class CompositionEngine
                                                      size_t caret);
     static bool IsDateTimeInputKey(UINT uCode, WCHAR wch, const WCHAR *buffer, size_t length, size_t caret);
     static bool IsVModeInputKey(WCHAR wch, const WCHAR *buffer, size_t length, size_t caret);
-    static bool IsVModeShiftDigitSelectionKey(UINT uCode, const WCHAR *buffer, size_t length);
+    static bool IsVModeSelectionLetterKey(UINT uCode, const WCHAR *buffer, size_t length);
     static WCHAR NormalizeMidSentenceHelpcodeTrigger(WCHAR wch, const WCHAR *buffer, size_t length, size_t caret);
     WCHAR NormalizeMidSentenceHelpcodeTrigger(WCHAR wch) const
     {
@@ -90,6 +92,7 @@ class CompositionEngine
     BOOL RemoveVirtualKeyAtCaret();
     void PurgeVirtualKey();
     BOOL MoveCaret(int offset);
+    void MoveCaretToEdge(bool toEnd);
     size_t GetCaretPosition() const
     {
         return _caretPosition;
@@ -116,7 +119,9 @@ class CompositionEngine
     // ---- 输入状态（CompositionProcessorEngine_Modes.cpp）----
     void ToggleIMEMode();
     void SetIMEMode(BOOL bOpen);
-    HRESULT SetIMEModeForLanguageCycle(BOOL bOpen);
+    HRESULT SetIMEModeForLanguageSwitch(BOOL bOpen);
+    // 「全半角跟随语言」开着时，恢复当前语言记住的宽度（英文总是半角）；关着什么都不做。
+    void SyncCharacterWidthWithImeMode(BOOL isOpen);
     BOOL GetIMEMode() const
     {
         return _keyboardOpen;
@@ -217,6 +222,7 @@ class CompositionEngine
     bool _capsLockPunctuationKnown = false;
     bool _capsLockPunctuationApplied = false;
     BOOL _defendConfiguredImeMode = FALSE;
+    bool _suppressWidthPreferenceLearning = false;
     BOOL _hasPendingImeModeAfterCompositionCommit = FALSE;
     BOOL _pendingImeModeAfterCompositionCommit = FALSE;
 

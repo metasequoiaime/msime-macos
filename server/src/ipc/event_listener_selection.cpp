@@ -59,7 +59,8 @@ void LearnQuickPhraseOrder(const WordItem &selected, size_t absolute_index, uint
     if (group == items.end())
         return;
     const size_t group_index = static_cast<size_t>(group - items.begin());
-    // Shift+K 模式的编码带大写 K 前缀，那里的快捷短语按前缀列出，不是混排组，不学槽位。
+    // 混排只在纯小写输入下出现（PlaceQuickPhrases 同一条规则），编码带大写时列表里没有快捷短语组，
+    // 这里再按同一条规则拦一次，防止学到的槽位对不上摆放时的坐标。
     const std::string code = g_inputSession->get_pinyin_sequence_with_cases();
     if (code.empty() || !std::all_of(code.begin(), code.end(), [](unsigned char ch) { return ch >= 'a' && ch <= 'z'; }))
         return;
@@ -319,6 +320,8 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
             GetConfiguredFrequencyAdjustment().japanese_mode != "disabled")
             EnqueueAdjustCandidateRankingTask(false, curWordItem.scheme, ranking_context_key, ranking_entry_key,
                                               curWordItem.word, client_id, activation_epoch);
+        // 繁体写法记录的判定条件，同样要在组合推进之前取。
+        const FanyImeIpc::VariantChoiceScope variant_choice_scope = CurrentVariantChoiceScope(curWordItem);
         LearnQuickPhraseOrder(curWordItem, absolute_index, client_id, activation_epoch);
         LearnEnglishSlot(curWordItem, absolute_index, client_id, activation_epoch);
         Global::candidate_ui.selected_text = Global::candidate_ui.page_words[index];
@@ -365,14 +368,23 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
                                            curWordItem.source, GlobalIme::composition.creating_word.active,
                                            GlobalIme::composition.creating_word.pinyin, curWordItem.canonical_pinyin))
             {
-                const std::string &prefix_pinyin = GlobalIme::composition.creating_word.pinyin;
-                // 前缀为空时不能带上那个分隔符，'na'yi'tiao 这种前导撇号会让整条读音作废。
-                const std::string stored_pinyin = prefix_pinyin.empty()
-                                                      ? curWordItem.canonical_pinyin
-                                                      : prefix_pinyin + "'" + curWordItem.canonical_pinyin;
+                const FanyImeIpc::EarlyReturnPhrase phrase =
+                    FanyImeIpc::EarlyReturnPhraseToStore(GlobalIme::composition.creating_word.pinyin, prefix,
+                                                         curWordItem.canonical_pinyin, curChosen);
                 // 这里异步处理，不然有可能会阻塞住 TSF 端读取 pipe 导致超时
-                EnqueueStoreUserPhraseTask(stored_pinyin, GlobalIme::composition.creating_word.word + curWord,
-                                           /*pinyin_is_canonical=*/true);
+                EnqueueStoreUserPhraseTask(phrase.pinyin, phrase.word, /*pinyin_is_canonical=*/true);
+                // 前缀接上这条候选上屏时，按上屏的整串写法改写法记录。
+                if (GlobalIme::composition.creating_word.active)
+                {
+                    const auto &creating_word = GlobalIme::composition.creating_word;
+                    const FanyImeIpc::ComposedWordSegments segments{
+                        FanyImeIpc::SameCharacterSetAfterSegment(creating_word.all_segments_same_character_set,
+                                                                 creating_word.first_segment_character_set,
+                                                                 curCharacterSet),
+                        prefix.first_spellings && curChosen.first_spellings};
+                    EnqueueRememberOrForgetComposedTraditionalVariant(variant_choice_scope, segments, phrase.pinyin,
+                                                                      phrase.word, committed);
+                }
             }
             // 同理，这条捷径也到不了下面的 AI 上下文累积。造词前缀在它自己被选中的那次
             // ProcessSelectionKey 里已经追加过了，这里只补本次提交的这一段。
@@ -530,6 +542,10 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
             // 这时前缀与上屏都取显示的拼接。
             if (!was_creating_word)
                 GlobalIme::composition.creating_word.first_segment_character_set = curCharacterSet;
+            GlobalIme::composition.creating_word.all_segments_same_character_set =
+                FanyImeIpc::SameCharacterSetAfterSegment(
+                    GlobalIme::composition.creating_word.all_segments_same_character_set,
+                    GlobalIme::composition.creating_word.first_segment_character_set, curCharacterSet);
             GlobalIme::composition.creating_word.all_first_spellings =
                 GlobalIme::composition.creating_word.all_first_spellings && curChosen.first_spellings &&
                 curCharacterSet == GlobalIme::composition.creating_word.first_segment_character_set;
@@ -555,7 +571,16 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
                     // 这里异步处理，不然有可能会阻塞住 TSF 端读取 pipe 导致超时
                     EnqueueStoreUserPhraseTask(GlobalIme::composition.creating_word.pinyin,
                                                GlobalIme::composition.creating_word.word,
-                                               /*pinyin_is_canonical=*/true);
+                                               /*pinyin_is_canonical=*/true, /*permanent=*/true);
+                }
+                if (can_write_pinyin)
+                {
+                    const auto &creating_word = GlobalIme::composition.creating_word;
+                    EnqueueRememberOrForgetComposedTraditionalVariant(
+                        variant_choice_scope,
+                        {creating_word.all_segments_same_character_set, creating_word.all_first_spellings},
+                        creating_word_progress.can_store ? creating_word.pinyin : std::string(), creating_word.word,
+                        creating_word.prefix_text);
                 }
 
                 /* 清理 */
@@ -629,6 +654,12 @@ void ProcessSelectionKey(UINT keycode, uint64_t client_id, uint64_t activation_e
             /* TODO: 这里到 main 线程的时候，可能下面的那个清理状态的操作已经执行了，因此，这里可能会导致 string
              * 越界的问题 */
             RequestShowCandidateWindow();
+        }
+
+        // 普通选词（不在造词里）选了这组不排第一的写法时记下它；造词的写法在上面按整词记。
+        if (!isNeedCreateWord && !was_creating_word)
+        {
+            EnqueueRememberOrForgetSelectedTraditionalVariant(variant_choice_scope, curWordItem);
         }
 
         // 中英文间加空格的「词条内部也加空格」：只动真正上屏的这段（造词中间帧的 selected_text 是管道载荷）。

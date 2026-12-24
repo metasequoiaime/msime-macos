@@ -377,7 +377,16 @@ bool ImkTextClient::MoveCaret(int delta)
     {
         return delta == 0;
     }
-    // 先试 IMKTextInput 自己的办法：在目标位置插入空串，多数 Cocoa 文本视图会把光标放到那里。
+    return MoveCaretNow(delta) || PostArrowKeys(delta);
+}
+
+bool ImkTextClient::MoveCaretNow(int delta)
+{
+    if (client_ == nil || delta == 0)
+    {
+        return delta == 0;
+    }
+    // IMKTextInput 自己的办法：在目标位置插入空串，多数 Cocoa 文本视图会把光标放到那里。
     const NSRange selected = [client_ selectedRange];
     const NSRange marked = [client_ markedRange];
     if (IsValidRange(selected) && selected.length == 0 && !(IsValidRange(marked) && marked.length > 0))
@@ -399,7 +408,7 @@ bool ImkTextClient::MoveCaret(int delta)
             }
         }
     }
-    return PostArrowKeys(delta);
+    return false;
 }
 
 std::string ImkTextClient::BundleIdentifier()

@@ -40,6 +40,7 @@
 #include "engine/local_modes/symbol_query.h"
 #include "engine/local_modes/jianpin_query.h"
 #include "engine/local_modes/v_mode_query.h"
+#include "engine/contracts/japanese_bracket_candidates.h"
 #include "engine/shuangpin/shuangpin_profile.h"
 #include "mixed/date_time_candidates.h"
 #include "log/candidate_diag_log.h"
@@ -76,14 +77,7 @@ bool BuildTranslationQuery(const WordItem &item, EnglishIme::TranslationQuery &q
     return CanonicalTranslationQuery(item, query) && CandidateTranslationsEnabledFor(query.direction);
 }
 
-bool IsQuickPhraseInput(const std::string &raw)
-{
-    return g_quick_phrase_triggered && raw.size() > 1 && raw.front() == 'K' &&
-           std::all_of(raw.begin() + 1, raw.end(), [](unsigned char ch) { return ch >= 'a' && ch <= 'z'; });
-}
-
-// 快捷短语混进全拼/双拼的普通候选（Shift+K 模式另走
-// IsQuickPhraseInput）：按整串编码精确匹配，只在输入是纯小写字母、不在造词、光标前缀
+// 快捷短语混进全拼/双拼的普通候选：按整串编码精确匹配，只在输入是纯小写字母、不在造词、光标前缀
 // 没截断时出现。整组插在第 slot 个普通候选之前，槽位由调频学出来，最大是每页候选数减一：
 // 组前面最多有这么多个普通候选。放置在繁体写法展开之前，按候选个数数；前面的候选展开出多种写法时，
 // 组在显示上随之后移，可能落到第二页。
@@ -177,6 +171,23 @@ bool IsKaomojiInput(const std::string &raw)
 bool IsSymbolInput(const std::string &raw)
 {
     return IsSymbolCompositionActive(raw) && raw.size() > 1;
+}
+
+std::vector<WordItem> JapaneseBracketCandidateItems()
+{
+    std::vector<WordItem> items;
+    const auto &candidates = FanyImeJapaneseBrackets::CandidatesFor(g_japanese_bracket_key);
+    items.reserve(candidates.size());
+    for (const std::string_view candidate : candidates)
+    {
+        WordItem item;
+        item.pinyin = std::string(1, g_japanese_bracket_key);
+        item.word = std::string(candidate);
+        item.source = CandidateSource::Symbol;
+        item.scheme = SchemeType::JapaneseRomaji;
+        items.push_back(std::move(item));
+    }
+    return items;
 }
 
 bool IsJianpinInput(const std::string &raw)
@@ -483,6 +494,10 @@ void PublishBuiltCandidatePage(const std::wstring &candidate_string)
     snapshot->page_index = ui.page_index;
     snapshot->page_start = ui.current_page_start();
     snapshot->selected_index_in_page = ui.selected_index_in_page;
+    // 字母选词只在 V 组合且列表真是候选时成立：只剩兜底原样串时按字母选中的是同一套键，但列表不是候选。
+    snapshot->letter_labels = !g_english_input_mode &&
+                              IsVModeCompositionActive(GlobalIme::composition.raw_input_with_cases) &&
+                              !ui.items.empty() && ui.items.front().source == CandidateSource::Generated;
     snapshot->page_count = ui.current_page_count();
     snapshot->page_item_count = ui.cur_page_item_cnt;
     snapshot->has_previous_page = ui.has_prev_page();
@@ -595,6 +610,8 @@ FanyImeIpc::EnglishPlacement CurrentEnglishPlacement(const std::vector<WordItem>
         return placement;
     placement.input = EnglishInputKey();
     placement.require_exact = g_inputSession->reads_as_pinyin();
+    // 完整拼音输入的整句是正常候选，只有简拼/不完整输入才把猜出来的整句藏掉。
+    placement.hide_guessed_sentences = !g_inputSession->is_all_complete_pure_pinyin();
     // 调频关闭时不用学到的槽位，英文回到默认位置。
     if (GetConfiguredFrequencyAdjustment().mode != "disabled")
     {
@@ -609,6 +626,7 @@ namespace
 // 当前候选列表按哪种字形显示：PrepareCandidateList 组页、RespellCandidatesForCharacterSetChange 切换字形时记下。
 // 只在任务线程上读写。
 std::string g_candidate_list_character_set;
+std::optional<FanyImeIpc::CarriedHighlightSpelling> g_carried_highlight_spelling;
 // PrepareCandidateList 组页时这张列表有没有按字形展开写法（简拼与普通拼音的候选有，V 模式、日期时间、
 // Y 模式原文、补的整串候选这些没有）。没有展开的列表切换字形时不换写法。只在任务线程上读写。
 bool g_candidate_list_spelled_by_character_set = false;
@@ -827,6 +845,46 @@ FanyImeIpc::OriginalInputState CurrentOriginalInputState()
     return state;
 }
 
+namespace
+{
+std::vector<WordItem> PreservedMixedEnglishForInput(const std::vector<WordItem> &current, const std::string &input)
+{
+    if (input.empty() || !GetConfiguredMixedCandidatesEnabled() || !GetConfiguredEnglishCandidatesEnabled())
+        return {};
+    const SchemeType scheme = g_inputSession->current_scheme_type();
+    if (scheme != SchemeType::Quanpin && scheme != SchemeType::Shuangpin)
+        return {};
+    return FanyImeIpc::PreservedMixedEnglish(current, input);
+}
+
+// 与 PrepareCandidateList 发混输请求时同一套条件：开关关了、光标截断了整串时，这些行本来就不会再查回来。
+std::vector<WordItem> PreservedMixedRowsForInput(const std::vector<WordItem> &current, const std::string &input)
+{
+    if (input.empty() || !GetConfiguredMixedCandidatesEnabled())
+        return {};
+    const SchemeType scheme = g_inputSession->current_scheme_type();
+    if (scheme != SchemeType::Quanpin && scheme != SchemeType::Shuangpin)
+        return {};
+    const bool whole_input = g_inputSession->prefix_end() == input.size();
+    return FanyImeIpc::PreservedMixedRows(current, MixedRowsInput(), input, [&](CandidateSource source) {
+        switch (source)
+        {
+        case CandidateSource::Emoji:
+            return whole_input && GetConfiguredEmojiMixedInputEnabled();
+        case CandidateSource::Kaomoji:
+            return GetConfiguredKaomojiMixedInputEnabled();
+        case CandidateSource::Symbol:
+            return whole_input && GetConfiguredSymbolMixedInputEnabled();
+        case CandidateSource::DateTime:
+            return whole_input && GetConfiguredDateTimeCandidatesEnabled();
+        default:
+            return false;
+        }
+    });
+}
+
+} // namespace
+
 void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
 {
     CandidateBuildTimer segment;
@@ -836,7 +894,12 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     double fixedPosMs = 0;
 
     auto &ui = Global::candidate_ui;
-    const std::vector<WordItem> previous_ui_items = ui.items;
+    // 界面独有的混输行（英文、emoji、符号等）引擎重查不出来，同一输入重建时带过去，免得先消失一帧。
+    std::vector<WordItem> preserved_english;
+    std::vector<WordItem> preserved_mixed_rows;
+    bool preserve_mixed_rows = false;
+    // 译文页、日期页的行不属于普通候选，退出子页后的重建不带。
+    const bool rebuilding_sub_page = IsCandidateSubPageActive();
     // 界面线程随时可能改字形：展开、记下与组页显示（CandidateOutputText 读记下的值）都用这一次读到的字形。
     const std::string character_set = GetConfiguredCharacterSet();
     bool spelled_by_character_set = false;
@@ -859,10 +922,6 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     {
         // 串里混进了 a-z 以外的字符（撇号、大写字母等）时查不到任何字，候选为空。
         items = g_inputSession->query_radical(current_input.substr(1));
-    }
-    else if (IsQuickPhraseInput(current_input))
-    {
-        items = metasequoia::local_modes::query_quick_phrases(current_input.substr(1)).candidates;
     }
     else if (IsDateTimeInput(current_input))
     {
@@ -909,6 +968,10 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
         // Show the typed English immediately; dictionary completions arrive asynchronously.
         items.emplace_back("", current_input.substr(1), 0, CandidateSource::Generated);
     }
+    else if (IsJapaneseBracketCompositionActive(current_input))
+    {
+        items = JapaneseBracketCandidateItems();
+    }
     else if (!g_english_input_mode && IsVModeCompositionActive(current_input))
     {
         // V 模式：数字转中文或算式结果。候选来源是 Generated，选中时直接上屏，不进词库、不调频。
@@ -924,22 +987,30 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     else
     {
         items = g_inputSession->get_candidates();
+        if (!rebuilding_sub_page && !GlobalIme::composition.creating_word.active)
+        {
+            preserved_english = PreservedMixedEnglishForInput(ui.items, EnglishInputKey());
+            // 停手后的整句重查是同一输入的重建：只带英文的话，emoji、符号（du → °）等会先从屏上消失，
+            // 混输线程虽会再回一次包补回来，但首屏会先缺一帧、再跳回来。
+            preserved_mixed_rows = PreservedMixedRowsForInput(ui.items, current_input);
+            preserve_mixed_rows = !preserved_english.empty() || !preserved_mixed_rows.empty();
+        }
         queryMs = segment.Split();
         ApplyCandidateFixedPositions(items, g_inputSession->get_pinyin_sequence().size() == 1);
         PlaceQuickPhrases(items, current_input);
         fixedPosMs = segment.Split();
-        // 异步候选还没回来，字母词也要先在默认位置上；混输开关全关时这里就是它的最终位置。
+        // 异步候选还没回来，字母词和 AI 候选也要先在默认位置上；混输开关全关时这里就是它的最终位置。
         const auto original_state = CurrentOriginalInputState();
-        const bool original_offered = FanyImeIpc::ShouldOfferOriginalInput(current_input, original_state);
-        const size_t page_size = FanyImeIpc::OrdinaryPageSizeBehindOriginalInput(
-            CurrentEnglishPlacement(items).page_size, original_offered);
-        items = FanyImeIpc::ArrangeQueriedCandidates(
+        const auto english_placement = CurrentEnglishPlacement(items);
+        items = FanyImeIpc::ArrangeQueriedCandidatesForPage(
             std::move(items), g_inputSession->get_pinyin_sequence().size() == 1,
             [&](std::vector<WordItem> queried) {
                 return WithTraditionalVariantsFor(std::move(queried), character_set);
             },
-            page_size);
-        items = FanyImeIpc::WithOriginalInputCandidate(std::move(items), current_input, original_state);
+            english_placement, FanyImeIpc::ShouldOfferOriginalInput(current_input, original_state),
+            [&](std::vector<WordItem> arranged) {
+                return FanyImeIpc::WithOriginalInputCandidate(std::move(arranged), current_input, original_state);
+            });
         spelled_by_character_set = true;
     }
 
@@ -971,36 +1042,42 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     const size_t itemCount = items.size();
 
     g_candidate_list_character_set = character_set;
+    g_carried_highlight_spelling.reset();
     g_candidate_list_spelled_by_character_set = spelled_by_character_set;
-    // UI-only mixed English rows are dropped by an engine rebuild; carry rows that still
-    // belong to the current prefix back before publishing the page.
-    if (!g_english_input_mode && (g_inputSession->current_scheme_type() == SchemeType::Quanpin ||
-                                  g_inputSession->current_scheme_type() == SchemeType::Shuangpin))
-    {
-        const std::string english_key = EnglishInputKey();
-        auto preserved = FanyImeIpc::PreservedMixedEnglish(previous_ui_items, english_key);
-        if (!preserved.empty())
-        {
-            bool appended = false;
-            for (WordItem &row : preserved)
-            {
-                const bool duplicate = std::any_of(items.begin(), items.end(), [&](const WordItem &item) {
-                    return item.source == CandidateSource::EnglishDictionary &&
-                           (item.pinyin.empty() ? item.word : item.pinyin) == (row.pinyin.empty() ? row.word : row.pinyin);
-                });
-                if (!duplicate)
-                {
-                    items.push_back(std::move(row));
-                    appended = true;
-                }
-            }
-            if (appended)
-                FanyImeIpc::NormalizeMixedCandidateOrder(items, 1, CurrentEnglishPlacement(items));
-        }
-    }
     ui.set_items(std::move(items));
     ui.page_input = current_input;
     ui.page_prefix_end = g_inputSession->prefix_end();
+    if (preserve_mixed_rows)
+    {
+        auto &rebuilt = ui.items;
+        const auto take_unique = [&](std::vector<WordItem> &from, std::vector<WordItem> &to) {
+            for (WordItem &item : from)
+            {
+                const auto same_word = [&](const WordItem &existing) { return existing.word == item.word; };
+                if (std::none_of(rebuilt.begin(), rebuilt.end(), same_word) &&
+                    std::none_of(to.begin(), to.end(), same_word))
+                    to.push_back(std::move(item));
+            }
+        };
+        std::vector<WordItem> english_additions;
+        std::vector<WordItem> other_additions;
+        take_unique(preserved_english, english_additions);
+        take_unique(preserved_mixed_rows, other_additions);
+        if (!english_additions.empty() || !other_additions.empty())
+        {
+            const size_t insert_at = (std::min)(static_cast<size_t>(1), rebuilt.size());
+            rebuilt.insert(rebuilt.begin() + static_cast<std::ptrdiff_t>(insert_at),
+                           std::make_move_iterator(english_additions.begin()),
+                           std::make_move_iterator(english_additions.end()));
+            // 其余来源的位置全由归一化按来源摆，追加的先后只决定同来源内的顺序，与原列表一致。
+            rebuilt.insert(rebuilt.end(), std::make_move_iterator(other_additions.begin()),
+                           std::make_move_iterator(other_additions.end()));
+            FanyImeIpc::NormalizeMixedCandidateOrder(rebuilt, 1, CurrentEnglishPlacement(rebuilt));
+            ui.item_total_count = static_cast<int>(rebuilt.size());
+            CAND_DIAG_LOGF(L"mixed rows preserved english={} other={} input_units={}", english_additions.size(),
+                           other_additions.size(), current_input.size());
+        }
+    }
     RefreshCandidatePageUi(false);
     PublishCandidateUiOwner(client_id, activation_epoch);
     const double uiMs = segment.Split();
@@ -1097,17 +1174,28 @@ bool EnsureCandidatePageForComposition(uint64_t client_id, uint64_t activation_e
 
 namespace
 {
-// 只换当前列表的写法，不重新组页：翻页扩展出的候选、已插入的云和 AI 候选、混输结果按原来的先后顺序留着。
-// 写法全归列表里别的底词的候选（「余」「馀」同在列表时的「馀」）切到繁体时不出现，切回简体也找不回来，
-// 要到下一次组页。高亮回到切换前那个底词的写法组组首，新列表里没有它时落在第一页第一项。
+// 只换当前列表的写法，不重新组页：翻页扩展出的候选、已插入的云候选、混输结果按原来的先后顺序留着；AI
+// 候选按归一化规则重摆。
+// 写法全归列表里别的底词的候选（「余」「馀」同在列表时的「馀」）切到繁体时挂在前面的组首上（排在最前时挂在
+// 归属底词的组首上），切回简体时收拢后放回组首后面，不丢。高亮落在切换前那种写法上：切到简体时带出那种写法
+// （g_carried_highlight_spelling），切回繁体时找回它；组里没有它、或新列表里没有那个底词时，落在组首或第一页
+// 第一项。
 void RespellCandidateListKeepingHighlight(const std::string &character_set)
 {
     auto &ui = Global::candidate_ui;
     const size_t highlighted_index = static_cast<size_t>(ui.current_page_start() + ui.selected_index_in_page);
     const bool selection_started = ui.selection_started;
+    const auto placement = CurrentEnglishPlacement(ui.items);
     auto respelled = FanyImeIpc::RespellCandidateList(
         std::move(ui.items), highlighted_index, ui.page_size,
-        [&](std::vector<WordItem> items) { return WithTraditionalVariantsFor(std::move(items), character_set); });
+        [&](std::vector<WordItem> items) {
+            return FanyImeIpc::ExpandedWithAiPlacement(
+                std::move(items), placement, [&](std::vector<WordItem> expanded) {
+                    return WithTraditionalVariantsFor(std::move(expanded), character_set);
+                });
+        },
+        g_carried_highlight_spelling);
+    g_carried_highlight_spelling = std::move(respelled.carried);
     ui.set_items(std::move(respelled.items));
     ui.page_index = respelled.highlight.page_index;
     ui.selected_index_in_page = respelled.highlight.index_in_page;
@@ -1120,9 +1208,9 @@ bool RespellCandidatesForCharacterSetChange()
     if (!g_inputSession || Global::candidate_ui.items.empty() || IsCandidateSubPageActive() ||
         g_candidate_list_character_set == GetConfiguredCharacterSet())
         return false;
-    if (!FanyImeIpc::CandidateListFollowsCharacterSet(
-            /*japanese_scheme=*/g_inputSession->current_scheme_type() == SchemeType::JapaneseRomaji,
-            /*radical_candidate_list=*/IsRadicalCandidateListActive(), /*english_input_mode=*/g_english_input_mode))
+    if (!FanyImeIpc::CandidateListFollowsCharacterSet(g_inputSession->current_scheme_type(),
+                                                      /*radical_candidate_list=*/IsRadicalCandidateListActive(),
+                                                      /*english_input_mode=*/g_english_input_mode))
         return false;
     const FanyImeIpc::CandidateUiOwner owner = SnapshotCandidateUiOwner();
     if (!owner || !IsPipeActivationCurrent(owner.client_id, owner.activation_epoch))

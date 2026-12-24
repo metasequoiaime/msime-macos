@@ -22,7 +22,10 @@
 #include "tip_log.h"
 #include "engine/contracts/preedit_caret_map.h"
 #include "engine/contracts/romaji_preedit.h"
-#include "engine/contracts/trilingual_input.h"
+#include "engine/contracts/japanese_bracket_candidates.h"
+#include "engine/contracts/multilingual_input.h"
+#include "engine/contracts/romaji_preedit.h"
+#include "japanese_pair_punctuation.h"
 #include "config/ime_config.h"
 
 namespace
@@ -31,22 +34,6 @@ constexpr HRESULT kHrProjectionInvalidated = static_cast<HRESULT>(0x0004A002);
 constexpr HRESULT kHrCommitReplyAmbiguous = static_cast<HRESULT>(0x8004A001u);
 constexpr size_t PAIRED_PUNCTUATION_MAX_DEPTH = 16;
 constexpr auto SMART_PUNCTUATION_REPEAT_INTERVAL = std::chrono::milliseconds(2000);
-
-bool IsPairedPunctuationClosing(WCHAR ch)
-{
-    switch (ch)
-    {
-    case L'”':
-    case L'’':
-    case L'】':
-    case L'》':
-    case L'〉':
-    case L'）':
-        return true;
-    default:
-        return false;
-    }
-}
 
 WCHAR GetPairedPunctuationStepOverCandidate(WCHAR wch, const std::wstring &resolved)
 {
@@ -62,7 +49,7 @@ WCHAR GetPairedPunctuationStepOverCandidate(WCHAR wch, const std::wstring &resol
     {
         return L'’';
     }
-    return IsPairedPunctuationClosing(resolved[0]) ? resolved[0] : 0;
+    return FanyPairedPunctuation::IsClosing(resolved[0]) ? resolved[0] : 0;
 }
 
 // Key/PunctuationCommitText.h
@@ -151,8 +138,8 @@ HRESULT TextService::_KeyStateHandler(KEYSTROKE_CATEGORY category, KEYSTROKE_FUN
         return candidate ? _HandleCandidateFinalizeForVKReturn() : E_NOTIMPL;
     case FUNCTION_INSERT_TEXT:
         return _HandleInsertText(prefetchedText);
-    case FUNCTION_CYCLE_INPUT_MODE:
-        return _HandleCycleInputMode(prefetchedText);
+    case FUNCTION_LANGUAGE_SWITCH_MODE:
+        return _HandleLanguageSwitchMode(code, prefetchedText);
     case FUNCTION_UPDATE_VOICE_COMPOSITION:
         return _HandleUpdateVoiceComposition(prefetchedText);
     case FUNCTION_COMMIT_VOICE_COMPOSITION:
@@ -193,6 +180,8 @@ HRESULT TextService::_KeyStateHandler(KEYSTROKE_CATEGORY category, KEYSTROKE_FUN
     case FUNCTION_MOVE_PAGE_DOWN:
     case FUNCTION_MOVE_PAGE_TOP:
     case FUNCTION_MOVE_PAGE_BOTTOM:
+    case FUNCTION_MOVE_HOME:
+    case FUNCTION_MOVE_END:
         if (composing)
             return _HandleCompositionArrowKey(function, requestId);
         if (candidate)
@@ -355,16 +344,19 @@ HRESULT TextService::_HandleInsertText(const std::wstring &text)
     return _HandleCompleteCommitFirst();
 }
 
-HRESULT TextService::_HandleCycleInputMode(const std::wstring &payload)
+HRESULT TextService::_HandleLanguageSwitchMode(UINT code, const std::wstring &payload)
 {
-    FanyImeTrilingualInput::Mode destination;
+    FanyImeMultilingualInput::Mode destination;
     std::wstring commitText;
-    if (!FanyImeTrilingualInput::ParsePayload(payload, destination, commitText))
+    if (!FanyImeMultilingualInput::ParsePayload(payload, destination, commitText))
     {
         return E_INVALIDARG;
     }
-    const auto expectedDestination = FanyImeTrilingualInput::Next(
-        _engine.GetIMEMode() != FALSE, Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed));
+    const bool japanese = Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed);
+    const auto expectedDestination =
+        code == 'R' ? (japanese ? FanyImeMultilingualInput::Mode::Chinese : FanyImeMultilingualInput::Mode::Japanese)
+                    : FanyImeMultilingualInput::DestinationForTarget(_engine.GetIMEMode() != FALSE, japanese,
+                                                                     GetEffectiveLanguageSwitchTarget(), false);
     if (!commitText.empty())
     {
         const HRESULT result = _composing ? _SetCompositionTextAndSelection(commitText) : _AddCharAndFinalize(commitText);
@@ -378,19 +370,21 @@ HRESULT TextService::_HandleCycleInputMode(const std::wstring &payload)
     {
         return result;
     }
-    result = _engine.SetIMEModeForLanguageCycle(destination != FanyImeTrilingualInput::Mode::English);
+    result = _engine.SetIMEModeForLanguageSwitch(destination != FanyImeMultilingualInput::Mode::English);
     if (result != S_OK)
     {
         return result;
     }
-    if (destination != FanyImeTrilingualInput::Mode::English)
+    if (destination != FanyImeMultilingualInput::Mode::English)
     {
-        Global::JapaneseInputModeEnabled.store(destination == FanyImeTrilingualInput::Mode::Japanese,
+        Global::JapaneseInputModeEnabled.store(destination == FanyImeMultilingualInput::Mode::Japanese,
                                                std::memory_order_relaxed);
     }
+    // 中文 ↔ 日语不改变开关状态，宽度要在这里按新语言恢复。
+    _engine.SyncCharacterWidthWithImeMode(destination != FanyImeMultilingualInput::Mode::English);
     _ClearPairedPunctuationStack();
     _engine.SendCaretStateSwitchEvent(FanyImePipeEventType::IMESwitch,
-                                      destination != FanyImeTrilingualInput::Mode::English);
+                                      destination != FanyImeMultilingualInput::Mode::English);
     _SendCurrentImeStatusSnapshot();
     _NotifyStatusObserver();
     return destination == expectedDestination ? S_OK : kHrProjectionInvalidated;
@@ -406,6 +400,7 @@ HRESULT TextService::_HandleCommitCandidateAndContinue(const std::wstring &paylo
     }
     const std::wstring buffer = _engine.GetKeystrokeBuffer();
 
+    const std::wstring sourceText = commitText;
     commitText = _ApplyCharacterWidthForCommit(commitText);
     if (!_composing)
     {
@@ -422,7 +417,16 @@ HRESULT TextService::_HandleCommitCandidateAndContinue(const std::wstring &paylo
     const std::wstring remainder = buffer.substr(consume);
     const std::wstring remainderText = _ApplyCharacterWidthForCommit(remainder);
 
-    if (!commitText.empty())
+    if (!commitText.empty() && consume == 1 && _IsPairedJapaneseBracketComposition())
+    {
+        // 括号候选开着时接着打字母：这个括号照选中它那样补全或跨过另一半。
+        const HRESULT hr = _CommitBracketTextWithPairs(sourceText, !remainder.empty());
+        if (FAILED(hr))
+        {
+            return hr;
+        }
+    }
+    else if (!commitText.empty())
     {
         HRESULT hr = _InsertTextToComposition(commitText);
         if (FAILED(hr))
@@ -889,6 +893,12 @@ HRESULT TextService::_HandleCompositionArrowKey(KEYSTROKE_FUNCTION keyFunction, 
         (void)_SetCompositionCaretSelection();
         return S_OK;
     }
+    if (keyFunction == FUNCTION_MOVE_HOME || keyFunction == FUNCTION_MOVE_END)
+    {
+        _engine.MoveCaretToEdge(keyFunction == FUNCTION_MOVE_END);
+        (void)_SetCompositionCaretSelection();
+        return S_OK;
+    }
     // 翻页 / 高亮：候选窗由 server 画、server 维护分页（AdviseUIChangedByArrowKey 只动本地镜像）。
     return S_OK;
 }
@@ -1029,6 +1039,26 @@ HRESULT TextService::_HandleCompositionPunctuation(UINT code, WCHAR wch, std::ui
         }
     }
 
+    if (punctuationStr.size() >= 2 && _IsPairedJapaneseBracketComposition())
+    {
+        // 括号候选开着时打标点：高亮的括号和标点一起上屏，这个括号也有自己的另一半，下面只看末尾一个字的处理顾不到。
+        const bool lastOpensPair = _GetPairedPunctuationClosingFor(punctuationStr.back()) != 0;
+        const WCHAR beforeLast = !lastOpensPair && CompositionEngine::IsSmartPunctuationChinese(punctuationStr.back())
+                                     ? punctuationStr[punctuationStr.size() - 2]
+                                     : 0;
+        hr = _CommitBracketTextWithPairs(punctuationStr, /*compositionFollows=*/false);
+        if (FAILED(hr))
+        {
+            return hr;
+        }
+        if (lastOpensPair)
+        {
+            _engine.BalanceNestPairAfterAutoClose(wch);
+        }
+        _NoteCommittedChinesePunctuation(punctuationStr, lastOpensPair, beforeLast);
+        return S_OK;
+    }
+
     const WCHAR pairedOpening = punctuationStr.empty() ? 0 : punctuationStr.back();
     const WCHAR pairedClosing = pairedPunctuationEnabled ? _GetPairedPunctuationClosingFor(pairedOpening) : 0;
     if (pairedClosing != 0)
@@ -1117,11 +1147,24 @@ HRESULT TextService::_HandleCandidateFinalize(std::uint64_t requestId, const std
     HRESULT hr = S_OK;
     const size_t keystrokeBufLen = _engine.GetVirtualKeyLength();
     const std::wstring pendingCommitCandidate = _ApplyCharacterWidthForCommit(prefetchedText);
+    // 选定的日语括号是 server 给的文字，不是打出来的标点键：先结束只装着括号键的组合，再走标点上屏那条路，
+    // 成对记录、文档前瞻、智能标点状态和光标移动都留在一处。
+    const bool pairedJapaneseBracket = _IsPairedJapaneseBracketComposition() && keystrokeBufLen == 1;
+    const auto commitJapaneseBracketCandidate = [&](const std::wstring &commitText) -> HRESULT {
+        const HRESULT cancelResult = _HandleCancel();
+        if (FAILED(cancelResult))
+            return cancelResult;
+        return _HandleCompositionPunctuation(0, 0, requestId, commitText);
+    };
 
     if (keystrokeBufLen)
     {
         if (!pendingCommitCandidate.empty())
         {
+            if (pairedJapaneseBracket && pendingCommitCandidate.size() == 1)
+            {
+                return commitJapaneseBracketCandidate(pendingCommitCandidate);
+            }
             if (pendingCommitCandidate.find(L'\n') != std::wstring::npos)
             {
                 return _CommitMultilineCandidate(pendingCommitCandidate);
@@ -1147,6 +1190,11 @@ HRESULT TextService::_HandleCandidateFinalize(std::uint64_t requestId, const std
         if (reply.msgType == FanyImeReplyType::OutofRange)
         {
             return hr;
+        }
+        else if (pairedJapaneseBracket && reply.text.size() == 1 &&
+                 (reply.msgType == FanyImeReplyType::CommitExactText || reply.msgType == FanyImeReplyType::Normal))
+        {
+            return commitJapaneseBracketCandidate(reply.text);
         }
         else if (reply.msgType == FanyImeReplyType::Normal || reply.msgType == FanyImeReplyType::NormalVerbatim)
         {
@@ -1187,7 +1235,17 @@ HRESULT TextService::_HandleCandidateFinalizeForVKReturn()
 {
     HRESULT hr = S_OK;
     WCHAR committedLastChar = 0;
-    const std::wstring commitText = _wordForCreatingWord + _engine.GetKeystrokeBuffer();
+    const std::wstring &rawBuffer = _engine.GetKeystrokeBuffer();
+    const bool fullJapanese = Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed);
+    std::wstring commitSource = _wordForCreatingWord + rawBuffer;
+    if (FanyImeTemporaryJapanese::KanaEnterCommit(fullJapanese, GetTemporaryJapanesePolicy(), rawBuffer.data(),
+                                                  rawBuffer.size()))
+    {
+        // 行内显示的是假名，按键缓冲里还是罗马字：回车上屏看到的读音，包括已经选定的前缀。
+        commitSource =
+            japanese::FormatKanaCommit(std::string(rawBuffer.begin(), rawBuffer.end()), !fullJapanese, _wordForCreatingWord);
+    }
+    const std::wstring commitText = _ApplyCharacterWidthForCommit(commitSource);
     _wordForCreatingWord.clear();
     _pendingCreateWordPreedit.clear();
     if (!commitText.empty())
@@ -1405,8 +1463,9 @@ void TextService::_TerminateComposition(bool hostEnded)
         written = _ApplyChineseAsciiSpacing(text);
         _RememberChineseAsciiSpacingText(written);
     }
-    // _CaptureCompositionStats：结束组合时留在文档里的文本就是上屏的文本。
-    MsimeStats::QueueStatisticsEvent(MsimeStats::ClassifyText(written.c_str(), written.size()));
+    // _CaptureCompositionStats：只有主动上屏才计数。宿主或焦点离开替用户结束的组合留在文档里，但不是用户上屏的。
+    if (!hostEnded)
+        MsimeStats::QueueStatisticsEvent(MsimeStats::ClassifyText(written.c_str(), written.size()));
     _client->InsertText(written);
 }
 
@@ -1731,28 +1790,10 @@ bool TextService::_SmartPunctuationFingerprintMatches(WCHAR beforeChar)
 
 WCHAR TextService::_GetPairedPunctuationClosingFor(WCHAR opening)
 {
-    switch (opening)
-    {
-    case L'“':
-        return L'”';
-    case L'‘':
-        return L'’';
-    case L'【':
-        return L'】';
-    case L'{':
-        return L'}';
-    case L'《':
-        return L'》';
-    case L'〈':
-        return L'〉';
-    case L'（':
-        return L'）';
-    default:
-        return 0;
-    }
+    return FanyPairedPunctuation::ClosingFor(opening);
 }
 
-void TextService::_PushPairedPunctuation(WCHAR opening, WCHAR closing)
+void TextService::_PushPairedPunctuation(WCHAR opening, WCHAR closing, bool requiresReadback)
 {
     if (opening == 0 || closing == 0)
     {
@@ -1766,6 +1807,7 @@ void TextService::_PushPairedPunctuation(WCHAR opening, WCHAR closing)
     entry.opening = opening;
     entry.closing = closing;
     entry.focusToken = _CaptureFocusSessionToken();
+    entry.requiresReadback = requiresReadback;
     _pairedPunctuationStack.push_back(entry);
 }
 
@@ -1787,7 +1829,7 @@ bool TextService::_TryStepOverPairedPunctuation(WCHAR closing)
         return false;
     }
     const WCHAR following = _GetFollowingDocumentChar();
-    if (following != 0 && following != closing)
+    if (!FanyPairedPunctuation::CanStepOver(closing, following, top.requiresReadback))
     {
         _ClearPairedPunctuationStack();
         return false;
@@ -1797,6 +1839,93 @@ bool TextService::_TryStepOverPairedPunctuation(WCHAR closing)
     _InvalidateSmartPunctuationShadow();
     _QueuePairedPunctuationCaretMove(1);
     return true;
+}
+
+bool TextService::_IsPairedJapaneseBracketComposition()
+{
+    if (!_composing || !Global::JapaneseInputModeEnabled.load(std::memory_order_relaxed) ||
+        !Global::PairedPunctuationEnabled.load(std::memory_order_relaxed) ||
+        (_client && Global::IsPairedPunctuationExcludedProcess(_client->BundleIdentifier())))
+    {
+        return false;
+    }
+    const std::wstring &buffer = _engine.GetKeystrokeBuffer();
+    return !buffer.empty() && FanyImeJapaneseBrackets::IsCandidateKey(static_cast<std::uint32_t>(buffer.front()));
+}
+
+bool TextService::_TryOpenPairInPlace(WCHAR opening, WCHAR closing)
+{
+    // 光标刚好在开括号之后。先确认宿主给读文档，读不到就无从确认光标，也收不回多写的另一半。
+    if (_client == nullptr || _client->TextBeforeCaret(1) != std::wstring(1, opening))
+    {
+        return false;
+    }
+    _client->InsertText(std::wstring(1, closing));
+    if (!_client->MoveCaretNow(-1) || _GetFollowingDocumentChar() != closing)
+    {
+        // 光标没能停在另一半前面：收回它，免得后面的文字落到括号外。
+        if (_client->TextBeforeCaret(1) == std::wstring(1, closing))
+            (void)_client->ReplaceTextBeforeCaret(1, L"");
+        return false;
+    }
+    _PushPairedPunctuation(opening, closing, /*requiresReadback=*/true);
+    return true;
+}
+
+HRESULT TextService::_CommitBracketTextWithPairs(const std::wstring &text, bool compositionFollows)
+{
+    // 组合里只有那个括号键，先去掉它，光标两侧就都是文档里的文字。
+    HRESULT hr = _HandleCancel();
+    if (FAILED(hr))
+    {
+        return hr;
+    }
+    for (std::size_t i = 0; i < text.size(); ++i)
+    {
+        const WCHAR ch = text[i];
+        const WCHAR closing = _GetPairedPunctuationClosingFor(ch);
+        WCHAR trackedClosing = 0;
+        if (!_pairedPunctuationStack.empty() && _IsFocusSessionCurrent(_pairedPunctuationStack.back().focusToken))
+        {
+            trackedClosing = _pairedPunctuationStack.back().closing;
+        }
+        const WCHAR following = trackedClosing != 0 ? _GetFollowingDocumentChar() : 0;
+        if (FanyPairedPunctuation::DecideBracketTextAction(ch, trackedClosing, following) ==
+                FanyPairedPunctuation::BracketTextAction::StepOver &&
+            _client != nullptr && _client->MoveCaretNow(1))
+        {
+            _pairedPunctuationStack.pop_back();
+            continue;
+        }
+        if (FanyPairedPunctuation::IsClosing(ch))
+        {
+            _ClearPairedPunctuationStack();
+        }
+        // 最后一个字后面没有别的内容，它的另一半可以用普通的（可能走方向键的）光标移动。
+        const bool deferCaret = closing != 0 && !compositionFollows && i + 1 == text.size();
+        std::wstring written = _ApplyCharacterWidthForCommit(std::wstring(1, ch));
+        if (deferCaret)
+        {
+            written.push_back(closing);
+        }
+        hr = _AddCharAndFinalize(written);
+        if (FAILED(hr))
+        {
+            return hr;
+        }
+        if (deferCaret)
+        {
+            _PushPairedPunctuation(ch, closing);
+            _QueuePairedPunctuationCaretMove(-1);
+        }
+        else if (closing != 0)
+        {
+            (void)_TryOpenPairInPlace(ch, closing);
+        }
+    }
+    _ClearSmartPunctuationAction();
+    _InvalidateSmartPunctuationShadow();
+    return S_OK;
 }
 
 void TextService::_NoteKeyForPairedPunctuation(UINT code)
@@ -1822,8 +1951,10 @@ void TextService::_NoteKeyForPairedPunctuation(UINT code)
     case VK_DELETE:
     case VK_INSERT:
     case VK_RETURN:
-    case VK_TAB:
     case VK_ESCAPE:
+        _ClearPairedPunctuationStack();
+        return;
+    case VK_TAB:
     case VK_LEFT:
     case VK_RIGHT:
     case VK_UP:
@@ -1832,6 +1963,10 @@ void TextService::_NoteKeyForPairedPunctuation(UINT code)
     case VK_END:
     case VK_PRIOR:
     case VK_NEXT:
+        // 候选开着时这些键移动的是高亮或组合里的光标，文档光标没动。
+        if (FanyPairedPunctuation::KeepsPairStackInCandidateSession(code,
+                                                                    _composing || _candidateMode != CANDIDATE_NONE))
+            return;
         _ClearPairedPunctuationStack();
         return;
     default:

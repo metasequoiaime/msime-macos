@@ -42,24 +42,32 @@ replay an ambiguously delivered toggle; older peers simply omit the optional bit
 
 `tests/windows_ipc_contract.cpp` executes wire-layout/upgrade/framing cases on all Engine CI platforms and both Windows TSF architectures.
 
-`TrilingualCycle` is optional. A supporting client advertises its capability and consumes
-the existing configured language hotkeys only while the Server's `TrilingualCycleChanged`
-setting (`[keybindings] trilingual_cycle`) is enabled. After matching a hotkey through the
-existing shortcut handler, the client sends a normalized `VK_SHIFT` whose `modifiers_down`
-carries `FanyImeTrilingualInput::EncodeCycleRequest(ime_open, japanese)`: an explicit request
-bit plus the client's own OPENCLOSE and native-language state. A plain `VK_SHIFT` is still the
-binary toggle and is never treated as a cycle, and raw Shift key-down events never request one.
+`LanguageSwitchRequest` (bit 6) is optional. The three-language rotation feature itself was
+removed. After matching a hotkey through the existing shortcut handler, a supporting client
+sends a normalized `VK_SHIFT`
+whose `modifiers_down` carries
+`FanyImeMultilingualInput::EncodeLanguageSwitchRequest(ime_open, japanese)`: an explicit request bit plus
+the client's own OPENCLOSE and native-language state. A plain `VK_SHIFT` is still the binary
+toggle and is never treated as a request, and raw Shift key-down events never request one.
 The Server computes the destination from the request's state with
-`FanyImeTrilingualInput::Destination`; if its setting was turned off while the request was in
-flight, it still answers, with the binary-toggle destination.
-The Server retains any already selected word prefix and commits the remaining raw spelling,
-matching the existing language toggle. It replies with `TrilingualCycle`: destination
-(`0` Chinese, `1` Japanese, `2` English),
-a tab separator, and the exact text to commit. The client commits and ends composition before
+`FanyImeMultilingualInput::DestinationForTarget`. The Server retains any already selected word
+prefix and commits the remaining raw spelling, matching the existing language toggle. It
+replies with `LanguageSwitchDestination`: destination (`0` Chinese, `1` Japanese, `2` English), a tab
+separator, and the exact text to commit. The client commits and ends composition before
 applying the destination compartment in the same edit session. The Server must not also send
 a worker candidate commit or compartment switch for that key, and leaves the requester out of
 the `InputModeChanged` broadcast: the reply is that client's language update.
 Clients that did not negotiate the capability retain their existing language toggle.
+
+`LanguageSwitchTarget` (bit 23) is optional. The Server reads the shared
+`[keybindings] language_switch_target` setting (`follow` or `chinese_japanese`) and sends
+the resolved destination to TSF in Worker `LanguageSwitchTargetChanged` (opcode 52, payload
+one character `0`..`1` in `FanyImeMultilingualInput::Target` order). The DLL projects the next
+keys with `DestinationForTarget` from that Server value instead of reading `config.toml`, so
+AppContainer hosts get the same target. `follow` keeps the default-language/English toggle;
+`chinese_japanese` uses the explicit request path above. Clients without the bit keep the
+legacy behavior, and `LegacyLanguageCycleChanged` stays a legacy compatibility message with
+the rotation disabled.
 
 `backend/protocol.json` 定义 MSIME-Backend 的可选共通 HTTP 服务 API，详见[后端协议与兼容性](backend/README.md)。
 
@@ -80,3 +88,73 @@ Policy is sent on activation before FocusSessionReady, on Worker registration,
 and when configuration or dedicated English mode changes. A TIP keeps policy
 per bound service, clears it on disconnect, and ignores replaced-pipe frames.
 Older clients and older Servers retain temporary R mode's previous key policy.
+
+### Server-initiated composition cancel
+
+`ServerCompositionCancel` (bit 9) is optional. Only clients that negotiate it
+receive Worker `CancelComposition` (opcode 42, empty payload): drop the current
+composition without committing, as Esc does. The Server sends it after clearing
+its own composition for a shortcut its low-level keyboard hook caught while the
+candidate window was shown (Ctrl+Alt+Enter, the DR Dict preedit lookup); some
+hosts never hand Alt chords to TSF. The client applies it only to the focus
+session and composition epoch current when it arrives. For a client without the
+bit the Server performs the lookup and leaves both compositions as they were.
+
+### Focus field attestation
+
+`FocusFieldAttestation` (bit 10) is optional. A client that negotiated it sends
+Main `FocusFieldState` (event 18) right after each successful `ClientActivated`
+and whenever its focused TSF document or that document's top context changes.
+`request_id` is the focus token of the activation the state belongs to,
+`keycode` is `1` when the document has a context that is not read-only, and
+`modifiers_down` is a per-thread serial that changes with the focused field.
+The event never activates or re-routes a client; the Server only records it for
+the client's current focus token and ignores a state whose token is stale.
+
+The Server's voice input treats a positive state on the foreground-bound active
+client as the input target's editability and identity (TSF serial plus the
+focused HWND and the foreground window), instead of UI Automation alone. That
+covers hosts whose UIA tree does not reach the text field (WebView2 visual
+hosting without an automation provider, a focused HWND and UIA element in
+different processes) and Chromium's lazily enabled accessibility, whose first
+query emits focus events that do not move the input. Without a positive state,
+or against an older client, the Server keeps the UIA-based decision.
+
+### Long commit text
+
+`LongCommitText` (bit 20) is optional. A reply that commits text (`Normal` or
+`CommitExactText`) holds at most 199 UTF-16 units in one packet; quick phrases
+may be up to 4096. Only to a client that negotiated the bit does the Server send
+a longer text, as reply `CommitLongText` (opcode 16) frames defined in
+`long_commit_text.h`: every frame carries the request id of the reply and a
+header of flags (first/last), a non-zero generation and the base type the text
+stands for. The Server writes all frames of one text back to back on the reply
+pipe inside one critical section, and the cap keeps a whole text (at most 23
+frames) below the reply pipe buffer, so there is no acknowledgement, window or
+flow control. The client assembles them on its normal reply read path and hands
+its consumer one reply of the base type; any frame that does not continue the
+text in progress is a broken stream and takes the existing malformed-frame
+reset. A client without the bit gets `OutofRange` for such a selection, and the
+composition stays as it was.
+
+### Verbatim candidate text
+
+`VerbatimCandidate` (bit 21) is optional. The Server answers a committed quick
+phrase with reply `NormalVerbatim` (opcode 17): its `candidate_string` is the
+Normal candidate text, but the user wrote it and the client must commit it
+without character-width conversion. The client still appends punctuation where
+it would for `Normal`. Without the bit the Server keeps sending `Normal`, so an
+older client never receives an unknown opcode. Long verbatim texts keep the
+same reply type as their base type (`long_commit_text.h`).
+
+### Japanese bracket candidates
+
+`JapaneseBracketCandidates` (bit 22) is optional. With
+`input.japanese_bracket_candidates` enabled, a supporting Server may answer a
+standalone `[` `]` `{` `}` in full-width Japanese punctuation mode with a fresh
+`CompositionRestored` payload whose remaining raw is that one bracket and whose
+committed word is empty. The reply starts a one-key candidate composition; the
+usual candidate selection path commits the chosen bracket. Only a client that
+can start a Roman Japanese composition from an empty state (an old DLL would
+swallow the reply) advertises the bit. Other clients keep the existing direct
+`CommitExactText` behavior.

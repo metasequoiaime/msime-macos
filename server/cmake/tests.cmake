@@ -155,6 +155,11 @@ if(BUILD_TESTING AND TARGET msime_server_ipc)
     target_compile_options(msime_input_pipeline_e2e PRIVATE -Wno-nonportable-include-path)
     set_target_properties(msime_input_pipeline_e2e PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${MSIME_SERVER_RUNTIME_DIR})
     add_test(NAME input_pipeline_e2e COMMAND msime_input_pipeline_e2e)
+    foreach(policy_test character_width_follows_language japanese_pair_punctuation)
+        add_executable(test_${policy_test} ${MSIME_REPO_ROOT}/macos/tests/${policy_test}_test.cpp)
+        target_include_directories(test_${policy_test} PRIVATE ${MSIME_REPO_ROOT}/macos/src)
+        add_test(NAME ${policy_test} COMMAND test_${policy_test})
+    endforeach()
     set_tests_properties(input_pipeline_e2e PROPERTIES
         FIXTURES_REQUIRED input_pipeline_data TIMEOUT 120
         ENVIRONMENT "METASEQUOIA_IME_LOG_DIR=${CMAKE_BINARY_DIR}/test-data/logs;METASEQUOIA_IME_DATA_DIR=${MSIME_PIPELINE_TEST_DATA_DIR};METASEQUOIA_IME_CONFIG_DIR=${MSIME_PIPELINE_TEST_CONFIG_DIR};METASEQUOIA_IME_AUX_PORT_NAME=com.metasequoiaime.inputmethod.MetasequoiaIME.aux.pipeline-test")

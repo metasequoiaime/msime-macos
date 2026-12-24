@@ -964,6 +964,12 @@ bool ParseMetadata(const Json &value, ShortcutMetadata &out)
     }
     return true;
 }
+
+std::wstring LanguageSwitchFollowLabel(const SettingsModel &model)
+{
+    return model.GetString("input.mode", "chinese") == "japanese" ? L"跟随默认语言（日文 ↔ 英语）"
+                                                                  : L"跟随默认语言（中文 ↔ 英语）";
+}
 } // namespace
 
 VisualPtr BuildShortcutPage(PageContext &context)
@@ -995,18 +1001,29 @@ VisualPtr BuildShortcutPage(PageContext &context)
         page.AddRaw(FlatCard(column), kPageGap);
     }
 
-    // 中英文切换
+    // 切换输入语言
     {
         auto column = std::make_shared<Column>(0.0f);
-        column->Add(Heading(L"中英文切换", L"勾选启用对应快捷键；Ctrl+Space 由 macOS 系统管理，此处不控制"));
+        column->Add(
+            Heading(L"切换输入语言", L"以下快捷键共用同一个切换目标；Ctrl+Space 由 macOS 系统管理，此处不控制"));
         column->Add(Options({BindCheck(context, L"Shift", "keybindings.switch_language_shift"),
                              BindCheck(context, L"Ctrl", "keybindings.switch_language_ctrl"),
                              BindCheck(context, L"Ctrl + Option + Space", "keybindings.switch_language_ctrl_alt_space")}));
-        auto cycle = Heading(L"", L"开启后，上面勾选的快捷键按 中文 → 日文 → 英文 → 中文 "
-                                  L"依次切换；有输入时先上屏原始字母，中文和日文分别保留各自的输入方案");
-        cycle->SetMargin({0.0f, 12.0f, 0.0f, 0.0f});
-        column->Add(cycle);
-        column->Add(Options({BindCheck(context, L"允许中日英循环切换", "keybindings.trilingual_cycle")}));
+        const std::wstring followLabel = LanguageSwitchFollowLabel(*model);
+        auto target = BindDropdown(context, "keybindings.language_switch_target",
+                                   Options({{"follow", followLabel.c_str()}, {"chinese_japanese", L"中文 ↔ 日文"}}));
+        context.OnConfig([weak = std::weak_ptr<Dropdown>(target), model]() {
+            auto control = weak.lock();
+            if (!control)
+                return;
+            const std::wstring label = LanguageSwitchFollowLabel(*model);
+            auto options = control->GetOptions();
+            if (options.empty() || options.front().label == label)
+                return;
+            options.front().label = label;
+            control->SetOptions(std::move(options));
+        });
+        column->Add(RowList({std::make_shared<ShortcutRow>(RowLabel(L"切换目标"), target)}));
         // f0: margin-top 12px, a rule, then the guide 16px below it inside 20px sides.
         auto guideBox = std::make_shared<msimeui::Container>(std::make_shared<SystemGuide>());
         guideBox->SetPadding({20.0f, 16.0f, 20.0f, 20.0f});

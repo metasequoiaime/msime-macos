@@ -7,6 +7,7 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <thread>
@@ -70,6 +71,16 @@ void Lookup(const std::wstring &word, const Placement &placement)
     const std::string payload = BuildCopyDataPayload(word, placement);
     if (SendLookup(payload))
         return;
+    // 已经在运行、只是端口还没开（正在启动）时，再次「启动」不会把参数交给它，所以等端口开了再发。
+    if (!msime::mac::workspace::RunningApplicationPids(kDrDictBundleId).empty())
+    {
+        for (int attempt = 0; attempt < 50; ++attempt)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (SendLookup(payload))
+                return;
+        }
+    }
     LaunchLookup(word, placement);
 }
 

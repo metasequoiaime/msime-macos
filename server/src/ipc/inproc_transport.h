@@ -45,8 +45,12 @@ namespace FanyImeInproc
 // 进程内前端声明的能力：参考实现 server 支持的全部能力位。
 inline constexpr std::uint32_t kInprocClientCapabilities =
     FanyImeProtocol::Capabilities | FanyImeProtocol::CharacterSetShortcut | FanyImeProtocol::CompositionRestore |
-    FanyImeProtocol::CaretStateIndicator | FanyImeProtocol::TrilingualCycle | FanyImeProtocol::InputStateShortcuts |
-    FanyImeProtocol::TemporaryJapaneseLongVowel | FanyImeProtocol::JapaneseUnitEditing |
+    FanyImeProtocol::CaretStateIndicator | FanyImeProtocol::LanguageSwitchRequest |
+    FanyImeProtocol::LanguageSwitchTarget | FanyImeProtocol::InputStateShortcuts |
+    FanyImeProtocol::TemporaryJapaneseLongVowel | FanyImeProtocol::ReverseTemporaryInput |
+    FanyImeProtocol::JapaneseCandidateKeys | FanyImeProtocol::JapaneseScriptKeys |
+    FanyImeProtocol::JapaneseStandaloneMarks | FanyImeProtocol::JapaneseBracketCandidates |
+    FanyImeProtocol::JapaneseUnitEditing |
     FanyImeProtocol::JapaneseKanaLayout | FanyImeProtocol::JapaneseModeShortcut |
     FanyImeProtocol::VerbatimCandidate | FanyImeProtocol::VoiceInsertReceipt;
 

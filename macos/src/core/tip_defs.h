@@ -69,11 +69,13 @@ enum KEYSTROKE_FUNCTION
     FUNCTION_BACKSPACE_SEGMENT,
 
     // Ctrl+Left / Ctrl+Right inside a composition: Server moves the caret by one unit.
+    FUNCTION_MOVE_HOME,
+    FUNCTION_MOVE_END,
     FUNCTION_MOVE_LEFT_SEGMENT,
     FUNCTION_MOVE_RIGHT_SEGMENT,
 
     // Server-authoritative composition text and language destination.
-    FUNCTION_CYCLE_INPUT_MODE,
+    FUNCTION_LANGUAGE_SWITCH_MODE,
     FUNCTION_TOGGLE_ENGLISH_CANDIDATES,
 
     // Plain Left / Right while a horizontal candidate window is shown.

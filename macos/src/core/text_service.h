@@ -147,6 +147,7 @@ class TextService final : public CompositionEngine::Host
         return _bound.temporaryJapanesePolicy;
     }
     void NotifyServerImeToggleKey() override;
+    void NotifyFullwidthPreference(bool fullwidth, bool japanese) override;
 
     // ---- 传输回调（Connection 转进来，都在主线程）----
     void _OnReply(std::uint32_t msgType, std::uint64_t requestId, const std::wstring &payload);
@@ -195,7 +196,7 @@ class TextService final : public CompositionEngine::Host
             PunctuationCommit, // WM_AsyncPunctuationCommit
             NumberCommit,      // WM_AsyncNumberCandidateCommit
             ServerCandidateKey,
-            CycleInputMode,
+            LanguageSwitchMode,
         };
         Kind kind = Kind::KeyHandler;
         std::uint64_t requestId = FANY_IME_NO_REQUEST_ID;
@@ -238,6 +239,8 @@ class TextService final : public CompositionEngine::Host
         WCHAR opening = 0;
         WCHAR closing = 0;
         std::uint64_t focusToken = 0;
+        // 另一半是当场写进去的，跨过它之前要能从文档里读到它。
+        bool requiresReadback = false;
     };
 
     // ---------------- 传输与焦点会话（Ipc.cpp 客户端一侧）----------------
@@ -343,7 +346,7 @@ class TextService final : public CompositionEngine::Host
     void _RunFinalizeCandidate(PendingKeyRequest &request);
     void _RunPunctuationCommit(PendingKeyRequest &request);
     void _RunServerCandidateKey(PendingKeyRequest &request);
-    void _RunCycleInputMode(PendingKeyRequest &request);
+    void _RunLanguageSwitchMode(PendingKeyRequest &request);
     void _ClearPendingKeyRequests();
     bool _KeyStateNeedsServerReply(const _KEYSTROKE_STATE &keyState, UINT code) const;
 
@@ -360,7 +363,7 @@ class TextService final : public CompositionEngine::Host
     void _ClearCreatingWordState();
     HRESULT _HandleToogleIMEMode();
     HRESULT _HandleInsertText(const std::wstring &text);
-    HRESULT _HandleCycleInputMode(const std::wstring &payload);
+    HRESULT _HandleLanguageSwitchMode(UINT code, const std::wstring &payload);
     HRESULT _HandleCommitCandidateAndContinue(const std::wstring &payload);
     HRESULT _HandleUpdateVoiceComposition(const std::wstring &text);
     HRESULT _HandleCommitVoiceComposition(const std::wstring &text);
@@ -430,7 +433,13 @@ class TextService final : public CompositionEngine::Host
     WCHAR _GetPrecedingCharForSmartPunctuation();
     bool _SmartPunctuationFingerprintMatches(WCHAR beforeChar);
     static WCHAR _GetPairedPunctuationClosingFor(WCHAR opening);
-    void _PushPairedPunctuation(WCHAR opening, WCHAR closing);
+    void _PushPairedPunctuation(WCHAR opening, WCHAR closing, bool requiresReadback = false);
+    // 组合里只有一个日语括号键、括号候选开着，且成对标点对这个宿主生效。
+    bool _IsPairedJapaneseBracketComposition();
+    // 用 text（选定的括号加上跟它一起上屏的内容）替换那个组合，逐个补全或跨过成对的另一半。后面还要写字，
+    // 光标必须当场到位：宿主不支持当场移动光标时，照原样写这个括号，不补另一半。
+    HRESULT _CommitBracketTextWithPairs(const std::wstring &text, bool compositionFollows);
+    bool _TryOpenPairInPlace(WCHAR opening, WCHAR closing);
     void _ClearPairedPunctuationStack();
     bool _TryStepOverPairedPunctuation(WCHAR closing);
     void _NoteKeyForPairedPunctuation(UINT code);

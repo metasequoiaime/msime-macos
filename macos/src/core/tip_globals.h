@@ -16,6 +16,7 @@
 
 #include "tip_defs.h"
 #include "engine/contracts/enumeration_comma.h"
+#include "engine/contracts/multilingual_input.h"
 #include "engine/contracts/temporary_japanese_input.h"
 #include "engine/contracts/v_mode_input.h"
 
@@ -79,7 +80,12 @@ inline std::atomic_bool ChineseAsciiSpacingEnabled{false};
 // 规则见 engine/contracts/candidate_select_keys.h。
 inline std::atomic<unsigned> CandidateSelectKeys{0};
 inline std::atomic_bool JapaneseInputModeEnabled{false};
-inline std::atomic_bool TrilingualCycleEnabled{false};
+// 切换输入语言快捷键的目标（LanguageSwitchTargetChanged）：跟随默认语言，或中文 ↔ 日文。
+inline std::atomic<FanyImeMultilingualInput::Target> LanguageSwitchTarget{FanyImeMultilingualInput::Target::Follow};
+// 全半角跟随语言（FullwidthFollowsLanguageChanged）：开关与中文、日语各自记住的宽度。
+inline std::atomic_bool FullwidthFollowsLanguageEnabled{false};
+inline std::atomic_bool ChineseFullwidthEnabled{false};
+inline std::atomic_bool JapaneseFullwidthEnabled{false};
 inline std::atomic_bool CapsLockEnabled{false};
 inline std::atomic_bool TsfDiagnosticLogEnabled{false};
 inline std::atomic_bool StatisticsEnabled{false};

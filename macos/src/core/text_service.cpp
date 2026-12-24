@@ -779,7 +779,7 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
     case FanyImeWorkerReplyType::MidSentenceHelpcodeSemicolonChanged:
     case FanyImeWorkerReplyType::MidSentenceHelpcodeUppercaseChanged:
     case FanyImeWorkerReplyType::InputModeChanged:
-    case FanyImeWorkerReplyType::TrilingualCycleChanged:
+    case FanyImeWorkerReplyType::LegacyLanguageCycleChanged:
     case FanyImeWorkerReplyType::CapsLockChanged:
     case FanyImeWorkerReplyType::TsfDiagnosticLogChanged:
     case FanyImeWorkerReplyType::StatisticsEnabledChanged:
@@ -788,6 +788,15 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
     case FanyImeWorkerReplyType::DiscardSpellingOnBlurChanged:
     case FanyImeWorkerReplyType::ChineseAsciiSpacingChanged:
         validFrame = IsSingleFlag(payload);
+        break;
+    case FanyImeWorkerReplyType::LanguageSwitchTargetChanged: {
+        FanyImeMultilingualInput::Target target = FanyImeMultilingualInput::Target::Follow;
+        validFrame = payload.size() == 1 && FanyImeMultilingualInput::DecodeTargetPayload(payload[0], target);
+        break;
+    }
+    case FanyImeWorkerReplyType::FullwidthFollowsLanguageChanged:
+        validFrame = payload.size() == 3 && std::all_of(payload.begin(), payload.end(),
+                                                        [](wchar_t ch) { return ch == L'0' || ch == L'1'; });
         break;
     case FanyImeWorkerReplyType::CandidateSelectKeysChanged:
         validFrame = payload.size() == 1 && FanyImeCandidateSelectKeys::IsValidPayload(payload[0]);
@@ -986,10 +995,21 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
         break;
     case FanyImeWorkerReplyType::InputModeChanged:
         Global::JapaneseInputModeEnabled.store(payload[0] == L'1', std::memory_order_relaxed);
+        // 中文 ↔ 日语不改变开关状态，但对「全半角跟随语言」来说仍是换了语言。
+        _engine.SyncCharacterWidthWithImeMode(_engine.GetIMEMode());
         _NotifyStatusObserver();
         break;
-    case FanyImeWorkerReplyType::TrilingualCycleChanged:
-        Global::TrilingualCycleEnabled.store(payload[0] == L'1', std::memory_order_relaxed);
+    case FanyImeWorkerReplyType::LanguageSwitchTargetChanged: {
+        FanyImeMultilingualInput::Target target = FanyImeMultilingualInput::Target::Follow;
+        if (FanyImeMultilingualInput::DecodeTargetPayload(payload[0], target))
+            Global::LanguageSwitchTarget.store(target, std::memory_order_relaxed);
+        break;
+    }
+    case FanyImeWorkerReplyType::FullwidthFollowsLanguageChanged:
+        Global::FullwidthFollowsLanguageEnabled.store(payload[0] == L'1', std::memory_order_relaxed);
+        Global::ChineseFullwidthEnabled.store(payload[1] == L'1', std::memory_order_relaxed);
+        Global::JapaneseFullwidthEnabled.store(payload[2] == L'1', std::memory_order_relaxed);
+        _engine.SyncCharacterWidthWithImeMode(_engine.GetIMEMode());
         break;
     case FanyImeWorkerReplyType::TsfDiagnosticLogChanged:
         Global::TsfDiagnosticLogEnabled.store(payload[0] == L'1', std::memory_order_relaxed);
@@ -1310,6 +1330,18 @@ void TextService::NotifyServerImeToggleKey()
         modifiers &= ~0b001u;
     std::uint64_t requestId = 0;
     (void)_SendKeyEvent(VK_SHIFT, L'\0', modifiers, nullptr, 0, &requestId);
+}
+
+// SendFullwidthPreferenceEventToUIProcessViaNamedPipe：keycode=全角，wch=日语。
+void TextService::NotifyFullwidthPreference(bool fullwidth, bool japanese)
+{
+    if (_clientId == 0 || !_bound.mainConnected)
+        return;
+    FanyImeNamedpipeData frame{};
+    frame.event_type = FanyImePipeEventType::FullwidthPreferenceChanged;
+    frame.keycode = fullwidth ? 1u : 0u;
+    frame.wch = japanese ? 1 : 0;
+    _PostMainFrame(frame);
 }
 
 void TextService::SetImeOpenFromExternal(bool open)

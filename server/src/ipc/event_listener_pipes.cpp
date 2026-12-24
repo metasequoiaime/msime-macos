@@ -124,7 +124,7 @@ void SendInputModeState(const PipeClientActivation &activation)
                                             Global::DataFromServerMsgTypeToTsfWorkerThread::InputModeChanged,
                                             GetActiveInputMode() == "japanese" ? L"1" : L"0");
     SendTemporaryJapanesePolicy(activation);
-    SendTrilingualCycleState(activation.client_id, activation.epoch);
+    SendLanguageSwitchState(activation.client_id, activation.epoch);
 }
 
 bool IsKnownMainPipeEvent(UINT event_type)
@@ -140,6 +140,7 @@ bool IsKnownMainPipeEvent(UINT event_type)
     case FanyImePipeEventType::IMESwitch:
     case FanyImePipeEventType::PuncSwitch:
     case FanyImePipeEventType::DoubleSingleByteSwitch:
+    case FanyImePipeEventType::FullwidthPreferenceChanged:
     case FanyImePipeEventType::ClientHello:
     case FanyImePipeEventType::ClientActivated:
     case FanyImePipeEventType::ClientDeactivated:
@@ -187,6 +188,11 @@ bool IsValidMainPipeFrame(const FanyImeNamedpipeData &pipe_data)
         // activation instead of creating a server epoch that TSF cannot fence.
         return false;
     }
+    if (pipe_data.event_type == FanyImePipeEventType::FullwidthPreferenceChanged &&
+        (pipe_data.keycode > 1 || pipe_data.wch > 1 || pipe_data.request_id != 0))
+    {
+        return false;
+    }
     return true;
 }
 
@@ -225,6 +231,9 @@ void SendInitialWorkerConfiguration(uint64_t client_id)
     SendToTsfWorkerThreadClientViaNamedpipe(client_id,
                                             Global::DataFromServerMsgTypeToTsfWorkerThread::PairedPunctuationChanged,
                                             GetConfiguredPairedPunctuationEnabled() ? L"1" : L"0");
+    SendToTsfWorkerThreadClientViaNamedpipe(
+        client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::FullwidthFollowsLanguageChanged,
+        FormatFullwidthFollowsLanguageWorkerPayload());
     SendToTsfWorkerThreadClientViaNamedpipe(
         client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::DiscardSpellingOnBlurChanged,
         GetConfiguredDiscardSpellingOnBlurEnabled() ? L"1" : L"0");
@@ -270,7 +279,7 @@ void SendInitialWorkerConfiguration(uint64_t client_id)
                                             GetActiveInputMode() == "japanese" ? L"1" : L"0");
     SendToTsfWorkerThreadClientViaNamedpipe(client_id, FanyImeWorkerReplyType::TemporaryJapanesePolicyChanged,
                                             FanyNamedPipe::TemporaryJapanesePolicyPayload());
-    SendTrilingualCycleState(client_id);
+    SendLanguageSwitchState(client_id);
     SendToTsfWorkerThreadClientViaNamedpipe(client_id, Global::DataFromServerMsgTypeToTsfWorkerThread::CapsLockChanged,
                                             GetServerCapsLockState() != 0 ? L"1" : L"0");
     SendToTsfWorkerThreadClientViaNamedpipe(client_id,
@@ -509,6 +518,11 @@ bool HandleMainFrame(uint64_t clientId, uint64_t mainRegistrationId, const FanyI
 
     case FanyImePipeEventType::DoubleSingleByteSwitch: {
         EnqueueTask(TaskType::DoubleSingleByteSwitch, pipeData, activation.epoch);
+        break;
+    }
+
+    case FanyImePipeEventType::FullwidthPreferenceChanged: {
+        EnqueueTask(TaskType::FullwidthPreferenceChanged, pipeData, activation.epoch);
         break;
     }
 

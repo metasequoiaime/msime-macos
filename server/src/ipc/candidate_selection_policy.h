@@ -3,6 +3,7 @@
 #include "engine/core/word_item.h"
 #include "engine/local_modes/date_time_query.h"
 #include "ai/ai_candidate_position.h"
+#include "ipc/candidate_text_policy.h"
 #include "ordinary_slot_placement_policy.h"
 #include "original_input_candidate_policy.h"
 
@@ -87,6 +88,27 @@ inline bool ShouldStoreEarlyReturnPhrase(CandidateSource source, bool creating_w
     return !prefix_canonical_pinyin.empty();
 }
 
+/** 提前返回分支要落库的一条词：pinyin 是 canonical 全拼，word 是简体底词。 */
+struct EarlyReturnPhrase
+{
+    std::string pinyin;
+    std::string word;
+};
+
+/**
+ * 提前返回分支落库的词（何时落库见 ShouldStoreEarlyReturnPhrase）：读音是造词前缀与候选两段 canonical
+ * 全拼的拼接，前缀为空时只取候选的；词是两段的简体底词拼接。屏幕上显示的繁体写法不进用户词库。
+ */
+inline EarlyReturnPhrase EarlyReturnPhraseToStore(const std::string &prefix_canonical_pinyin, const ChosenText &prefix,
+                                                  const std::string &candidate_canonical_pinyin,
+                                                  const ChosenText &candidate)
+{
+    // 前缀为空时不能带上那个分隔符，'na'yi'tiao 这种前导撇号会让整条读音作废。
+    std::string pinyin = prefix_canonical_pinyin.empty() ? candidate_canonical_pinyin
+                                                         : prefix_canonical_pinyin + "'" + candidate_canonical_pinyin;
+    return {std::move(pinyin), prefix.word + candidate.word};
+}
+
 // 异步候选的槽位按普通候选数，快捷短语不占槽位，同一底词的繁体写法（variant_rank > 0 的项）
 // 也不另占槽位：越过 count 个普通候选后，先越过最后那个候选剩下的写法，再越过紧跟着的整组
 // 快捷短语，所以同一位置上快捷短语排在异步候选前面，写法组与快捷短语组都不会被拆开。
@@ -111,15 +133,21 @@ inline size_t IndexAfterLocalCandidates(const std::vector<WordItem> &items, size
 //                  没学过时用默认位置。
 //   require_exact  输入能读成拼音时置位：和输入完全相同的英文词优先占槽位，默认紧跟第一个中文
 //                  候选；没有精确匹配时由最前的补全词（zai → zaire）占槽位，默认退到首页末位。
+//   hide_guessed_sentences 输入含简拼或没打完的音节时置位：精确英文命中时隐藏整句猜测。完整拼音输入的
+//                  整句是正常候选，不能因为同一串字符恰好也是英文词就删掉。
 //   input          小写的当前输入，用来认精确匹配。
 //   page_size      每页候选数，给补全词的默认位置、槽位上限、首个 emoji 与字母词、首个符号的位置用；
 //                  0 表示不限。
 //   first_page_count 首页最多显示几个英文词，落在首页的固定英文也算在内，但占槽位的英文总留一个；
 //                  默认仍为一个，不挤掉英文前面的中文首选、日期、云、AI 候选或首页 emoji。
+//   ai_position    AI 联想候选的位置。second 紧跟首个中文候选（有云时在云后，没有云时在英文后）；
+//                  page_end 放在首页最后一个普通候选的位置，首页末格是 emoji 时紧挨 emoji 前面，首页没有
+//                  合法位置时排到第二页，见 PlaceAtFirstPageEnd。
 struct EnglishPlacement
 {
     std::optional<size_t> slot;
     bool require_exact = false;
+    bool hide_guessed_sentences = false;
     std::string input;
     size_t page_size = 0;
     size_t first_page_count = 1;
@@ -129,6 +157,26 @@ struct EnglishPlacement
 inline bool IsExactEnglishMatch(const WordItem &item, const EnglishPlacement &placement)
 {
     return item.source == CandidateSource::EnglishDictionary && item.pinyin == placement.input;
+}
+
+// 当前列表里有没有与整串输入完全相同的英文词。英文是异步插进来的，首次组页时 input 为空；
+// 只要有一个（包括用户固定了位置的），就算这次输入有有效英文。
+inline bool HasExactEnglishCandidate(const std::vector<WordItem> &items, const EnglishPlacement &english_placement)
+{
+    return !english_placement.input.empty() && std::any_of(items.begin(), items.end(), [&](const WordItem &item) {
+        return IsExactEnglishMatch(item, english_placement);
+    });
+}
+
+// 整句是猜出来的，词库里没有它那一行；输入整串正好是一个英文词时，留着它只会排在英文前后诱使误选。
+// 只认 sentence_association，不按来源一刀切（Generated 还用于简拼展开、纠错等非整句候选）；用户显式
+// 固定了位置的候选不动。
+inline void HideGuessedSentences(std::vector<WordItem> &items)
+{
+    items.erase(
+        std::remove_if(items.begin(), items.end(),
+                       [](const WordItem &item) { return item.sentence_association && item.fixed_position == 0; }),
+        items.end());
 }
 
 // 占着英文槽位的那个候选在列表里的下标；没有未固定位置的英文时为空。
@@ -142,6 +190,22 @@ inline std::optional<size_t> SlottedEnglishIndex(const std::vector<WordItem> &it
     if (english == items.end())
         return std::nullopt;
     return static_cast<size_t>(english - items.begin());
+}
+
+inline EnglishPlacement EnglishPlacementFromSettings(std::string_view ai_candidate_position, int candidate_page_size,
+                                                     int first_page_count)
+{
+    EnglishPlacement placement;
+    placement.ai_position = AiAssistant::ParseCandidatePosition(ai_candidate_position);
+    placement.page_size = static_cast<size_t>((std::max)(candidate_page_size - 1, 1)) + 1;
+    placement.first_page_count = static_cast<size_t>(first_page_count);
+    return placement;
+}
+
+inline bool HasAiSuggestion(const std::vector<WordItem> &items)
+{
+    return std::any_of(items.begin(), items.end(),
+                       [](const WordItem &item) { return item.source == CandidateSource::AiSuggestion; });
 }
 
 struct EnglishSlotLearning
@@ -162,6 +226,7 @@ inline std::optional<EnglishSlotLearning> EnglishSlotLearningFor(const WordItem 
     const size_t maximum_behind = slot_maximum > offset ? slot_maximum - offset : 0;
     if (absolute_index == *english_index)
         return EnglishSlotLearning{*english_index - offset, std::nullopt, maximum_behind};
+    // emoji、颜文字、符号按自己的位置排（最匹配的 emoji 就在首页末位），选它们不是嫌英文排得太前，不让英文后退。
     if (absolute_index > *english_index && selected.source != CandidateSource::EnglishDictionary &&
         selected.source != CandidateSource::Emoji && selected.source != CandidateSource::Kaomoji &&
         selected.source != CandidateSource::Symbol)
@@ -174,8 +239,9 @@ inline std::optional<EnglishSlotLearning> EnglishSlotLearningFor(const WordItem 
 // (promoted ahead of AI unless a cloud result forces it behind cloud+AI), and
 // emoji/kaomoji are placed at the end of the candidate list so they do not
 // displace normal Chinese candidates:
-//   no cloud:         Chinese..., English, AI, ..., emoji, kaomoji, symbols
-//   cloud:            Chinese..., cloud, AI, English, ..., emoji, kaomoji, symbols
+//   second, no cloud: Chinese..., English, AI, ..., emoji, kaomoji, symbols
+//   second, cloud:    Chinese..., cloud, AI, English, ..., emoji, kaomoji, symbols
+//   page_end:         Chinese..., AI (首页最后一个普通位), 英文补全, emoji (首页末位), ..., kaomoji, symbols
 //   cloud only:       Chinese..., cloud, English, ..., emoji, kaomoji, symbols
 //   base:             Chinese..., English, ..., emoji, kaomoji, symbols
 // 知道每页候选数（page_size）时，最匹配的那个 emoji 单独放在首页末位，其余 emoji 仍在末尾；
@@ -189,11 +255,17 @@ inline std::optional<EnglishSlotLearning> EnglishSlotLearningFor(const WordItem 
 // from that default afterwards, and explicit English ranking choices are
 // reapplied last.
 inline void NormalizeMixedCandidateOrder(std::vector<WordItem> &items, size_t local_prefix_slots = 1,
-                                         EnglishPlacement english_placement = {})
+                                         const EnglishPlacement &given_placement = {})
 {
     std::optional<WordItem> original = TakeOutOriginalInputCandidate(items);
-    english_placement.page_size =
-        OrdinaryPageSizeBehindOriginalInput(english_placement.page_size, original.has_value());
+    EnglishPlacement english_placement = given_placement;
+    english_placement.page_size = OrdinaryPageSizeBehindOriginalInput(given_placement.page_size, original.has_value());
+    // 精确英文命中且有简拼/不完整输入时先去掉整句猜测：英文、普通词的位置都不动，只少了猜出来的那几条。
+    // 完整拼音输入的整句是正常候选，隐藏由调用方按 is_all_complete_pure_pinyin 决定。
+    // 英文到达前 input 为空，这里不动列表；英文回来后再归一化时生效，重复归一化不会多删。
+    if (english_placement.hide_guessed_sentences && HasExactEnglishCandidate(items, english_placement))
+        HideGuessedSentences(items);
+
     // 字母词与首个符号先取出，固定位置的候选留在原下标，等于在不含它们的列表上放固定位置；列表已归一化过时，
     // 这还原出上次放它们之前的列表，再归一化结果不变。
     bool first_symbol_taken = false;
@@ -426,5 +498,22 @@ inline void NormalizeMixedCandidateOrder(std::vector<WordItem> &items, size_t lo
         items.push_back(std::move(candidate));
     if (original)
         items.insert(items.begin(), std::move(*original));
+}
+
+inline std::vector<WordItem> ArrangeWithAiPlacement(std::vector<WordItem> items, const EnglishPlacement &placement)
+{
+    if (HasAiSuggestion(items))
+        NormalizeMixedCandidateOrder(items, 1, placement);
+    return items;
+}
+
+template <typename Expand>
+std::vector<WordItem> ExpandedWithAiPlacement(std::vector<WordItem> items, const EnglishPlacement &placement,
+                                              Expand &&expand)
+{
+    items = expand(std::move(items));
+    if (placement.ai_position == AiAssistant::CandidatePosition::PageEnd && HasAiSuggestion(items))
+        NormalizeMixedCandidateOrder(items, 1, placement);
+    return items;
 }
 } // namespace FanyImeIpc

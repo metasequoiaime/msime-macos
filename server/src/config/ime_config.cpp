@@ -53,9 +53,11 @@ std::atomic<SchemeType> g_input_scheme{SchemeType::Shuangpin};
 ConfigValue<std::string> g_input_mode{"chinese"};
 std::atomic<bool> g_configured_input_mode_japanese{false};
 std::atomic<ActiveInputMode> g_active_input_mode{ActiveInputMode::Configured};
-std::atomic<bool> g_trilingual_cycle_enabled{false};
+std::atomic<FanyImeMultilingualInput::Target> g_language_switch_target{FanyImeMultilingualInput::Target::Follow};
 std::atomic_bool g_japanese_kana_layout{false};
 std::atomic<bool> g_japanese_edit_by_kana{true};
+std::atomic<bool> g_japanese_comma_period_paging{false};
+std::atomic<bool> g_japanese_bracket_candidates{false};
 std::atomic<japanese::PreeditStyle> g_japanese_inline_style{japanese::PreeditStyle::Kana};
 std::atomic<japanese::PreeditStyle> g_japanese_candidate_style{japanese::PreeditStyle::Kana};
 ConfigValue<std::string> g_character_set{"simplified"};
@@ -215,7 +217,6 @@ std::atomic<bool> g_emoji_mixed_input_enabled{false};
 std::atomic<bool> g_kaomoji_mixed_input_enabled{false};
 std::atomic<bool> g_symbol_mixed_input_enabled{false};
 std::atomic<bool> g_radical_mode_enabled{true};
-std::atomic<bool> g_quick_phrase_enabled{true};
 std::atomic<bool> g_quick_phrase_candidates_enabled{false};
 std::atomic<bool> g_quick_phrase_frequency_enabled{true};
 std::atomic<bool> g_mixed_candidates_enabled{true};
@@ -256,6 +257,9 @@ std::atomic<bool> g_smart_punctuation_direct_digit_enabled{false};
 std::atomic<bool> g_smart_punctuation_direct_letter_enabled{false};
 std::atomic<bool> g_smart_punctuation_repeat_to_chinese_enabled{false};
 std::atomic<bool> g_paired_punctuation_enabled{true};
+std::atomic<bool> g_fullwidth_follows_language{false};
+std::atomic<bool> g_chinese_fullwidth{false};
+std::atomic<bool> g_japanese_fullwidth{false};
 std::atomic<bool> g_discard_spelling_on_blur_enabled{false};
 std::atomic<bool> g_enumeration_comma_backslash_enabled{true};
 std::atomic<bool> g_enumeration_comma_slash_enabled{true};
@@ -613,23 +617,26 @@ bool LoadImeConfig()
         {
             const std::string mode = tbl["input"]["mode"].value_or(std::string("chinese"));
             const std::string configured_mode = mode == "japanese" ? "japanese" : "chinese";
-            const bool trilingual_cycle = tbl["keybindings"]["trilingual_cycle"].value_or(false);
+            const std::string target_name =
+                tbl["keybindings"]["language_switch_target"].value_or(std::string("follow"));
+            const FanyImeMultilingualInput::Target target = FanyImeMultilingualInput::TargetFromConfigName(target_name);
             const bool japanese_shortcut = tbl["keybindings"]["toggle_japanese_ctrl_shift_r"].value_or(false);
-            // An unrelated settings reload must not undo a runtime language cycle.
-            // Explicit language/cycle preference changes start from the saved mode,
+            // An unrelated settings reload must not undo a runtime language switch.
+            // Explicit language/target preference changes start from the saved mode,
             // and with no runtime switch left there is no way back from another one.
-            if ((!trilingual_cycle && !japanese_shortcut) ||
-                trilingual_cycle != g_trilingual_cycle_enabled.load(std::memory_order_relaxed) ||
-                configured_mode != g_input_mode.load())
+            if ((target == FanyImeMultilingualInput::Target::Follow && !japanese_shortcut) ||
+                target != g_language_switch_target.load(std::memory_order_relaxed) || configured_mode != g_input_mode.load())
                 g_active_input_mode.store(ActiveInputMode::Configured, std::memory_order_relaxed);
             g_input_mode = configured_mode;
             g_configured_input_mode_japanese.store(configured_mode == "japanese", std::memory_order_relaxed);
-            g_trilingual_cycle_enabled.store(trilingual_cycle, std::memory_order_relaxed);
+            g_language_switch_target.store(target, std::memory_order_relaxed);
         }
         {
             const std::string schema = tbl["input"]["japanese_schema"].value_or(std::string("romaji"));
             g_japanese_kana_layout.store(schema == "jis_kana");
             g_japanese_edit_by_kana.store(tbl["input"]["japanese_edit_by_kana"].value_or(true));
+            g_japanese_comma_period_paging.store(tbl["input"]["japanese_comma_period_paging"].value_or(false));
+            g_japanese_bracket_candidates.store(tbl["input"]["japanese_bracket_candidates"].value_or(false));
             g_japanese_inline_style.store(
                 japanese::ParsePreeditStyle(tbl["input"]["japanese_inline_style"].value_or(std::string("kana"))));
             g_japanese_candidate_style.store(
@@ -872,7 +879,6 @@ bool LoadImeConfig()
         g_symbol_mixed_input_enabled = tbl["general"]["symbol_mixed_input"].value_or(false);
         // 改名前的 unicode_mode 作迁移兜底；升级合并已把它搬到新键，新写入只用新键。
         g_radical_mode_enabled = tbl["utility"]["radical_mode"].value_or(tbl["utility"]["unicode_mode"].value_or(true));
-        g_quick_phrase_enabled = tbl["utility"]["quick_phrase"].value_or(true);
         g_quick_phrase_candidates_enabled = tbl["utility"]["quick_phrase_candidates"].value_or(false);
         g_quick_phrase_frequency_enabled = tbl["utility"]["quick_phrase_frequency"].value_or(true);
         g_mixed_candidates_enabled = tbl["utility"]["mixed_candidates"].value_or(true);
@@ -933,6 +939,9 @@ bool LoadImeConfig()
         g_smart_punctuation_repeat_to_chinese_enabled =
             tbl["input"]["smart_punctuation_repeat_to_chinese"].value_or(false);
         g_paired_punctuation_enabled = tbl["input"]["paired_punctuation"].value_or(true);
+        g_fullwidth_follows_language = tbl["input"]["fullwidth_follows_language"].value_or(false);
+        g_chinese_fullwidth = tbl["input"]["fullwidth_chinese"].value_or(false);
+        g_japanese_fullwidth = tbl["input"]["fullwidth_japanese"].value_or(false);
         g_discard_spelling_on_blur_enabled = tbl["input"]["discard_spelling_on_blur"].value_or(false);
         g_enumeration_comma_backslash_enabled = tbl["input"]["enumeration_comma_backslash"].value_or(true);
         g_enumeration_comma_slash_enabled = tbl["input"]["enumeration_comma_slash"].value_or(true);
