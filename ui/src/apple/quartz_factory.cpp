@@ -83,25 +83,58 @@ class EffectOutput final : public ComObject<QuartzImage>
     GaussianBlur *effect_; // 效果持有输出，输出不反向持有
 };
 
+// 沿列做一次盒式模糊：一行一行地推进滑动窗口，内层循环可以向量化，也不会跨行跳着访问内存。
+void BoxBlurColumns(const std::vector<float> &in, std::vector<float> &out, std::vector<float> &acc, size_t width,
+                    size_t height, int box)
+{
+    const long radius = (box - 1) / 2;
+    const long rows = static_cast<long>(height);
+    const float scale = 1.0f / static_cast<float>(box);
+    acc.assign(width, 0.0f);
+    float *sum = acc.data();
+    for (long y = 0; y <= radius && y < rows; ++y)
+    {
+        const float *p = &in[static_cast<size_t>(y) * width];
+        for (size_t x = 0; x < width; ++x)
+            sum[x] += p[x];
+    }
+    for (long y = 0; y < rows; ++y)
+    {
+        float *d = &out[static_cast<size_t>(y) * width];
+        for (size_t x = 0; x < width; ++x)
+            d[x] = sum[x] * scale;
+        if (y - radius >= 0)
+        {
+            const float *p = &in[static_cast<size_t>(y - radius) * width];
+            for (size_t x = 0; x < width; ++x)
+                sum[x] -= p[x];
+        }
+        if (y + radius + 1 < rows)
+        {
+            const float *p = &in[static_cast<size_t>(y + radius + 1) * width];
+            for (size_t x = 0; x < width; ++x)
+                sum[x] += p[x];
+        }
+    }
+}
+
+void Transpose(const std::vector<float> &in, std::vector<float> &out, size_t width, size_t height)
+{
+    constexpr size_t kBlock = 16;
+    for (size_t by = 0; by < height; by += kBlock)
+        for (size_t bx = 0; bx < width; bx += kBlock)
+            for (size_t y = by; y < std::min(by + kBlock, height); ++y)
+                for (size_t x = bx; x < std::min(bx + kBlock, width); ++x)
+                    out[x * height + y] = in[y * width + x];
+}
+
 // 预乘 BGRA 上的可分离高斯卷积；soft 边界模式下输出比输入每边大 3σ。
 std::vector<BYTE> BlurPixels(const BYTE *src, size_t width, size_t height, double sigma, size_t pad, size_t &outW,
                              size_t &outH)
 {
     outW = width + pad * 2;
     outH = height + pad * 2;
-    std::vector<float> plane(outW * outH * 4, 0.0f);
-    for (size_t y = 0; y < height; ++y)
-    {
-        for (size_t x = 0; x < width; ++x)
-        {
-            const BYTE *s = src + (y * width + x) * 4;
-            float *d = &plane[((y + pad) * outW + x + pad) * 4];
-            d[0] = s[0];
-            d[1] = s[1];
-            d[2] = s[2];
-            d[3] = s[3];
-        }
-    }
+    int boxes[3] = {};
     if (sigma > 0.01)
     {
         // 三次盒式模糊逼近高斯（W3C filter effects 推荐的做法，和浏览器的 feGaussianBlur 一样）：
@@ -113,69 +146,43 @@ std::vector<BYTE> BlurPixels(const BYTE *src, size_t width, size_t height, doubl
         const int upper = lower + 2;
         const double m = std::round((12.0 * sigma * sigma - 3.0 * lower * lower - 12.0 * lower - 9.0) /
                                     (-4.0 * lower - 4.0));
-        int boxes[3];
         for (int i = 0; i < 3; ++i)
             boxes[i] = i < m ? lower : upper;
-        std::vector<float> temp(plane.size(), 0.0f);
-        const auto boxPass = [&](const std::vector<float> &in, std::vector<float> &out, int box, bool horizontal) {
-            const int radius = (box - 1) / 2;
-            const long w = static_cast<long>(outW);
-            const long h = static_cast<long>(outH);
-            const long lines = horizontal ? h : w;
-            const long length = horizontal ? w : h;
-            const float scale = 1.0f / static_cast<float>(box);
-            for (long line = 0; line < lines; ++line)
-            {
-                const auto at = [&](long i) -> size_t {
-                    return horizontal ? (static_cast<size_t>(line) * outW + static_cast<size_t>(i)) * 4
-                                      : (static_cast<size_t>(i) * outW + static_cast<size_t>(line)) * 4;
-                };
-                float acc[4] = {0, 0, 0, 0};
-                for (long i = -radius; i <= radius; ++i)
-                {
-                    if (i >= 0 && i < length)
-                    {
-                        const float *p = &in[at(i)];
-                        for (int c = 0; c < 4; ++c)
-                            acc[c] += p[c];
-                    }
-                }
-                for (long i = 0; i < length; ++i)
-                {
-                    float *d = &out[at(i)];
-                    for (int c = 0; c < 4; ++c)
-                        d[c] = acc[c] * scale;
-                    const long leaving = i - radius;
-                    const long entering = i + radius + 1;
-                    if (leaving >= 0 && leaving < length)
-                    {
-                        const float *p = &in[at(leaving)];
-                        for (int c = 0; c < 4; ++c)
-                            acc[c] -= p[c];
-                    }
-                    if (entering >= 0 && entering < length)
-                    {
-                        const float *p = &in[at(entering)];
-                        for (int c = 0; c < 4; ++c)
-                            acc[c] += p[c];
-                    }
-                }
-            }
-        };
-        for (int i = 0; i < 3; ++i)
-        {
-            boxPass(plane, temp, boxes[i], true);
-            boxPass(temp, plane, boxes[i], false);
-        }
     }
-    std::vector<BYTE> result(plane.size());
-    for (size_t i = 0; i < plane.size(); i += 4)
+    std::vector<BYTE> result(outW * outH * 4, 0);
+    std::vector<float> alpha(outW * outH), plane(outW * outH), turned(outW * outH), temp(outW * outH), acc;
+    // alpha 先算，颜色通道要按它收拢。阴影大多是纯黑，全零的颜色通道模糊后还是零，直接跳过。
+    for (const int channel : {3, 0, 1, 2})
     {
-        const float a = std::clamp(plane[i + 3], 0.0f, 255.0f);
-        result[i + 3] = static_cast<BYTE>(std::lround(a));
-        for (int c = 0; c < 3; ++c)
+        std::vector<float> &values = channel == 3 ? alpha : plane;
+        std::fill(values.begin(), values.end(), 0.0f);
+        BYTE used = 0;
+        for (size_t y = 0; y < height; ++y)
         {
-            result[i + c] = static_cast<BYTE>(std::lround(std::clamp(plane[i + c], 0.0f, a)));
+            const BYTE *s = src + y * width * 4 + channel;
+            float *d = &values[(y + pad) * outW + pad];
+            for (size_t x = 0; x < width; ++x)
+            {
+                used |= s[x * 4];
+                d[x] = s[x * 4];
+            }
+        }
+        if (used == 0)
+            continue;
+        if (sigma > 0.01)
+        {
+            for (const int box : boxes)
+            {
+                Transpose(values, turned, outW, outH);
+                BoxBlurColumns(turned, temp, acc, outH, outW, box);
+                Transpose(temp, turned, outH, outW);
+                BoxBlurColumns(turned, values, acc, outW, outH, box);
+            }
+        }
+        for (size_t i = 0; i < values.size(); ++i)
+        {
+            const float limit = channel == 3 ? 255.0f : std::clamp(alpha[i], 0.0f, 255.0f);
+            result[i * 4 + channel] = static_cast<BYTE>(std::round(std::clamp(values[i], 0.0f, limit)));
         }
     }
     return result;

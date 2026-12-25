@@ -1,5 +1,6 @@
 #include "../../core/data_path.h"
 #include "../../core/input_session.h"
+#include "../../japanese/japanese_lexicon.h"
 #include "../../japanese/japanese_sentence_decoder.h"
 #include "../../japanese/japanese_completion.h"
 #include "../../providers/japanese_candidate_provider.h"
@@ -120,9 +121,54 @@ size_t position(const std::vector<WordItem> &candidates, const std::string &word
     return static_cast<size_t>(found - candidates.begin());
 }
 
+// The table mixes upper- and lower-case codes; the in-memory lookup has to keep the matching,
+// order and limit of the SQL query it replaced.
+void test_lexicon(const std::filesystem::path &root)
+{
+    const auto file = root / "lexicon.db";
+    const auto path = metasequoia::path_to_utf8(file);
+    const auto execute = [&](const char *sql) {
+        sqlite3 *db = nullptr;
+        const bool ok = sqlite3_open(path.c_str(), &db) == SQLITE_OK &&
+                        sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+        sqlite3_close(db);
+        require(ok, "Could not write the lexicon fixture.");
+    };
+    const auto words = [](const std::vector<const japanese::JapaneseLexicon::Entry *> &entries) {
+        std::string joined;
+        for (const auto *entry : entries)
+            joined += entry->value + " ";
+        return joined;
+    };
+    japanese::JapaneseLexicon lexicon;
+    require(!lexicon.Load(path), "A missing lexicon was reported as loaded.");
+    execute("CREATE TABLE japanese_lexicon(code TEXT,value TEXT,weight INTEGER,PRIMARY KEY(code,value));"
+            "INSERT INTO japanese_lexicon VALUES('BAsu','upper',5),('basu','exact',1),('qbasu','marked',2),"
+            "('basuke','longer',9),('qBAsuto','marked-longer',9),('ba','shorter',99),('b_su','literal',99);");
+    require(lexicon.Load(path), "The lexicon did not load.");
+    require(words(lexicon.Lookup("basu", "basu")) == "marked exact longer marked-longer upper ",
+            "The lexicon lookup changed its case folding or order.");
+    require(words(lexicon.Lookup("BAsu", "basu")) == "upper marked exact longer marked-longer ",
+            "The typed spelling did not count as exact.");
+    require(words(lexicon.Lookup("b_", "b_")) == "literal ", "An underscore was treated as a wildcard.");
+    require(words(lexicon.Exact("basu", "ba", 2)) == "shorter marked ", "Exact lookups changed their order or limit.");
+    execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100) "
+            "INSERT INTO japanese_lexicon SELECT 'zu'||i,'z'||i,i FROM n;");
+    require(lexicon.Load(path), "The changed lexicon did not reload.");
+    require(lexicon.Lookup("zu", "zu").size() == 64, "The lookup limit or the reload of a changed file is wrong.");
+    // Closing the last connection removes the WAL sidecar files; the table must still open.
+    execute("PRAGMA journal_mode=WAL; INSERT INTO japanese_lexicon VALUES('wal','wal',1);");
+    std::filesystem::remove(file.string() + "-wal");
+    std::filesystem::remove(file.string() + "-shm");
+    require(lexicon.Load(path) && words(lexicon.Lookup("wal", "wal")) == "wal ", "A WAL lexicon did not open.");
+    std::filesystem::remove(file);
+    require(!lexicon.Load(path) && lexicon.Lookup("zu", "zu").empty(), "A removed lexicon kept its old entries.");
+}
+
 void run_test(const std::filesystem::path &root)
 {
     std::filesystem::create_directories(root);
+    test_lexicon(root);
     const auto model = root / "dict_japanese.dat";
     const auto database = root / "msime.db";
     make_model(model);

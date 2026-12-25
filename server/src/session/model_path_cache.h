@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 // macOS：盯住 <DataDir>/models 子树的文件名变化（目录本身 + 一级子目录的 mtime/inode 指纹）。
@@ -32,6 +33,8 @@ class ModelDirectoryWatch
         bool operator==(const Entry &) const = default;
     };
 
+    static Entry MakeEntry(const std::string &name, const struct stat &st);
+    bool EntriesUnchanged() const;
     static bool Snapshot(const std::filesystem::path &directory, std::vector<Entry> &entries);
 
     std::filesystem::path directory_;

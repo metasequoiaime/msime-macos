@@ -49,6 +49,7 @@ set(METASEQUOIA_IME_ENGINE_SOURCES
     english/english_dictionary.cpp
     english/english_spelling.cpp
     japanese/japanese_completion.cpp
+    japanese/japanese_lexicon.cpp
     japanese/japanese_matrix_search.cpp
     japanese/japanese_sentence_decoder.cpp
     japanese/romaji_converter.cpp

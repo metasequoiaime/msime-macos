@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include "../core/data_path.h"
 #include "../contracts/assets/assets.h"
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 
@@ -72,29 +73,6 @@ void AppendUnique(std::vector<WordItem> &items, std::unordered_set<std::string> 
     }
 }
 
-std::string EscapeLikePrefix(const std::string &code)
-{
-    std::string escaped;
-    escaped.reserve(code.size() + 1);
-    for (const char ch : code)
-    {
-        if (ch == '%' || ch == '_' || ch == '#')
-            escaped.push_back('#');
-        escaped.push_back(ch);
-    }
-    escaped.push_back('%');
-    return escaped;
-}
-void BindLegacyReading(sqlite3_stmt *statement, const std::string &typed, const std::string &reading)
-{
-    sqlite3_reset(statement);
-    sqlite3_bind_text(statement, 1, typed.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(statement, 2, reading.c_str(), -1, SQLITE_TRANSIENT);
-    const auto ordinary = EscapeLikePrefix(reading);
-    const auto prefixed = EscapeLikePrefix("q" + reading);
-    sqlite3_bind_text(statement, 3, ordinary.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(statement, 4, prefixed.c_str(), -1, SQLITE_TRANSIENT);
-}
 // For a long-vowel reading, a shared katakana prefix followed by competing
 // transcriptions is evidence for trying the corpus loanword model. A stable
 // mixed-script clause retains its conversion.
@@ -126,10 +104,7 @@ JapaneseCandidateProvider::JapaneseCandidateProvider(std::string db_path, std::s
 {
 }
 
-JapaneseCandidateProvider::~JapaneseCandidateProvider()
-{
-    close_database();
-}
+JapaneseCandidateProvider::~JapaneseCandidateProvider() = default;
 
 std::vector<WordItem> JapaneseCandidateProvider::query(const QueryRequest &request)
 {
@@ -447,26 +422,24 @@ std::vector<WordItem> JapaneseCandidateProvider::query_segment(const QueryReques
     const auto dictionary_code =
         japanese::DictionarySpelling(request.raw_input, conversion, &dictionary_prefix_lengths);
     const auto lookup_legacy = [&](const std::string &key) {
-        BindLegacyReading(query_statement_, request.raw_input_with_cases, key);
-        while (sqlite3_step(query_statement_) == SQLITE_ROW)
+        const std::string marked = "q" + key;
+        for (const auto *entry : lexicon_.Lookup(request.raw_input_with_cases, key))
         {
-            const auto *code = reinterpret_cast<const char *>(sqlite3_column_text(query_statement_, 0));
-            const auto *value = reinterpret_cast<const char *>(sqlite3_column_text(query_statement_, 1));
-            if (code && value && (!closed || code == key || code == "q" + key))
+            const bool exact = entry->code == key || entry->code == marked;
+            if (!closed || exact)
             {
-                if (code == key || code == "q" + key)
+                if (exact)
                 {
                     exact_word = true;
                     prefer_katakana = false;
                     if (completion_base.empty() || completion_base == conversion.hiragana)
-                        completion_base = value;
+                        completion_base = entry->value;
                 }
-                AppendUnique(candidates, seen, request.raw_input_with_cases, value,
-                             sqlite3_column_int64(query_statement_, 2));
+                AppendUnique(candidates, seen, request.raw_input_with_cases, entry->value, entry->weight);
             }
         }
     };
-    if (ensure_query_statement())
+    if (ensure_lexicon())
     {
         lookup_legacy(dictionary_code);
         if (dictionary_code != request.raw_input)
@@ -548,13 +521,6 @@ std::vector<WordItem> JapaneseCandidateProvider::query_segment(const QueryReques
     std::stable_partition(candidates.begin(), candidates.end(), [&](const WordItem &item) {
         return item.pinyin.size() == request.raw_input_with_cases.size();
     });
-    sqlite3_stmt *prefix_statement = nullptr;
-    if (db_ && !conversion.segments.empty() && conversion.segments.front().input_end < request.raw_input.size())
-        sqlite3_prepare_v2(db_,
-                           "SELECT value FROM japanese_lexicon WHERE code IN (?1, 'q' || ?1, ?2, 'q' || ?2) "
-                           "ORDER BY weight DESC, rowid ASC LIMIT 16",
-                           -1, &prefix_statement, nullptr);
-    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> prefix_query(prefix_statement, sqlite3_finalize);
     for (auto it = conversion.segments.rbegin(); it != conversion.segments.rend(); ++it)
     {
         if (it->input_end >= request.raw_input_with_cases.size())
@@ -566,20 +532,10 @@ std::vector<WordItem> JapaneseCandidateProvider::query_segment(const QueryReques
             AppendUnique(candidates, seen, code, path->second, 1, CandidateSource::Generated);
         AppendUnique(candidates, seen, code, reading, 1, CandidateSource::Generated);
         AppendUnique(candidates, seen, code, japanese::HiraganaToKatakana(reading), 1, CandidateSource::Generated);
-        if (prefix_query)
-        {
-            sqlite3_reset(prefix_query.get());
-            sqlite3_bind_text(prefix_query.get(), 1, request.raw_input.data(), static_cast<int>(it->input_end),
-                              SQLITE_TRANSIENT);
-            sqlite3_bind_text(prefix_query.get(), 2, dictionary_code.data(),
-                              static_cast<int>(dictionary_prefix_lengths[it->input_end]), SQLITE_TRANSIENT);
-            while (sqlite3_step(prefix_query.get()) == SQLITE_ROW)
-            {
-                const auto *word = reinterpret_cast<const char *>(sqlite3_column_text(prefix_query.get(), 0));
-                if (word)
-                    AppendUnique(candidates, seen, code, word, 1);
-            }
-        }
+        for (const auto *entry : lexicon_.Exact(
+                 std::string_view(request.raw_input).substr(0, it->input_end),
+                 std::string_view(dictionary_code).substr(0, dictionary_prefix_lengths[it->input_end]), 16))
+            AppendUnique(candidates, seen, code, entry->value, 1);
         if (sentence_decoder_ && sentence_decoder_->ready())
             for (const auto &lemma : sentence_decoder_->ExactLemmas(reading, 16))
                 AppendUnique(candidates, seen, code, lemma.surface, 1);
@@ -590,18 +546,12 @@ std::vector<WordItem> JapaneseCandidateProvider::query_segment(const QueryReques
 std::optional<WordItem> JapaneseCandidateProvider::find_candidate(SchemeType scheme, const std::string &key,
                                                                   const std::string &value)
 {
-    if (scheme != SchemeType::JapaneseRomaji || !ensure_query_statement())
+    if (scheme != SchemeType::JapaneseRomaji || !ensure_lexicon())
         return std::nullopt;
     const auto lookup = [&](const std::string &reading) -> std::optional<WordItem> {
-        BindLegacyReading(query_statement_, key, reading);
-        while (sqlite3_step(query_statement_) == SQLITE_ROW)
-        {
-            const auto *code = reinterpret_cast<const char *>(sqlite3_column_text(query_statement_, 0));
-            const auto *candidate = reinterpret_cast<const char *>(sqlite3_column_text(query_statement_, 1));
-            if (code && candidate && value == candidate)
-                return JapaneseItem(code, candidate, sqlite3_column_int64(query_statement_, 2),
-                                    CandidateSource::Database);
-        }
+        for (const auto *entry : lexicon_.Lookup(key, reading))
+            if (entry->value == value)
+                return JapaneseItem(entry->code, entry->value, entry->weight, CandidateSource::Database);
         return std::nullopt;
     };
     if (auto original = lookup(key))
@@ -617,7 +567,8 @@ std::optional<WordItem> JapaneseCandidateProvider::find_candidate(SchemeType sch
 
 void JapaneseCandidateProvider::reset_cache()
 {
-    close_database();
+    // The next query rereads the table only if the database file changed.
+    lexicon_ready_ = false;
     dynamic_candidates_.clear();
     // The sentence model is immutable and shared process-wide. Keep it warm when
     // SQLite/user-dictionary caches are reset.
@@ -680,39 +631,9 @@ int JapaneseCandidateProvider::cache_dynamic_candidate_for_request(const QueryRe
     return cache_dynamic_candidate(request.scheme, request.raw_input, word, source);
 }
 
-bool JapaneseCandidateProvider::ensure_query_statement()
+bool JapaneseCandidateProvider::ensure_lexicon()
 {
-    if (query_statement_)
-        return true;
-    if (!db_ &&
-        sqlite3_open_v2(db_path_.c_str(), &db_, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr) != SQLITE_OK)
-    {
-        close_database();
-        return false;
-    }
-    constexpr const char *sql =
-        "SELECT code, value, weight FROM japanese_lexicon "
-        "WHERE code=?1 OR code=?2 OR code LIKE ?3 ESCAPE '#' OR code LIKE ?4 ESCAPE '#' "
-        "ORDER BY code IN (?1, ?2, 'q' || ?1, 'q' || ?2) DESC, weight DESC, rowid ASC "
-        "LIMIT MAX(64, (SELECT COUNT(*) FROM japanese_lexicon WHERE code IN (?1, ?2, 'q' || ?1, 'q' || ?2)))";
-    if (sqlite3_prepare_v2(db_, sql, -1, &query_statement_, nullptr) != SQLITE_OK)
-    {
-        close_database();
-        return false;
-    }
-    return true;
-}
-
-void JapaneseCandidateProvider::close_database()
-{
-    if (query_statement_)
-    {
-        sqlite3_finalize(query_statement_);
-        query_statement_ = nullptr;
-    }
-    if (db_)
-    {
-        sqlite3_close(db_);
-        db_ = nullptr;
-    }
+    if (!lexicon_ready_)
+        lexicon_ready_ = lexicon_.Load(db_path_);
+    return lexicon_ready_;
 }

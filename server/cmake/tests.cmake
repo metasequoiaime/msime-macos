@@ -69,7 +69,7 @@ if(BUILD_TESTING)
         test_candidate_skin_catalog_decoration_layouts
         test_diagnostic_log_naming
         test_config_template_merge test_config_non_ascii_path test_system_font_family
-        test_dictionary_validation test_foreign_dictionary test_collocation_model test_neural_model test_lattice_model
+        test_dictionary_validation test_foreign_dictionary test_collocation_model test_neural_model test_lattice_model test_model_directory_watch
         test_update_channel test_user_data_backup test_settings_performance
         test_remote_store test_sync_merge test_sync_service
         test_stats_aggregate test_stats_frame_decode test_stats_overview test_stats_store
@@ -155,6 +155,11 @@ if(BUILD_TESTING AND TARGET msime_server_ipc)
     target_compile_options(msime_input_pipeline_e2e PRIVATE -Wno-nonportable-include-path)
     set_target_properties(msime_input_pipeline_e2e PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${MSIME_SERVER_RUNTIME_DIR})
     add_test(NAME input_pipeline_e2e COMMAND msime_input_pipeline_e2e)
+    # 按键到候选窗画完的延迟，手工运行，不进 ctest。
+    add_executable(bench_input_latency ${MSIME_REPO_ROOT}/macos/tests/bench_input_latency.mm)
+    target_link_libraries(bench_input_latency PRIVATE msime_tip_core)
+    target_compile_options(bench_input_latency PRIVATE -Wno-nonportable-include-path -fobjc-arc)
+    set_target_properties(bench_input_latency PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${MSIME_SERVER_RUNTIME_DIR})
     foreach(policy_test character_width_follows_language japanese_pair_punctuation)
         add_executable(test_${policy_test} ${MSIME_REPO_ROOT}/macos/tests/${policy_test}_test.cpp)
         target_include_directories(test_${policy_test} PRIVATE ${MSIME_REPO_ROOT}/macos/src)

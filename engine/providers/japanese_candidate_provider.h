@@ -2,8 +2,8 @@
 
 #include "candidate_provider.h"
 #include "../common/cache.h"
+#include "../japanese/japanese_lexicon.h"
 #include "../japanese/japanese_sentence_decoder.h"
-#include <sqlite3.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,14 +30,13 @@ class JapaneseCandidateProvider : public ICandidateProvider
 
   private:
     std::vector<WordItem> query_segment(const QueryRequest &request, bool closed);
-    bool ensure_query_statement();
-    void close_database();
+    bool ensure_lexicon();
 
     std::string db_path_;
     std::string model_path_;
     std::string journal_path_;
-    sqlite3 *db_ = nullptr;
-    sqlite3_stmt *query_statement_ = nullptr;
+    japanese::JapaneseLexicon lexicon_;
+    bool lexicon_ready_ = false;
     std::shared_ptr<const japanese::JapaneseSentenceDecoder> sentence_decoder_;
     CircularBuffer<std::string, std::vector<WordItem>> dynamic_candidates_{128};
 };
