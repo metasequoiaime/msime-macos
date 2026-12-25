@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs as the user. $2 is the install location, "~/Library/Input Methods".
+set -eu
+bundle_id=com.metasequoiaime.inputmethod.MetasequoiaIME
+dest="$2/msime-macos.app"
+if [ -L "$dest" ]; then
+    echo "$dest is a symbolic link" >&2
+    exit 1
+fi
+[ -e "$dest" ] || exit 0
+if [ "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist" 2>/dev/null || true)" != "$bundle_id" ]; then
+    echo "Another application owns $dest" >&2
+    exit 1
+fi
+pkill -U "$(id -u)" -f "^$dest/Contents/" 2>/dev/null || true
+# Files the new version no longer has would break its signature. User data lives elsewhere.
+rm -rf "$dest"

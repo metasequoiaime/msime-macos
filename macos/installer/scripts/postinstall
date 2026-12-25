@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs as the user. The app is in place now, so nothing below may fail the installation.
+set -u
+dest="$2/msime-macos.app"
+tool="$(cd "$(dirname "$0")" && pwd)/msime-input-source"
+"$tool" register "$dest" || echo 'Registration may require a new login.'
+"$tool" enable || echo 'Add the input source in Keyboard settings.'
+# Start without taking focus. Adding -j also hides IMK's nonactivating candidate panels.
+/usr/bin/open -g "$dest" || true
+exit 0

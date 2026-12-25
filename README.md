@@ -21,6 +21,22 @@ scripts/verify-macos.sh
 
 项目仅支持 Apple Silicon（arm64），最低系统版本为 macOS 13。运行 `scripts/package-arm64.sh` 会构建并验证离线应用，生成 `build-release/msime-macos-arm64.zip` 和对应的 SHA-256 校验文件。ZIP 只包含应用，开发用输入源工具保留在 `build-release/app/`。
 
+## 打包安装包（.pkg）
+
+```sh
+scripts/package-pkg.sh 1.0.0            # 正式包：签名并公证，可以发给用户
+scripts/package-pkg.sh 1.0.0 --local    # 本机试装包，不能发给用户
+```
+
+脚本依次完成构建、单元测试、应用包检查、签名、打包和公证，产物是 `build-release/MetasequoiaIME_macOS_v<版本>.pkg` 和 `.sha256`。安装包装到当前用户的 `~/Library/Input Methods`，不需要管理员密码，升级时保留设置和词库。
+
+正式包需要加入 Apple Developer Program，每台打包的 Mac 准备一次：
+
+1. 由账号持有人创建 Developer ID Application 和 Developer ID Installer 证书，并装入登录钥匙串（Xcode → Settings → Accounts → Manage Certificates）。
+2. 运行 `xcrun notarytool store-credentials msime-notary`，按提示填写 Apple ID、Team ID 和 App 专用密码。
+
+缺少证书或公证凭据，或工作区有未提交的改动时，脚本会在编译前停止。
+
 ## 本机安装
 
 默认构建使用临时签名。系统可能拒绝注册临时签名的输入法。可通过 `SIGN_IDENTITY` 指定本机可用的开发者签名身份。开发构建没有经过 Apple 公证。

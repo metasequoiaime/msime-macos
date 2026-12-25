@@ -1,11 +1,14 @@
 #!/bin/sh
 # 配置并编译 Release 版的 msime-macos.app（与输入源工具）。
 #   scripts/build.sh            产物：$BUILD_DIR/app/msime-macos.app（BUILD_DIR 默认 build-release）
+#   MSIME_VERSION=1.2.3 MSIME_VERSION_SUFFIX=-local scripts/build.sh   指定版本号（默认用 CMakeLists.txt 里的开发版本）
 #   BUNDLE_DICTIONARIES=1 scripts/build.sh   在构建目录下载和校验出厂词库，随 app 一起分发
 set -eu
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 build="${BUILD_DIR:-$repo/build-release}"
 cmake -S "$repo" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DMSIME_VOICE_OVERLAYS=ON \
+    -DMSIME_APP_VERSION="${MSIME_VERSION:-}" \
+    -DMSIME_PRODUCT_VERSION_OVERRIDE="${MSIME_VERSION:+$MSIME_VERSION${MSIME_VERSION_SUFFIX:-}}" \
     -DBUILD_TESTING="$( [ "${BUILD_TESTS:-0}" = 1 ] && echo ON || echo OFF )"
 cmake --build "$build" --target MetasequoiaIME msime-input-source
 if [ "${BUILD_TESTS:-0}" = 1 ]; then

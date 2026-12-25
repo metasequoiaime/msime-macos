@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>水杉输入法</title>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <!-- The home folder only: no administrator password, and the same place scripts/install.sh uses. -->
+    <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+    <volume-check><allowed-os-versions><os-version min="@MIN_OS@"/></allowed-os-versions></volume-check>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="LICENSE.txt" mime-type="text/plain"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <choices-outline><line choice="ime"/></choices-outline>
+    <choice id="ime" title="水杉输入法"><pkg-ref id="@PKG_ID@"/></choice>
+    <pkg-ref id="@PKG_ID@" version="@PKG_VERSION@">component.pkg</pkg-ref>
+</installer-gui-script>

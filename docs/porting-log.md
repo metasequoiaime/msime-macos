@@ -401,3 +401,10 @@
 - **修复**：亲手造的词以前按自动新词入库，30 天后会过期，现在直接正式入库。
 - **DR Dict**：设置「高级」页新增词典联动一节，右键「查词典」、两个快捷键与英文释义弹窗均可开关；查词请求带上光标所在行，DR Dict 正在启动时等它的端口开了再发。macOS 版 app 在 `~/EDisk/CppCodes/dr-dict-macos`。
 - **仍有差异**：注音的独立按键流与共用主候选窗。
+
+## .pkg 安装包（2026-12-25）
+
+- `scripts/package-pkg.sh <版本> [--local]` 对应参考实现的 `installer/package-simplysign.ps1`，安装器文件在 `macos/installer/`。包名沿用更新检查约定的 `MetasequoiaIME_macOS_v<版本>.pkg`，试装包加 `-local`。
+- 只装到用户目录，与 `scripts/install.sh` 位置相同，避免同一 Bundle ID 出现两份。组件设为不可重定位，否则「安装器」会按 Bundle ID 去更新构建目录里的副本。
+- 签名启用 hardened runtime，主程序带麦克风权限声明；sherpa-onnx 只留 arm64；去掉指向构建目录的 rpath，断言文本里的源码路径改为相对路径。
+- 未验证：Developer ID 签名、公证，以及在「安装器」图形界面里的完整安装。`kMacInstallerPublished` 等首个正式 `.pkg` 写进更新清单后再打开。

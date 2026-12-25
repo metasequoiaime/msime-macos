@@ -4,7 +4,16 @@ set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Apple Silicon only" FORCE)
 if(NOT CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
     set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS version" FORCE)
 endif()
-project(MetasequoiaImeMac VERSION 0.9.0 LANGUAGES C CXX OBJC OBJCXX)
+# scripts/package-pkg.sh passes the release version; other builds use the development version.
+set(MSIME_APP_VERSION "" CACHE STRING "Numeric app version (defaults to the development version)")
+if(MSIME_APP_VERSION)
+    set(_msime_app_version "${MSIME_APP_VERSION}")
+else()
+    set(_msime_app_version 0.9.0)
+endif()
+project(MetasequoiaImeMac VERSION ${_msime_app_version} LANGUAGES C CXX OBJC OBJCXX)
+# Keep the builder's home directory out of assertion and exception texts in the shipped programs.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=>")
 
 if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)
