@@ -182,15 +182,11 @@ void InstallTrayMenuMouseHook()
         return;
     }
     // LowLevelMouseProc：菜单外的左 / 右键按下就关菜单。
-    WindowPlatform::StartGlobalMouseDownMonitor([](POINT pt) {
-        RECT rc;
-        GetWindowRect(global_hwnd_menu, &rc);
-        if (!PtInRect(&rc, pt))
-        {
-            FTB_DIAG_LOGF(L"menu hide on click-outside {}", DescribeTrayMenuHostState());
-            ShowWindow(global_hwnd_menu, SW_HIDE);
-            UninstallTrayMenuMouseHook();
-        }
+    // 监视器只报告落在别的应用上的按下，所以不必比对窗口矩形：矩形里的透明边缘也会穿透到这里。
+    WindowPlatform::StartGlobalMouseDownMonitor([](POINT) {
+        FTB_DIAG_LOGF(L"menu hide on click-outside {}", DescribeTrayMenuHostState());
+        ShowWindow(global_hwnd_menu, SW_HIDE);
+        UninstallTrayMenuMouseHook();
     });
 }
 

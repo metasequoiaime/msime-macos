@@ -67,13 +67,11 @@ std::uint64_t FrontmostWindowToken();
 // ---- 宿主窗口 ----
 
 // DWM cloak 的对应物：窗口保持「显示」（IsWindowVisible 仍为真、仍在屏幕上），但 alpha 为 0、鼠标穿透。
-// 解除时恢复 SetHostBaseAlpha 设下的透明度与原本的鼠标穿透设置。
+// 解除时恢复 SetHostBaseAlpha 设下的透明度。
 void SetHostCloaked(HWND hwnd, bool cloaked);
 bool IsHostCloaked(HWND hwnd);
 // 分层窗口的 SetLayeredWindowAttributes(LWA_ALPHA) 对应物（0–255）；cloak 期间只记下，解除时生效。
 void SetHostBaseAlpha(HWND hwnd, std::uint8_t alpha);
-// 宿主创建时的鼠标穿透（WS_EX_TRANSPARENT）。
-void SetHostBaseIgnoresMouse(HWND hwnd, bool ignore);
 // 让宿主立刻在 drawRect: 里重画（InvalidateRect + UpdateWindow）。macOS 上渲染目标只在 WM_PAINT 期间出图，
 // presenter 的 Present() 在 WM_PAINT 之外调用时改走这里。
 void PaintHostNow(HWND hwnd);

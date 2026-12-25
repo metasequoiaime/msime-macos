@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <string>
+#include <vector>
 
 namespace msimeui::mac
 {
@@ -25,7 +26,8 @@ namespace msimeui::mac
 //                                        hidesOnDeactivate = NO，出现在所有桌面空间与全屏应用之上
 //   WS_EX_TOPMOST                        浮动层级（和 WS_EX_NOACTIVATE 一起时用弹出菜单层级，IME 候选窗用）
 //   WS_EX_TRANSPARENT                    ignoresMouseEvents = YES
-//   WS_EX_LAYERED / WS_POPUP             窗口背景透明，内容的 alpha 生效
+//   WS_EX_LAYERED / WS_POPUP             窗口背景透明，内容的 alpha 生效；全透明（alpha 为 0）的像素点击穿透到
+//                                        下面的窗口，见 SetHostHitRects
 HWND CreateHostWindow(DWORD exStyle, const wchar_t *title, DWORD style, int x, int y, int width, int height,
                       HWND owner, WNDPROC proc, void *createParam);
 
@@ -41,8 +43,12 @@ void SetHostCanBecomeKey(HWND hwnd, bool canBecomeKey);
 // 浮动面板按抓取点手动移动，绕过系统窗口平铺手势。
 void EnableManualCaptionDrag(HWND hwnd);
 bool IsCaptionDragging(HWND hwnd);
-// 鼠标穿透（对应 WS_EX_TRANSPARENT 的动态切换）。
+// 整窗鼠标穿透（对应 WS_EX_TRANSPARENT 的动态切换）。只在真的要切换时用：设过一次之后，系统不再让这个窗口的
+// 透明像素穿透（NSWindow.ignoresMouseEvents 的规则，改回 false 也恢复不了）。想暂时藏起窗口用 SetHostAlpha(0)。
 void SetHostIgnoresMouseEvents(HWND hwnd, bool ignore);
+// 无边框窗口里即使画成全透明也要接收鼠标的矩形（客户区 point），比如没有底色的按钮。每次重绘都在内容下面
+// 垫一层肉眼看不见的底色（alpha 1/255），系统就把这些像素当成窗口的一部分。下一次重绘生效。
+void SetHostHitRects(HWND hwnd, std::vector<RECT> rects);
 // 窗口圆角（point）；0 取消。无边框窗口用它代替 DWMWCP_ROUND。
 void SetHostCornerRadius(HWND hwnd, float radius);
 // 系统阴影。

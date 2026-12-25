@@ -231,7 +231,6 @@ HWND CreateImeHostWindow(DWORD exStyle, const wchar_t *title, int x, int y, int 
     if (hwnd)
     {
         WindowPlatform::ConfigureImeHostPanel(hwnd, false);
-        WindowPlatform::SetHostBaseIgnoresMouse(hwnd, (exStyle & WS_EX_TRANSPARENT) != 0);
     }
     return hwnd;
 }

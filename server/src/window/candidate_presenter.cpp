@@ -1319,6 +1319,7 @@ void CandidatePresenter::RenderFrame()
         // 和这一帧的内容同一次提交，卡片怎么伸缩毛玻璃都贴着它。
         impl_->resources.SetBackdrop(impl_->card->GetBounds(), backdropRadiusDip_);
     }
+    UpdateHitRects();
     const HRESULT hr = impl_->resources.EndDraw();
     if (hr == QUARTZERR_RECREATE_TARGET)
     {
@@ -1327,6 +1328,48 @@ void CandidatePresenter::RenderFrame()
     }
     impl_->resources.Present();
     ScheduleAnimationFrame();
+}
+
+void CandidatePresenter::UpdateHitRects()
+{
+    // 皮肤图片里的全透明像素点击穿透。内容（预编辑、候选、翻页按钮）所在的矩形除外：贴图皮肤可以不画底色，字与字之间的空隙也要点得到、滚得动。
+    msimeui::RectF content{};
+    const std::initializer_list<const msimeui::Visual *> visuals = {
+        impl_->preedit.get(), impl_->list.get(), impl_->pager.get(), impl_->expandToggle.get(), impl_->expandBody.get()};
+    for (const msimeui::Visual *visual : visuals)
+    {
+        const msimeui::RectF box = visual ? visual->GetBounds() : msimeui::RectF{};
+        if (box.width <= 0.0f || box.height <= 0.0f)
+        {
+            continue;
+        }
+        if (content.width <= 0.0f)
+        {
+            content = box;
+            continue;
+        }
+        const float right = (std::max)(content.x + content.width, box.x + box.width);
+        const float bottom = (std::max)(content.y + content.height, box.y + box.height);
+        content.x = (std::min)(content.x, box.x);
+        content.y = (std::min)(content.y, box.y);
+        content.width = right - content.x;
+        content.height = bottom - content.y;
+    }
+    std::vector<RECT> rects;
+    if (impl_->contextMenuOpen)
+    {
+        // 菜单打开时整个窗口接收点击，点在菜单外面才能关掉它。
+        RECT client{};
+        GetClientRect(hwnd_, &client);
+        rects.push_back(client);
+    }
+    else if (content.width > 0.0f)
+    {
+        rects.push_back({static_cast<LONG>(std::floor(content.x)), static_cast<LONG>(std::floor(content.y)),
+                         static_cast<LONG>(std::ceil(content.x + content.width)),
+                         static_cast<LONG>(std::ceil(content.y + content.height))});
+    }
+    msimeui::mac::SetHostHitRects(hwnd_, std::move(rects));
 }
 
 void CandidatePresenter::ScheduleAnimationFrame()
@@ -1382,6 +1425,7 @@ void CandidatePresenter::PresentEmptyFrame()
     }
     impl_->resources.GetRenderTarget()->Clear(Quartz::ColorF(0, 0.0f));
     impl_->resources.SetBackdrop({}, 0.0f);
+    msimeui::mac::SetHostHitRects(hwnd_, {});
     if (impl_->resources.EndDraw() == QUARTZERR_RECREATE_TARGET)
     {
         impl_->resources.DiscardTarget();

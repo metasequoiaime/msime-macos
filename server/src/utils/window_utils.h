@@ -6,11 +6,6 @@
 #include <utility>
 #include <windows.h>
 
-// macOS：HRGN 只出现在 ClipWindowToVisibleScreens 的签名里（该函数在 macOS 上是空操作）。
-// 只做前向声明，ui 的 winshim 以后用 MSIME_DECLARE_HANDLE 正式定义它也不冲突。
-struct HRGN__;
-using HRGN = HRGN__ *;
-
 // macOS：坐标一律是左上原点、Y 向下的全局 point（docs/PORTING.md「坐标与 DPI」），1 point = 1 DIP，
 // 所有 *Scale 函数恒为 1。HWND 是 window 模块自己的句柄，这里不认识它：需要窗口矩形与拖动状态的
 // 几个函数（ClipWindowToVisibleScreens、IsWindowInMoveSizeLoop、PlaceResizedHost、
@@ -113,10 +108,8 @@ bool KeepRectOnVisibleScreens(RECT &rect, ScreenArea area, HMONITOR *monitor = n
 // Clips `hwnd` to the part of it inside the visible region, so margin hanging
 // off an edge or over the taskbar is neither drawn nor hit-tested there.
 // Clears the region again once the whole window is visible.
-// `shape` (window coordinates, still owned by the caller) is the window's own
-// shape, such as the opaque part of a toolbar image: the region becomes its
-// visible part, and stays the shape once the whole window is visible.
-void ClipWindowToVisibleScreens(HWND hwnd, ScreenArea area, HRGN shape = nullptr);
+// macOS: a no-op, see the implementation.
+void ClipWindowToVisibleScreens(HWND hwnd, ScreenArea area);
 // The system "Animation effects" switch (Settings > Accessibility > Visual effects), the
 // one browsers expose as prefers-reduced-motion. Off: animated images show their first
 // frame. Reads as on when the setting cannot be read.

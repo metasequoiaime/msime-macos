@@ -70,7 +70,6 @@ struct HostCloakState
 {
     bool cloaked = false;
     float baseAlpha = 1.0f;
-    bool baseIgnoresMouse = false;
 };
 std::map<HWND, HostCloakState> &CloakStates()
 {
@@ -81,7 +80,7 @@ std::map<HWND, HostCloakState> &CloakStates()
 void ApplyCloak(HWND hwnd, const HostCloakState &state)
 {
     msimeui::mac::SetHostAlpha(hwnd, state.cloaked ? 0.0f : state.baseAlpha);
-    msimeui::mac::SetHostIgnoresMouseEvents(hwnd, state.cloaked || state.baseIgnoresMouse);
+    // alpha 为 0 的窗口本来就不接收鼠标。不要在这里切 ignoresMouseEvents，见 SetHostIgnoresMouseEvents。
 }
 
 // 前台 app 最前面的普通层窗口（CGWindowList 的顺序是从前到后）。
@@ -303,15 +302,6 @@ void SetHostBaseAlpha(HWND hwnd, std::uint8_t alpha)
         return;
     HostCloakState &state = CloakStates()[hwnd];
     state.baseAlpha = alpha / 255.0f;
-    ApplyCloak(hwnd, state);
-}
-
-void SetHostBaseIgnoresMouse(HWND hwnd, bool ignore)
-{
-    if (!hwnd)
-        return;
-    HostCloakState &state = CloakStates()[hwnd];
-    state.baseIgnoresMouse = ignore;
     ApplyCloak(hwnd, state);
 }
 

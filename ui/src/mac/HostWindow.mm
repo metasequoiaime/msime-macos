@@ -56,6 +56,7 @@ struct HostWindowImpl
     std::map<UINT_PTR, NSTimer *> timers;
     std::vector<RECT> region;
     bool hasRegion = false;
+    std::vector<RECT> hitRects;
     TextInputTarget *textInput = nullptr;
     float cornerRadius = 0.0f;
 };
@@ -563,6 +564,14 @@ void ApplyLevel(HostWindowImpl *impl)
     {
         host->painting = false;
         host->paintContext = nullptr;
+        if (!host->hitRects.empty())
+        {
+            // 垫在内容下面，只改变原本全透明的像素。WindowServer 从 alpha 1/255 起就把像素算进窗口。
+            CGContextSetBlendMode(context, kCGBlendModeDestinationOver);
+            CGContextSetRGBFillColor(context, 0, 0, 0, 1.0 / 255.0);
+            for (const RECT &r : host->hitRects)
+                CGContextFillRect(context, CGRectMake(r.left, r.top, r.right - r.left, r.bottom - r.top));
+        }
     }
     CGContextRestoreGState(context);
 }
@@ -1352,8 +1361,15 @@ bool IsCaptionDragging(HWND hwnd)
 
 void SetHostIgnoresMouseEvents(HWND hwnd, bool ignore)
 {
-    if (HostWindowImpl *impl = Impl(hwnd))
+    HostWindowImpl *impl = Impl(hwnd);
+    if (impl && impl->window.ignoresMouseEvents != ignore)
         impl->window.ignoresMouseEvents = ignore;
+}
+
+void SetHostHitRects(HWND hwnd, std::vector<RECT> rects)
+{
+    if (HostWindowImpl *impl = Impl(hwnd))
+        impl->hitRects = std::move(rects);
 }
 
 void SetHostCornerRadius(HWND hwnd, float radius)
@@ -2084,7 +2100,7 @@ LONG_PTR SetWindowLongPtrW(HWND hwnd, int index, LONG_PTR value)
         break;
     case GWL_EXSTYLE:
         impl->exStyle = static_cast<DWORD>(value);
-        impl->window.ignoresMouseEvents = (impl->exStyle & WS_EX_TRANSPARENT) != 0;
+        msimeui::mac::SetHostIgnoresMouseEvents(hwnd, (impl->exStyle & WS_EX_TRANSPARENT) != 0);
         ApplyLevel(impl);
         break;
     case GWLP_WNDPROC:

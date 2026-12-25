@@ -476,7 +476,7 @@ HWND GetFocus();
 BOOL TrackMouseEvent(LPTRACKMOUSEEVENT track);
 void PostQuitMessage(int exitCode);
 
-// 窗口区域：只支持 msimeui 自己创建的矩形集合区域（ImageMask 的 CreateAlphaMaskRegion）。
+// 窗口区域：只支持 msimeui 自己创建的矩形集合区域。
 // SetWindowRgn 之后绘制被裁到区域内，区域外的点击穿透到下面的窗口；窗口接管区域的所有权。
 HRGN CreateRectRgn(int left, int top, int right, int bottom);
 int SetWindowRgn(HWND hwnd, HRGN region, BOOL redraw);

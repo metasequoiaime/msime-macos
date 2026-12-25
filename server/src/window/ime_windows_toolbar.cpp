@@ -72,10 +72,9 @@ RECT FloatingToolbarShadowInsetsPx(int hostWidthPx, int hostHeightPx, FLOAT scal
     return {};
 }
 
-// 皮肤图片模式的工具栏是异形窗口：裁到屏幕内的同时要保住图片的形状，不能拿矩形把它盖掉。
 void ClipFloatingToolbarToVisibleScreens(HWND hwnd)
 {
-    ClipWindowToVisibleScreens(hwnd, ScreenArea::WorkArea, FloatingToolbarPresenter::Instance().ShapeRegion());
+    ClipWindowToVisibleScreens(hwnd, ScreenArea::WorkArea);
 }
 
 void KeepFloatingToolbarInsideVisibleScreens(HWND hwnd)
@@ -299,9 +298,8 @@ bool IsCursorOverFloatingToolbar()
     {
         return false;
     }
-    // macOS：没有 GetWindowRgn；屏幕边缘的裁剪（ClipWindowToVisibleScreens）在这里是空操作，皮肤图片的异形区域
-    // 只影响点击穿透，悬停按整个窗口矩形算（多算的只是图片四角的透明像素）。
-    return true;
+    // macOS：没有 GetWindowRgn，形状直接问 presenter。
+    return FloatingToolbarPresenter::Instance().ShapeContains({cursor.x - rect.left, cursor.y - rect.top});
 }
 
 void CancelFloatingToolbarAutoHideFade()

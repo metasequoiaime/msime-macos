@@ -408,3 +408,11 @@
 - 只装到用户目录，与 `scripts/install.sh` 位置相同，避免同一 Bundle ID 出现两份。组件设为不可重定位，否则「安装器」会按 Bundle ID 去更新构建目录里的副本。
 - 签名启用 hardened runtime，主程序带麦克风权限声明；sherpa-onnx 只留 arm64；去掉指向构建目录的 rpath，断言文本里的源码路径改为相对路径。
 - 未验证：Developer ID 签名、公证，以及在「安装器」图形界面里的完整安装。`kMacInstallerPublished` 等首个正式 `.pkg` 写进更新清单后再打开。
+
+## 皮肤异形窗口的点击穿透（2026-12-25）
+
+- 候选窗、悬浮工具栏、托盘菜单里全透明（alpha 为 0）的像素点击穿透到后面的窗口，PNG / APNG / GIF 挂件、九宫格面板与图片模式工具栏都适用。按像素判定由 WindowServer 完成，动图按当前帧算。
+- 前提是从不给这些窗口的 `ignoresMouseEvents` 赋值：赋过一次（包括赋 `NO`）系统就不再按像素判定，整个矩形都接收点击。cloak 因此只改 alpha，alpha 为 0 的窗口本来就不接收鼠标。
+- 透明但仍要接收点击的地方用 `msimeui::mac::SetHostHitRects` 垫一层 alpha 1/255 的底：候选内容区、条形工具栏卡片、图片模式工具栏的按钮框与图片轮廓（动图取所有帧的并集，与参考实现的窗口区域一致）。候选右键菜单打开时整个窗口接收点击，点菜单外面才能关掉它。
+- 与参考实现的差别：参考实现只有图片模式工具栏是异形窗口，候选窗的透明边缘仍会挡住点击；macOS 上两者都穿透。阴影不是全透明，仍接收点击。
+- `msime_window_smoke` 逐点比对画面透明度与 `windowNumberAtPoint`，随 `scripts/verify-macos.sh` 执行。

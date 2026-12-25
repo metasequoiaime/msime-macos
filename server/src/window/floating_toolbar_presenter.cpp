@@ -41,6 +41,7 @@
 
 #include "msimeui/apple/AppleRef.h"
 #include "window/mac/window_platform_mac.h"
+#include "msimeui/mac/HostWindow.h"
 
 using msimeui::PointF;
 using msimeui::RectF;
@@ -582,23 +583,12 @@ struct FloatingToolbarPresenter::Impl
     // 换了皮肤图或强制重载过，图片缓存与形状都要重读。
     std::wstring imageKey;
     // 背景图不透明部分的区域（窗口像素），以及它是按哪张图、多大算的；解码整张动图不便宜，只在这几项变了时重算。
-    HRGN imageShape = nullptr;
+    std::vector<RECT> imageShape;
     std::wstring shapePath;
     int shapeWidthPx = 0;
     int shapeHeightPx = 0;
-    // 窗口形状：imageShape 再并上每个按钮的框。
-    HRGN shape = nullptr;
-
-    ~Impl()
-    {
-        for (HRGN region : {imageShape, shape})
-        {
-            if (region)
-            {
-                DeleteObject(region);
-            }
-        }
-    }
+    // 接收鼠标的矩形：图片模式是 imageShape 再加每个按钮的框，条形是卡片。
+    std::vector<RECT> hitRects;
 };
 
 FloatingToolbarPresenter::FloatingToolbarPresenter() = default;
@@ -1017,7 +1007,7 @@ void FloatingToolbarPresenter::RelayoutHost(FLOAT scaleOverride, const RECT *sug
     const float userScale = ToolbarUserScale();
     UpdateShape(static_cast<int>(std::lround(impl_->imageWidthDip * userScale * scale)),
                 static_cast<int>(std::lround(impl_->imageHeightDip * userScale * scale)), scale);
-    ClipWindowToVisibleScreens(hwnd_, ScreenArea::WorkArea, ShapeRegion());
+    ClipWindowToVisibleScreens(hwnd_, ScreenArea::WorkArea);
     impl_->resources.EnsureForComposition(hwnd_);
     impl_->captionRect = {};
     if (impl_->imageMode)
@@ -1053,48 +1043,67 @@ bool FloatingToolbarPresenter::HitCaptionDrag(POINT clientPoint) const
            dip.y >= impl_->captionRect.y && dip.y < impl_->captionRect.y + impl_->captionRect.height;
 }
 
-HRGN FloatingToolbarPresenter::ShapeRegion() const
+bool FloatingToolbarPresenter::ShapeContains(POINT clientPoint) const
 {
-    return bound_ && impl_ && impl_->imageMode ? impl_->shape : nullptr;
+    // 读不出图时就是矩形窗口。
+    if (!bound_ || !impl_ || !impl_->imageMode || impl_->imageShape.empty())
+    {
+        return true;
+    }
+    return std::any_of(impl_->hitRects.begin(), impl_->hitRects.end(),
+                       [&](const RECT &rect) { return PtInRect(&rect, clientPoint) != FALSE; });
 }
 
 void FloatingToolbarPresenter::UpdateShape(int imageWidthPx, int imageHeightPx, float scale)
 {
-    if (!impl_->imageMode || imageWidthPx <= 0 || imageHeightPx <= 0)
+    impl_->hitRects.clear();
+    const auto add = [&](const RectF &box) {
+        impl_->hitRects.push_back({static_cast<LONG>(std::floor(box.x * scale)),
+                                   static_cast<LONG>(std::floor(box.y * scale)),
+                                   static_cast<LONG>(std::ceil((box.x + box.width) * scale)),
+                                   static_cast<LONG>(std::ceil((box.y + box.height) * scale))});
+    };
+    if (!impl_->imageMode)
+    {
+        // 皮肤可以把条形的底色写成透明，按钮和拖动区仍要点得到。让出圆角，角外的透明像素照样穿透。
+        if (impl_->card)
+        {
+            const RectF card = impl_->card->GetBounds();
+            const float radius = (std::min)(impl_->radius * ToolbarUserScale(), card.height * 0.5f);
+            add({card.x + radius, card.y, card.width - radius * 2.0f, card.height});
+            add({card.x, card.y + radius, card.width, card.height - radius * 2.0f});
+        }
+        return;
+    }
+    if (imageWidthPx <= 0 || imageHeightPx <= 0)
     {
         return;
     }
     if (impl_->shapePath != impl_->imagePath || impl_->shapeWidthPx != imageWidthPx ||
         impl_->shapeHeightPx != imageHeightPx)
     {
-        if (impl_->imageShape)
-        {
-            DeleteObject(impl_->imageShape);
-        }
-        // 窗口区域连画面一起裁，所以动图按所有帧合起来的轮廓裁，哪一帧画到的地方都留在窗口里。
-        // 半透明的抗锯齿边缘也算在窗口里，边缘才不会被裁出锯齿。
-        impl_->imageShape = msimeui::CreateAlphaMaskRegion(impl_->imagePath, static_cast<UINT>(imageWidthPx),
-                                                           static_cast<UINT>(imageHeightPx));
+        // 动图按所有帧合起来的轮廓算（与参考实现一致），形状不会随动画闪动。
+        impl_->imageShape = msimeui::AlphaMaskRectsOfFile(impl_->imagePath, static_cast<UINT>(imageWidthPx),
+                                                          static_cast<UINT>(imageHeightPx));
         impl_->shapePath = impl_->imagePath;
         impl_->shapeWidthPx = imageWidthPx;
         impl_->shapeHeightPx = imageHeightPx;
-        FTB_DIAG_LOGF(L"ftb-d2d image shape {}x{} region={}", imageWidthPx, imageHeightPx, impl_->imageShape ? 1 : 0);
+        FTB_DIAG_LOGF(L"ftb-d2d image shape {}x{} rects={}", imageWidthPx, imageHeightPx, impl_->imageShape.size());
     }
-    if (impl_->shape)
+    // 读不出图时整个窗口都接收鼠标，工具栏仍然拖得动。
+    if (impl_->imageShape.empty())
     {
-        DeleteObject(impl_->shape);
-        impl_->shape = nullptr;
+        impl_->hitRects.push_back({0, 0, imageWidthPx, imageHeightPx});
     }
-    // 读不出图时就是矩形窗口。
-    if (!impl_->imageShape)
+    else
     {
-        return;
+        impl_->hitRects = impl_->imageShape;
     }
-    // 皮肤摆出来的按钮整个算在窗口里：落在背景图透明处的按钮也不会被裁掉、点不到。
-    // macOS：winshim 没有 CombineRgn，而这个形状在参考实现里只经 ClipWindowToVisibleScreens 变成窗口区域——
-    // 那个函数在 macOS 上是空操作（utils/window_utils.h）。图片模式的工具栏因此按矩形接收点击与绘制
-    // （图片本身的透明像素照样透明，只是不点穿）。形状保持为空。
-    (void)scale;
+    // 皮肤摆出来的按钮整个算在窗口里：落在背景图透明处的按钮也点得到。
+    for (const auto &button : impl_->imageButtons)
+    {
+        add(button->GetBounds());
+    }
 }
 
 RECT FloatingToolbarPresenter::ShadowInsetsPx(int hostWidthPx, int hostHeightPx, FLOAT scale) const
@@ -1212,6 +1221,8 @@ void FloatingToolbarPresenter::RenderFrame()
         const RectF cardBounds = impl_->card && impl_->opacity > 0.0f ? impl_->card->GetBounds() : RectF{};
         impl_->resources.SetBackdrop(cardBounds, impl_->radius * ToolbarUserScale(), impl_->opacity);
     }
+    // 淡出到看不见时不能再挡住下面的窗口。
+    msimeui::mac::SetHostHitRects(hwnd_, impl_->opacity > 0.0f ? impl_->hitRects : std::vector<RECT>{});
     const HRESULT hr = target->EndDraw();
     if (hr == QUARTZERR_RECREATE_TARGET)
     {

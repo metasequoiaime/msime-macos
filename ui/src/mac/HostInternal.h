@@ -57,7 +57,7 @@ void InvalidateTextInputCoordinates(HWND hwnd);
 void DiscardMarkedText(HWND hwnd);
 
 
-// 矩形集合区域（ImageMask 的 CreateAlphaMaskRegion）。
+// 矩形集合区域。
 HRGN CreateRegionFromRects(std::vector<RECT> rects);
 
 // 可执行文件所在目录与 bundle 的 Resources 目录（UTF-8 路径；不在 bundle 里时为空）。

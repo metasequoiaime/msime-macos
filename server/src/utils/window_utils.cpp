@@ -228,11 +228,11 @@ bool KeepRectOnVisibleScreens(RECT &rect, ScreenArea area, HMONITOR *monitor, co
     return true;
 }
 
-void ClipWindowToVisibleScreens(HWND /*hwnd*/, ScreenArea /*area*/, HRGN /*shape*/)
+void ClipWindowToVisibleScreens(HWND /*hwnd*/, ScreenArea /*area*/)
 {
     // macOS：参考实现用 SetWindowRgn 把伸出屏幕边缘、盖住任务栏的那部分窗口裁掉不画。NSWindow
     // 伸出屏幕的部分本来就不显示，也不会盖住菜单栏（窗口层级在菜单栏之下）或抢走 Dock 的点击，
-    // 所以这里是空操作。窗口自己的不规则形状由 window 模块用透明背景实现。
+    // 所以这里是空操作。窗口自己的不规则形状由 msimeui::mac::SetHostHitRects 实现。
 }
 
 bool SystemAnimationsEnabled()

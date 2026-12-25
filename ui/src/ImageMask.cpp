@@ -1,8 +1,7 @@
-// ImageMask: turns the alpha channel of an image into rectangles / a GDI region for shaped windows.
+// ImageMask: turns the alpha channel of an image into rectangles for shaped windows.
 #include "msimeui/ImageMask.h"
 
 #include "msimeui/AnimatedImage.h"
-#include "mac/HostInternal.h"
 
 #include <algorithm>
 #include <optional>
@@ -72,26 +71,25 @@ std::vector<RECT> AlphaMaskRects(const BYTE *pixels, UINT width, UINT height, UI
     return rects;
 }
 
-HRGN CreateAlphaMaskRegion(const std::wstring &filePath, UINT width, UINT height, BYTE threshold)
+std::vector<RECT> AlphaMaskRectsOfFile(const std::wstring &filePath, UINT width, UINT height, BYTE threshold)
 {
     using msimeui::apple::AppleRef;
     if (filePath.empty() || width == 0 || height == 0)
     {
-        return nullptr;
+        return {};
     }
     AppleRef<ImageIOImagingFactory> factory;
     if (FAILED(CoCreateInstance(CLSID_ImageIOImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(factory.GetAddressOf()))))
     {
-        return nullptr;
+        return {};
     }
     const std::optional<AnimatedImage> image = AnimatedImage::DecodeFile(factory.Get(), filePath);
     if (!image || image->Width() == 0 || image->Height() == 0)
     {
-        return nullptr;
+        return {};
     }
-    // A window region clips what is drawn, not just clicks, so an animation is shaped by every
-    // frame at once: whatever any frame covers stays inside the window.
+    // An animation is shaped by every frame at once: whatever any frame covers belongs to the window.
     const UINT sourceStride = image->Width() * 4;
     std::vector<BYTE> coverage(static_cast<size_t>(sourceStride) * image->Height(), 0);
     for (size_t frame = 0; frame < image->FrameCount(); ++frame)
@@ -110,20 +108,14 @@ HRGN CreateAlphaMaskRegion(const std::wstring &filePath, UINT width, UINT height
         FAILED(factory->CreateBitmapScaler(scaler.GetAddressOf())) ||
         FAILED(scaler->Initialize(source.Get(), width, height, ImageIOBitmapInterpolationModeFant)))
     {
-        return nullptr;
+        return {};
     }
     const UINT stride = width * 4;
     std::vector<BYTE> pixels(static_cast<size_t>(stride) * height);
     if (FAILED(scaler->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data())))
     {
-        return nullptr;
+        return {};
     }
-    const std::vector<RECT> rects = AlphaMaskRects(pixels.data(), width, height, stride, threshold);
-    if (rects.empty())
-    {
-        return nullptr;
-    }
-    // Win32 用 ExtCreateRegion 从 RGNDATA 建区域；macOS 上是 msimeui 宿主窗口认的矩形集合区域。
-    return mac::CreateRegionFromRects(rects);
+    return AlphaMaskRects(pixels.data(), width, height, stride, threshold);
 }
 } // namespace msimeui

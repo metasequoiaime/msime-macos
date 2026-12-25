@@ -101,6 +101,63 @@ bool CheckToolbarEdgeDrag(HWND hwnd)
            std::abs(end.x - edge.x) <= 1 && std::abs(end.y - NSMaxY(work)) <= size.height;
 }
 
+// 逐点问 WindowServer 这里的鼠标按下会落到哪个窗口：全透明的像素必须穿透，其余必须归这个窗口。
+bool CheckClickThrough(HWND hwnd, const char *name, bool expectHoles)
+{
+    NSWindow *window = (__bridge NSWindow *)msimeui::mac::GetNSWindow(hwnd);
+    NSView *view = window.contentView;
+    const NSSize size = view.bounds.size;
+    NSBitmapImageRep *rep = nil;
+    auto capture = [&] {
+        rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+        [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+    };
+    enum class Pixels { Clear, Solid, Edge };
+    auto pixelsAt = [&](int x, int y) {
+        // 系统毛玻璃不在截图里，但它盖住的地方接收鼠标。
+        for (NSView *child in view.subviews)
+            if ([child isKindOfClass:NSVisualEffectView.class] && !child.hidden &&
+                NSPointInRect(NSMakePoint(x, size.height - y), NSInsetRect(child.frame, -2, -2)))
+                return Pixels::Edge;
+        // 周围 1 point 内的每个物理像素都看，细线条不会漏掉。
+        const NSInteger scale = std::lround(rep.pixelsWide / size.width);
+        bool solid = false, clear = false;
+        for (NSInteger py = (y - 1) * scale; py < (y + 2) * scale; ++py)
+            for (NSInteger px = (x - 1) * scale; px < (x + 2) * scale; ++px)
+                ([rep colorAtX:px y:py].alphaComponent > 0 ? solid : clear) = true;
+        return solid && clear ? Pixels::Edge : solid ? Pixels::Solid : Pixels::Clear;
+    };
+    auto takes = [&](int x, int y) {
+        const NSPoint at = [window convertPointToScreen:NSMakePoint(x + 0.5, size.height - y - 0.5)];
+        return [NSWindow windowNumberAtPoint:at belowWindowWithWindowNumber:0] == window.windowNumber;
+    };
+    capture();
+    int through = 0, taken = 0, wrong = 0;
+    for (int y = 2; y < size.height - 2; y += 4)
+        for (int x = 2; x < size.width - 2; x += 4)
+        {
+            // 边界上的取整差异不算：周围一圈都透明或都不透明的点才查。
+            Pixels pixels = pixelsAt(x, y);
+            if (pixels == Pixels::Edge)
+                continue;
+            const bool hit = takes(x, y);
+            ++(hit ? taken : through);
+            bool match = hit == (pixels == Pixels::Solid);
+            // 动图在取样期间会换帧：对不上时重新取当前帧再比，一直对不上才算错。
+            for (int retry = 0; !match && retry < 10; ++retry)
+            {
+                Pump(0.05);
+                capture();
+                pixels = pixelsAt(x, y);
+                match = pixels == Pixels::Edge || takes(x, y) == (pixels == Pixels::Solid);
+            }
+            if (!match && ++wrong <= 8)
+                std::printf("  mismatch at %d,%d takes=%d\n", x, y, takes(x, y) ? 1 : 0);
+        }
+    std::printf("%s click-through: taken=%d through=%d wrong=%d\n", name, taken, through, wrong);
+    return wrong == 0 && taken > 0 && (!expectHoles || through > 0);
+}
+
 bool Snapshot(HWND hwnd, const std::string &path)
 {
     const bool ok = hwnd && msimeui::mac::SnapshotHostWindow(hwnd, path.c_str());
@@ -165,6 +222,7 @@ int main(int argc, char **argv)
         Pump(0.3);
         ok &= Global::rendered_candidate_page_generation.load() == 43;
         ok &= Snapshot(::global_hwnd, out + "/candidate-helpcode.png");
+        ok &= CheckClickThrough(::global_hwnd, "candidate", true);
 
         // The toolbar also checks whether the foreground IMK client is connected.
         constexpr std::uint64_t client = 1;
@@ -177,6 +235,7 @@ int main(int argc, char **argv)
         if (GetConfiguredFloatingToolbarEnabled() && !CheckFullscreen(nullptr))
             ok &= IsWindowVisible(::global_hwnd_ftb) != FALSE;
 
+        ok &= CheckClickThrough(::global_hwnd_ftb, "toolbar", true);
         ok &= CheckToolbarEdgeDrag(::global_hwnd_ftb);
         // Simulate a user drag, then force a full deactivate/reactivate layout.
         const auto work = GetMainMonitorCoordinates();
