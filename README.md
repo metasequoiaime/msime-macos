@@ -21,6 +21,13 @@ scripts/verify-macos.sh
 
 项目仅支持 Apple Silicon（arm64），最低系统版本为 macOS 13。运行 `scripts/package-arm64.sh` 会构建并验证离线应用，生成 `build-release/msime-macos-arm64.zip` 和对应的 SHA-256 校验文件。ZIP 只包含应用，开发用输入源工具保留在 `build-release/app/`。
 
+发版前还要在真实应用里测一轮，功能清单和步骤见 [发版测试](docs/release-testing.md)：
+
+```sh
+scripts/test-apps.py                      # 文本编辑、浏览器、VS Code、终端，占用键盘约 10～15 分钟
+scripts/test-apps.py --apps chrome --cases SP
+```
+
 ## 打包安装包（.pkg）
 
 ```sh

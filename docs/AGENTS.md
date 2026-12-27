@@ -22,4 +22,7 @@
 - 业务逻辑用 C++，AppKit / IMK / WebKit 只放在薄的 `.mm` 胶水层。
 - 禁止重新引入 `uiless`、`game_compat`、`profile_icon`、`LanguageBar`、`mintty` 等 Windows 专有符号；CI/评审看到应直接拒绝。
 - 新增配置键必须同时更新 `resources/default_config/config.default.toml`、`server/assets/config/config.toml` 和设置页映射。
+- 发版前按 [release-testing.md](release-testing.md) 在真实应用里完整测一轮；改动输入、候选窗或焦点相关代码后，至少用 `scripts/test-apps.py --cases <编号>` 测受影响的用例。
+- 不在微信、QQ、企业微信等聊天软件里做自动化测试（可能触发封号），只列步骤让人手动测；用户的常驻应用（代理等）不退出、不改设置。
+- 新增用户可见的功能时，在 release-testing.md 的功能清单里加一行。
 - 提交信息用 `type(scope): 摘要`，不要添加 AI 生成标记。

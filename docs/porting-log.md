@@ -166,7 +166,7 @@
 - **settings**：`msime_settings`（update_download）不存在时，`macos/` 用临时的 `src/app/update_download_stub.cpp` 满足 update_check 的引用（不下载）。目标出现后自动不用。
 - **voice**：输入法进程链接 `msime_voice`（也经 ipc.cmake 的推迟链接）；`MSIME_VOICE_OVERLAYS` 在本地构建里要关（`d2d1.h` 未就绪），`scripts/build.sh` 传了 `-DMSIME_VOICE_OVERLAYS=OFF`。
 - 菜单（IMK `menu`）与自绘托盘菜单共用同一组入口，依次为悬浮工具栏、输入方案、表情/符号面板、手写识别板、屏幕键盘、语音输入、设置和关于。输入方案包含全拼、双拼、五笔和词库可用或已选中的注音。
-- 差距：成对标点把光标放回两半之间先试 `insertText:@"" replacementRange:{目标,0}`，不行再合成方向键（需要辅助功能授权），都不行就不补右半边的跟进；`ImkTextClient` 的文档读写依赖宿主实现 `attributedSubstringFromRange`（终端类宿主读不到，智能标点退回普通插入）。`kitty` 的 `insertText:replacementRange:` 会忽略 `replacementRange`，因此对 bundle id `net.kovidgoyal.kitty` 的原地改写走 `insertText` 文本序列：可打印空格 + 两个 DEL(0x7f) + 替换字符，让 pty 侧终端行编辑器先删掉旧字符再补中文标点（`macos/src/imk/kitty_text_rewrite.h`）；不合成键盘事件、不需要辅助功能授权，但在不把 DEL 当退格处理的全屏应用里依赖宿主自身行为；UpdateInstallerReady 只记日志不弹框；`StopImeService` 后进程退出时 server-core 的静态单例析构顺序可能报 mutex 错（e2e 用 `_Exit` 绕开，IMK 进程正常运行时不触发）；只有一个输入模式 `.Chinese`（英文 / 日文靠输入法内部切换）。
+- 差距：成对标点把光标放回两半之间的办法见「真实应用测试与修复（2026-12-27）」；`ImkTextClient` 的文档读写依赖宿主实现 `attributedSubstringFromRange`（终端类宿主读不到，智能标点退回普通插入）。`kitty` 的 `insertText:replacementRange:` 会忽略 `replacementRange`，因此对 bundle id `net.kovidgoyal.kitty` 的原地改写走 `insertText` 文本序列：可打印空格 + 两个 DEL(0x7f) + 替换字符，让 pty 侧终端行编辑器先删掉旧字符再补中文标点（`macos/src/imk/kitty_text_rewrite.h`）；不合成键盘事件、不需要辅助功能授权，但在不把 DEL 当退格处理的全屏应用里依赖宿主自身行为；UpdateInstallerReady 只记日志不弹框；`StopImeService` 后进程退出时 server-core 的静态单例析构顺序可能报 mutex 错（e2e 用 `_Exit` 绕开，IMK 进程正常运行时不触发）；只有一个输入模式 `.Chinese`（英文 / 日文靠输入法内部切换）。
 - 命名：前端从参考实现搬来的代码仍用 Win32 风格类型（BOOL、UINT、VK_*、HRESULT），等全仓机械改名；新写的 IMK 层不含这些名字（`KeyCode::kKey*`）。
 
 ## voice
@@ -426,3 +426,12 @@
 - **阴影模糊**：按行推进以便向量化，跳过全零的颜色通道，输出逐字节不变。
 - **模型目录**：逐键检查改为只 `stat` 已知目录，不再重新列目录。
 - **试过但没有收益**：worker 与传输线程常驻高 QoS、候选窗改用软件光栅化。
+
+## 真实应用测试与修复（2026-12-27）
+
+- **工具**：`scripts/test-apps.py` 用临时数据目录启动待测构建，在各应用的独立实例里打字并读回结果；清单与规矩见 [release-testing.md](release-testing.md)，对应参考实现 #1886 的要求。
+- **V 模式回车**：回车时前端直接上屏本地的原文，没有等服务端的算式结果，`V1+2*3` 回车得到原文。现在 V 模式的回车等服务端回复；算不出结果时由服务端回原文。参考实现的前端从代码看也把回车分到「上屏原文」，可能有同样的问题，未在 Windows 上验证。
+- **成对标点的光标**：在目标位置插入空串不会移动 `NSTextView` 的光标，没有辅助功能权限时光标一直停在右括号后面。改为把目标前面那个字换成内容相同的预编辑再上屏，不需要权限。
+- **差异**：Chromium、Firefox 等处理按键期间会攒着文字、丢掉预编辑的替换范围，不能这样移动光标，仍用合成方向键（要辅助功能权限）。没有权限时只上屏左半边，不补右半边，免得后面的文字落到括号外。
+- **标点锁定**：从「始终英文标点」改回「跟随中英文状态」后，标点停在英文，要切一次中英文才恢复。现在解除锁定时立即恢复，与参考实现一致。
+- **误切中英文**：Chromium 类应用把每个 Shift 事件送两遍，快打 `？！` 时重复的「按下」排在字符键后面，被当成单按 Shift 而切成英文。现在同一个键没松开时重复的「按下」、松开后 15 毫秒内的「按下」都不算新的单按。
