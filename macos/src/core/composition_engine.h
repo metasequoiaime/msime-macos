@@ -77,6 +77,7 @@ class CompositionEngine
                                                      size_t caret);
     static bool IsDateTimeInputKey(UINT uCode, WCHAR wch, const WCHAR *buffer, size_t length, size_t caret);
     static bool IsVModeInputKey(WCHAR wch, const WCHAR *buffer, size_t length, size_t caret);
+    static bool IsVModeComposition(const WCHAR *buffer, size_t length);
     static bool IsVModeSelectionLetterKey(UINT uCode, const WCHAR *buffer, size_t length);
     static WCHAR NormalizeMidSentenceHelpcodeTrigger(WCHAR wch, const WCHAR *buffer, size_t length, size_t caret);
     WCHAR NormalizeMidSentenceHelpcodeTrigger(WCHAR wch) const
@@ -127,6 +128,7 @@ class CompositionEngine
         return _keyboardOpen;
     }
     void ApplyPendingImeModeAfterCompositionCommit();
+    void ApplyPunctuationLock(int lock);
     void SetPunctuationMode(BOOL bOpen);
     void SyncPunctuationWithCapsLock(bool capsLockEnabled);
     BOOL GetPunctuationMode() const
@@ -221,6 +223,7 @@ class CompositionEngine
     BOOL _doubleSingleByteOpen = FALSE;
     bool _capsLockPunctuationKnown = false;
     bool _capsLockPunctuationApplied = false;
+    int _appliedPunctuationLock = 0; // Global::PunctuationLock::Follow
     BOOL _defendConfiguredImeMode = FALSE;
     bool _suppressWidthPreferenceLearning = false;
     BOOL _hasPendingImeModeAfterCompositionCommit = FALSE;

@@ -61,6 +61,11 @@ class TextClient
     {
         return false;
     }
+    // 宿主里能不能移动光标。不能时成对标点不补另一半，免得后面的文字落到括号外。
+    virtual bool CanMoveCaret()
+    {
+        return true;
+    }
     // 光标左右移动 delta 个字符（成对标点把光标放回两半之间）。宿主不支持时返回 false。
     virtual bool MoveCaret(int delta) = 0;
     // 同上，但必须在返回前就移到位并确认过（紧接着还要往那里写字）；做不到时返回 false，文档不变。

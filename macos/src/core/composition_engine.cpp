@@ -516,7 +516,10 @@ BOOL CompositionEngine::IsVirtualKeyNeed(UINT uCode, WCHAR *pwch, BOOL fComposin
                 set(CATEGORY_INVOKE_COMPOSITION_EDIT_SESSION, FUNCTION_CANCEL);
                 return FALSE;
             case VK_RETURN:
-                return set(CATEGORY_CANDIDATE, FUNCTION_FINALIZE_CANDIDATELISTForVKReturn);
+                // V 模式的回车上屏算式结果，结果只有服务端知道，要等它的回复。
+                return set(CATEGORY_CANDIDATE, IsVModeComposition(buffer, length)
+                                                   ? FUNCTION_FINALIZE_CANDIDATELIST
+                                                   : FUNCTION_FINALIZE_CANDIDATELISTForVKReturn);
             case VK_ESCAPE:
                 return set(CATEGORY_CANDIDATE, FUNCTION_CANCEL);
             case VK_BACK:
@@ -623,8 +626,12 @@ bool CompositionEngine::IsDateTimeInputKey(UINT uCode, WCHAR wch, const WCHAR *b
 bool CompositionEngine::IsVModeSelectionLetterKey(UINT uCode, const WCHAR *buffer, size_t length)
 {
     // 字母是 V 模式的选词键（a 是第一个候选），不算编码键，所以这里不看光标位置：怎么按都是选词。
-    return FanyImeVModeInput::IsSelectionLetter(uCode) &&
-           FanyImeVModeInput::IsComposition(buffer, length, Global::VModeTrigger.load(std::memory_order_relaxed));
+    return FanyImeVModeInput::IsSelectionLetter(uCode) && IsVModeComposition(buffer, length);
+}
+
+bool CompositionEngine::IsVModeComposition(const WCHAR *buffer, size_t length)
+{
+    return FanyImeVModeInput::IsComposition(buffer, length, Global::VModeTrigger.load(std::memory_order_relaxed));
 }
 
 bool CompositionEngine::IsVModeInputKey(WCHAR wch, const WCHAR *buffer, size_t length, size_t caret)
@@ -1097,6 +1104,15 @@ void CompositionEngine::ApplyPendingImeModeAfterCompositionCommit()
     const BOOL isOpen = _pendingImeModeAfterCompositionCommit;
     SetKeyboardOpenCompartment(isOpen);
     SyncPunctuationWithImeMode(isOpen);
+}
+
+void CompositionEngine::ApplyPunctuationLock(int lock)
+{
+    const bool resync = lock != Global::PunctuationLock::Follow || _appliedPunctuationLock != lock;
+    _appliedPunctuationLock = lock;
+    // 解除锁定时回到跟随中英文的标点；一直没锁时不动，用户可能用快捷键单独切过。
+    if (resync)
+        SetPunctuationMode(FollowedPunctuationOpen(_keyboardOpen != FALSE, _capsLockPunctuationApplied) ? TRUE : FALSE);
 }
 
 void CompositionEngine::SetPunctuationMode(BOOL bOpen)

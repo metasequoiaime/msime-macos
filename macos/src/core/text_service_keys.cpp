@@ -482,6 +482,11 @@ void TextService::_OnModifier(const KeyInput &input)
         _TrackModifierHotkeyArming(input.vk, input.repeat, false);
         return;
     }
+    if (IsShiftVk(input.vk) || IsControlVk(input.vk))
+    {
+        (IsShiftVk(input.vk) ? _shiftHeld : _ctrlHeld) = false;
+        _modifierReleasedAt = std::chrono::steady_clock::now();
+    }
     if (IsShiftVk(input.vk))
     {
         // 二三候选键是左右 Shift 且有输入时，这次单按松开选词，不再切换中英文；它同样解除判定。
@@ -1310,6 +1315,10 @@ void TextService::_TrackModifierHotkeyArming(UINT code, bool repeat, bool isKeyU
     {
         _shiftHotkeyArmed = false;
         _ctrlHotkeyArmed = false;
+        const KeyModifiers &held = KeyboardState::Current().Modifiers();
+        _modifierUsedInChord = held.shift || held.ctrl;
+        _shiftHeld = _shiftHeld && held.shift;
+        _ctrlHeld = _ctrlHeld && held.ctrl;
         return;
     }
     if (repeat)
@@ -1317,6 +1326,19 @@ void TextService::_TrackModifierHotkeyArming(UINT code, bool repeat, bool isKeyU
         return;
     }
     const auto now = std::chrono::steady_clock::now();
+    // Chromium 把每个修饰键事件送两遍，打字快时第二个「按下」会排到字符键后面，甚至紧跟在松开之后。那不是新的
+    // 一次单按，否则打完「？」就切成英文。
+    if (isShift || isCtrl)
+    {
+        constexpr auto kDuplicateWindow = std::chrono::milliseconds(15);
+        bool &held = isShift ? _shiftHeld : _ctrlHeld;
+        if ((held && _modifierUsedInChord) || now - _modifierReleasedAt < kDuplicateWindow)
+        {
+            return;
+        }
+        held = true;
+        _modifierUsedInChord = false;
+    }
     // 参考实现用 GetAsyncKeyState 看其他修饰键；普通键在 Shift 按住期间按下会走上面的分支解除 arming。
     // macOS 不保证每个按键的抬起都送到输入法，所以不看「还有别的键按着」的记录。
     if (isShift && IsOnlyModifierPhysicallyDown(VK_SHIFT))
@@ -1824,8 +1846,9 @@ bool TextService::_ClassifyDeferredKeyDown(UINT vk, bool repeat, WCHAR translate
         case VK_SPACE:
             return setKeyState(CATEGORY_CANDIDATE, FUNCTION_CONVERT);
         case VK_RETURN:
-            return candidateKey ? setKeyState(CATEGORY_CANDIDATE, FUNCTION_FINALIZE_CANDIDATELIST)
-                                : setKeyState(CATEGORY_CANDIDATE, FUNCTION_FINALIZE_CANDIDATELISTForVKReturn);
+            return candidateKey || CompositionEngine::IsVModeComposition(shadow.rawInput.data(), shadow.rawInput.size())
+                       ? setKeyState(CATEGORY_CANDIDATE, FUNCTION_FINALIZE_CANDIDATELIST)
+                       : setKeyState(CATEGORY_CANDIDATE, FUNCTION_FINALIZE_CANDIDATELISTForVKReturn);
         case VK_ESCAPE:
             return setKeyState(CATEGORY_CANDIDATE, FUNCTION_CANCEL);
         case VK_LEFT:

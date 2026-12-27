@@ -443,7 +443,7 @@ class TextService final : public CompositionEngine::Host
     void _ClearPairedPunctuationStack();
     bool _TryStepOverPairedPunctuation(WCHAR closing);
     void _NoteKeyForPairedPunctuation(UINT code);
-    void _QueuePairedPunctuationCaretMove(int delta);
+    bool _QueuePairedPunctuationCaretMove(int delta);
     void _ClearSmartPunctuationAction();
     bool _RewritePrecedingCharInPlace(WCHAR expected, WCHAR replacement);
     bool _CanInterceptSmartPunctuationConvert();
@@ -553,6 +553,10 @@ class TextService final : public CompositionEngine::Host
 
     // 热键
     bool _shiftHotkeyArmed = false;
+    bool _shiftHeld = false;
+    bool _ctrlHeld = false;
+    bool _modifierUsedInChord = false; // 按住的 Shift / Ctrl 已经和字符键一起用过
+    std::chrono::steady_clock::time_point _modifierReleasedAt{};
     bool _ctrlHotkeyArmed = false;
     std::chrono::steady_clock::time_point _modifierHotkeyExpire{};
     bool _backspaceHoldArmed = false;

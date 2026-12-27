@@ -371,13 +371,70 @@ bool ImkTextClient::DeleteForward()
     return true;
 }
 
-bool ImkTextClient::MoveCaret(int delta)
+// IMK 没有设置选区的接口，在目标位置插入空串或空的预编辑都不会移动光标。办法是把目标前面那个字换成内容相同的
+// 预编辑再上屏：文档不变，光标留在它后面。目标前面没有字，或者宿主不给读文档时做不到。
+bool ImkTextClient::PlanCaretMove(int delta, CaretMove &move)
 {
     if (client_ == nil || delta == 0)
     {
-        return delta == 0;
+        return false;
     }
-    return MoveCaretNow(delta) || PostArrowKeys(delta);
+    const NSRange selected = [client_ selectedRange];
+    const NSRange marked = [client_ markedRange];
+    if (!IsValidRange(selected) || selected.length != 0 || (IsValidRange(marked) && marked.length > 0))
+    {
+        return false;
+    }
+    const std::size_t steps = static_cast<std::size_t>(std::abs(delta));
+    const std::wstring around = delta < 0 ? TextBeforeCaret(steps + 1) : TextAfterCaret(steps);
+    if (around.size() != (delta < 0 ? steps + 1 : steps))
+    {
+        return false;
+    }
+    const auto units = [](const std::wstring &text) {
+        return static_cast<NSUInteger>(msime::text::WideToUtf16(text).size());
+    };
+    move.anchor = ToNSString(std::wstring(1, delta < 0 ? around.front() : around.back()));
+    move.target = delta < 0 ? selected.location - units(around.substr(1)) : selected.location + units(around);
+    return true;
+}
+
+bool ImkTextClient::ApplyCaretMove(id client, const CaretMove &move)
+{
+    NSString *anchor = move.anchor;
+    [client setMarkedText:anchor
+           selectionRange:NSMakeRange(anchor.length, 0)
+         replacementRange:NSMakeRange(move.target - anchor.length, anchor.length)];
+    [client insertText:anchor replacementRange:NotFoundRange()];
+    const NSRange after = [client selectedRange];
+    return IsValidRange(after) && after.location == move.target;
+}
+
+// 系统文本框（NSTextView）立刻执行每一步。Chromium、Firefox 等在处理按键期间会攒着文字、丢掉预编辑的替换范围，
+// 移动光标会多写一个字；等按键处理完再移又会和下一个键撞上。前者认得字体属性，后者不认。
+bool ImkTextClient::AppliesEditsImmediately()
+{
+    return [[client_ validAttributesForMarkedText] containsObject:NSFontAttributeName];
+}
+
+bool ImkTextClient::CanMoveCaret()
+{
+    if (client_ == nil)
+    {
+        return false;
+    }
+    if (CGPreflightPostEventAccess())
+    {
+        return true;
+    }
+    const NSRange selected = [client_ selectedRange];
+    return AppliesEditsImmediately() && IsValidRange(selected) &&
+           (selected.location == 0 || !TextBeforeCaret(1).empty());
+}
+
+bool ImkTextClient::MoveCaret(int delta)
+{
+    return MoveCaretNow(delta) || (client_ != nil && PostArrowKeys(delta));
 }
 
 bool ImkTextClient::MoveCaretNow(int delta)
@@ -386,29 +443,8 @@ bool ImkTextClient::MoveCaretNow(int delta)
     {
         return delta == 0;
     }
-    // IMKTextInput 自己的办法：在目标位置插入空串，多数 Cocoa 文本视图会把光标放到那里。
-    const NSRange selected = [client_ selectedRange];
-    const NSRange marked = [client_ markedRange];
-    if (IsValidRange(selected) && selected.length == 0 && !(IsValidRange(marked) && marked.length > 0))
-    {
-        const std::wstring around =
-            delta < 0 ? TextBeforeCaret(static_cast<std::size_t>(-delta)) : TextAfterCaret(static_cast<std::size_t>(delta));
-        if (around.size() == static_cast<std::size_t>(std::abs(delta)))
-        {
-            const NSInteger units = static_cast<NSInteger>(msime::text::WideToUtf16(around).size());
-            const NSInteger target = static_cast<NSInteger>(selected.location) + (delta < 0 ? -units : units);
-            if (target >= 0)
-            {
-                [client_ insertText:@"" replacementRange:NSMakeRange(static_cast<NSUInteger>(target), 0)];
-                const NSRange after = [client_ selectedRange];
-                if (IsValidRange(after) && after.location == static_cast<NSUInteger>(target))
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
+    CaretMove move;
+    return AppliesEditsImmediately() && PlanCaretMove(delta, move) && ApplyCaretMove(client_, move);
 }
 
 std::string ImkTextClient::BundleIdentifier()

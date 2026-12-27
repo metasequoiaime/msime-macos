@@ -1015,7 +1015,7 @@ HRESULT TextService::_HandleCompositionPunctuation(UINT code, WCHAR wch, std::ui
         punctuationStr = _ResolveSmartPunctuation(wch, preceding);
     }
 
-    const bool pairedPunctuationEnabled =
+    bool pairedPunctuationEnabled =
         Global::PairedPunctuationEnabled.load(std::memory_order_relaxed) &&
         !(_client && Global::IsPairedPunctuationExcludedProcess(_client->BundleIdentifier()));
     if (pairedPunctuationEnabled && !_composing && _candidateMode == CANDIDATE_NONE)
@@ -1024,6 +1024,16 @@ HRESULT TextService::_HandleCompositionPunctuation(UINT code, WCHAR wch, std::ui
         if (_TryStepOverPairedPunctuation(stepOver))
         {
             return S_OK;
+        }
+    }
+
+    // 移不动光标的宿主按没开成对标点处理：不补另一半，引号照旧左右交替。
+    if (pairedPunctuationEnabled && !punctuationStr.empty() && _client != nullptr)
+    {
+        const WCHAR last = punctuationStr.back();
+        if ((_GetPairedPunctuationClosingFor(last) != 0 || last == L'”' || last == L'’') && !_client->CanMoveCaret())
+        {
+            pairedPunctuationEnabled = false;
         }
     }
 
@@ -1837,8 +1847,7 @@ bool TextService::_TryStepOverPairedPunctuation(WCHAR closing)
     _pairedPunctuationStack.pop_back();
     _ClearSmartPunctuationAction();
     _InvalidateSmartPunctuationShadow();
-    _QueuePairedPunctuationCaretMove(1);
-    return true;
+    return _QueuePairedPunctuationCaretMove(1);
 }
 
 bool TextService::_IsPairedJapaneseBracketComposition()
@@ -1980,17 +1989,19 @@ void TextService::_NoteKeyForPairedPunctuation(UINT code)
 
 // 参考实现用 SendInput 合成方向键（带 dwExtraInfo 标记，自己的键盘钩子放行）。IMK 客户端没有「设置
 // 选区」的接口，TextClient::MoveCaret 在 IMK 层合成方向键（带同样用途的标记）；做不到时清掉成对记录。
-void TextService::_QueuePairedPunctuationCaretMove(int delta)
+bool TextService::_QueuePairedPunctuationCaretMove(int delta)
 {
     if (delta == 0 || _client == nullptr)
     {
-        return;
+        return false;
     }
-    if (!_client->MoveCaret(delta))
+    const bool moved = _client->MoveCaret(delta);
+    if (!moved)
     {
         _ClearPairedPunctuationStack();
     }
     _InvalidateSmartPunctuationShadow();
+    return moved;
 }
 
 void TextService::_ClearSmartPunctuationAction()

@@ -1027,12 +1027,8 @@ void TextService::_OnWorker(std::uint32_t msgType, const std::wstring &payload)
         else if (payload[0] == L'2')
             lock = Global::PunctuationLock::AlwaysEnglish;
         Global::PunctuationLockMode.store(lock, std::memory_order_relaxed);
-        // WM_ApplyPunctuationLock：锁定值立刻生效。
-        _engine.SetPunctuationMode(_engine.GetPunctuationMode());
-        if (Global::IsPunctuationLocked())
-        {
-            _engine.SetPunctuationMode(Global::ResolvePunctuationOpen(_engine.GetPunctuationMode()));
-        }
+        // WM_ApplyPunctuationLock：锁定和解除都立刻生效。
+        _engine.ApplyPunctuationLock(lock);
         _NotifyStatusObserver();
         break;
     }

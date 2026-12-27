@@ -1825,6 +1825,14 @@ void HandleImeKey(uint64_t client_id, uint64_t activation_epoch, uint64_t reques
             SendCurrentDataToClient(client_id, activation_epoch, request_id);
             return;
         }
+        // 没有结果时上屏原文，也要回复：前端对 V 模式的回车一律等这里。
+        if (!command_modifier_down && Global::Keycode == VK_RETURN)
+        {
+            Global::candidate_ui.selected_text = string_to_wstring(input_before_key);
+            Global::MsgTypeToTsf = Global::DataFromServerMsgType::Normal;
+            SendCurrentDataToClient(client_id, activation_epoch, request_id);
+            return;
+        }
     }
     const bool pinyin_commit =
         FanyImeIpc::IsPinyinCommitKey(Global::Keycode, Global::ModifiersDown) && !input_before_key.empty();

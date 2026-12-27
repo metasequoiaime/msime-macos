@@ -97,6 +97,10 @@ class FakeClient final : public TextClient
         document.replace(document.size() - count, count, replacement);
         return true;
     }
+    bool CanMoveCaret() override
+    {
+        return movable;
+    }
     bool MoveCaret(int delta) override
     {
         return MoveCaretNow(delta);
@@ -1115,6 +1119,82 @@ int RunPipeline(bool checkReload)
             pushLanguageSettings();
             reload();
 
+            // 成对标点：光标放回中间，右括号跳过去；移不动光标的宿主不补另一半。
+            for (const bool movable : {true, false})
+            {
+                client.ResetDocument();
+                client.movable = movable;
+                Press(service, '9', L'(', true);
+                Settle(service);
+                CHECK(client.document == L"（" && client.after == (movable ? L"）" : L""));
+                Type(service, "nihao");
+                Settle(service);
+                Press(service, VK_SPACE, L' ');
+                Settle(service);
+                Press(service, '0', L')', true);
+                Settle(service);
+                CHECK(client.document == L"（你好）" && client.after.empty());
+
+                client.ResetDocument();
+                Press(service, VK_OEM_7, L'"', true);
+                Settle(service);
+                Type(service, "nihao");
+                Settle(service);
+                Press(service, VK_SPACE, L' ');
+                Settle(service);
+                Press(service, VK_OEM_7, L'"', true);
+                Settle(service);
+                CHECK(client.document == L"“你好”" && client.after.empty());
+            }
+            client.movable = false;
+            client.ResetDocument();
+
+            // Chromium 把修饰键事件送两遍：重复的「按下」排在字符键或松开之后时，不能当成单按 Shift。
+            client.ResetDocument();
+            {
+                const auto shiftEvent = [&](bool down) {
+                    KeyInput key;
+                    key.kind = down ? KeyInput::Kind::ModifierDown : KeyInput::Kind::ModifierUp;
+                    key.vk = VK_SHIFT;
+                    key.mods.shift = down;
+                    service.HandleKey(key);
+                };
+                for (const bool afterRelease : {false, true})
+                {
+                    shiftEvent(true);
+                    Press(service, '1', L'!', true);
+                    if (afterRelease)
+                        shiftEvent(false);
+                    shiftEvent(true);
+                    shiftEvent(false);
+                    shiftEvent(false);
+                    Settle(service);
+                    CHECK(service.IsImeOpen());
+                }
+                CHECK(client.document == L"！！");
+                Pump(0.05);
+                TapShift(service);
+                CHECK(!service.IsImeOpen());
+                TapShift(service);
+                CHECK(service.IsImeOpen());
+            }
+
+            // 标点锁定：锁成英文立刻生效，改回跟随也立刻恢复中文标点，不必先切一次中英文。
+            for (const auto &[lock, payload, expected] :
+                 {std::tuple{"english", L"2", L"!"}, std::tuple{"follow", L"0", L"！"}})
+            {
+                client.ResetDocument();
+                CHECK(SetConfiguredPunctuationLock(lock));
+                reload();
+                BroadcastToTsfWorkerThreadViaNamedpipe(FanyImeWorkerReplyType::PunctuationLockChanged, payload);
+                Pump(0.1);
+                if (!Press(service, '1', L'!', true))
+                    client.document += L"!"; // 英文标点交还宿主
+                Settle(service);
+                CHECK(client.document == expected);
+            }
+            client.ResetDocument();
+
             // V 模式：字母选词，数字是编码。
             CHECK(SetConfiguredVModeEnabled(true));
             reload();
@@ -1131,6 +1211,29 @@ int RunPipeline(bool checkReload)
                 std::printf("V mode 'b' selects: %s\n", U8(second).c_str());
                 CHECK(!client.commits.empty() && client.commits.back() == second);
                 CHECK(!service.IsComposing());
+            }
+
+            // 回车上屏算式结果；算不出来时上屏原文，且不能卡住后面的输入。连打（回车时候选还没回来）也一样。
+            for (const auto &[formula, expected] :
+                 {std::pair{"1+2*3", L"7"}, std::pair{"1+", L"V1+"}, std::pair{"2^10", L"1024"}})
+            {
+                for (const bool wait : {true, false})
+                {
+                    client.ResetDocument();
+                    Press(service, 'V', L'V');
+                    for (const char *p = formula; *p != 0; ++p)
+                    {
+                        const UINT code = *p == '+' ? VK_OEM_PLUS : *p == '*' ? '8' : *p == '^' ? '6' : UINT(*p);
+                        Press(service, code, static_cast<WCHAR>(*p));
+                    }
+                    if (wait)
+                        Settle(service);
+                    CHECK(Press(service, VK_RETURN, L'\r'));
+                    Settle(service);
+                    std::printf("V%s<enter> wait=%d: %s\n", formula, wait, U8(client.document).c_str());
+                    CHECK(client.document == expected);
+                    CHECK(!service.IsComposing());
+                }
             }
 
             // 亲手造的词直接正式入库，不当成 30 天后会过期的自动新词。

@@ -29,12 +29,22 @@ class ImkTextClient final : public TextClient
     bool ReplaceTextBeforeCaret(std::size_t count, const std::wstring &replacement) override;
     bool CanRewriteWithoutDocumentReadback() override;
     bool DeleteForward();
+    bool CanMoveCaret() override;
     bool MoveCaret(int delta) override;
     bool MoveCaretNow(int delta) override;
     std::string BundleIdentifier() override;
     std::string ApplicationName() override;
 
   private:
+    struct CaretMove
+    {
+        NSUInteger target;
+        NSString *anchor; // 目标前面的那个字
+    };
+    bool PlanCaretMove(int delta, CaretMove &move);
+    static bool ApplyCaretMove(id client, const CaretMove &move);
+    bool AppliesEditsImmediately();
+
     __weak IMKInputController *controller_;
     id client_;
 };
