@@ -1121,7 +1121,7 @@ struct VoicePage : std::enable_shared_from_this<VoicePage>
             rows->Add(
                 BasicRow(RowText(L"流式 inline 预编辑"), BindToggle(context, "voice_input.stream_inline_preedit")));
             column->Add(SectionDescription(
-                L"豆包流式识别时，已识别文字直接显示在输入框中，松开录音键后上屏。仅输入法上屏时生效。"));
+                L"流式识别时，已识别文字直接显示在输入框中，松开录音键后上屏。仅输入法上屏时生效。"));
             page.AddSection(column);
         }
 
