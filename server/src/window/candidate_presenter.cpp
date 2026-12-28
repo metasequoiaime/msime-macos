@@ -210,6 +210,7 @@ bool CandidatePresenter::Bind(HWND hwnd)
     impl_->window = std::make_unique<msimeui::Window>(L"metasequoiaime_windows", L"cand", 1, 1);
     impl_->window->AdoptExistingHwnd(hwnd);
     impl_->window->SetStealFocusOnClick(false);
+    impl_->resources.SetShadowWindowEnabled(true);
     bound_ = impl_->resources.EnsureForComposition(hwnd);
     // 先按当前皮肤搭好场景，第一次显示之前窗口就有内容可画。
     ApplySkin();

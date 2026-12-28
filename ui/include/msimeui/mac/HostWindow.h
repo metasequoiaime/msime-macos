@@ -49,6 +49,9 @@ void SetHostIgnoresMouseEvents(HWND hwnd, bool ignore);
 // 无边框窗口里即使画成全透明也要接收鼠标的矩形（客户区 point），比如没有底色的按钮。每次重绘都在内容下面
 // 垫一层肉眼看不见的底色（alpha 1/255），系统就把这些像素当成窗口的一部分。下一次重绘生效。
 void SetHostHitRects(HWND hwnd, std::vector<RECT> rects);
+// 阴影的伴随窗口（ShadowWindow 用）：作为子窗口紧贴在 hwnd 下面，随它移动、显示、隐藏和销毁，透明度是 hwnd 的
+// 乘以 opacity。visible 为 false 时藏起来。
+void SetHostShadowWindow(HWND hwnd, HWND shadow, bool visible, float opacity);
 // 窗口圆角（point）；0 取消。无边框窗口用它代替 DWMWCP_ROUND。
 void SetHostCornerRadius(HWND hwnd, float radius);
 // 系统阴影。

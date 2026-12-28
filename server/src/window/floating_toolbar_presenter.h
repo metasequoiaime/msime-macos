@@ -25,9 +25,9 @@ class FloatingToolbarPresenter
     // screen edge (KeepRectOnVisibleScreens' offscreenInsets), for a host of
     // the given physical size. Everything inside it is the bar and its border.
     RECT ShadowInsetsPx(int hostWidthPx, int hostHeightPx, FLOAT scale) const;
-    // A skin's image-mode toolbar is shaped like its background image: only the
-    // image's non-transparent pixels and the button boxes belong to it. True
-    // everywhere for the bar, and when the image cannot be read.
+    // Whether the point is on the toolbar itself: the bar without its shadow, or for a
+    // skin's image-mode toolbar the image's non-transparent pixels and the button boxes
+    // (everything when the image cannot be read).
     // macOS：对应参考实现的 ShapeRegion + SetWindowRgn；点击穿透由 SetHostHitRects 实现。
     bool ShapeContains(POINT clientPoint) const;
     bool HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);

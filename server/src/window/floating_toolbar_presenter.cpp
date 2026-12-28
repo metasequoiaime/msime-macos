@@ -61,18 +61,11 @@ bool SystemTransparencyEnabled()
     return !WindowPlatform::ShouldReduceTransparency();
 }
 
-// Same reserve as the candidate card shadow: about 2σ of the shadow below,
-// biased to the lower right like the shadow is.
-constexpr float kShadowPadLeft = 16.0f;
-constexpr float kShadowPadTop = 14.0f;
-constexpr float kShadowPadRight = 32.0f;
-constexpr float kShadowPadBottom = 34.0f;
 constexpr float kToolbarStrokeWidth = floating_toolbar_metrics::kBorderWidth;
 // D2D centres the stroke on the card edge, so half of it lies outside the card.
-// Without the shadow margin the host still needs that half plus its antialiased
-// fringe, or the window edge clips the border.
-constexpr float kNoShadowPad = 1.0f;
-static_assert(kNoShadowPad >= kToolbarStrokeWidth * 0.5f);
+// The shadow has a window of its own, so the host reserves just that half: the border's outer
+// edge is the window edge, and a bar resting on the Dock leaves no gap.
+constexpr float kHostPad = kToolbarStrokeWidth * 0.5f;
 constexpr float kToolbarGlyphFontSizeFactor = 0.82f;
 constexpr float kToolbarUnderlinedTextFontSizeFactor = 0.58f;
 // The design draws the SVG at 16px in an 18px button slot.
@@ -555,7 +548,6 @@ struct FloatingToolbarPresenter::Impl
     float radius = 8.0f;
     float iconRadius = 6.0f;
     bool light = false;
-    bool shadow = false;
     float cardHeightDip = 0.0f;
     float opacity = 1.0f;
     // 皮肤 candidate_window.backdrop 要亚克力或云母、系统开着透明效果时，条形工具栏的卡片下面垫一层系统材质
@@ -617,6 +609,7 @@ bool FloatingToolbarPresenter::Bind(HWND hwnd)
     impl_->window = std::make_unique<msimeui::Window>(L"metasequoiaime_windows", L"ftb", 1, 1);
     impl_->window->AdoptExistingHwnd(hwnd);
     impl_->window->SetStealFocusOnClick(false);
+    impl_->resources.SetShadowWindowEnabled(true);
     bound_ = impl_->resources.EnsureForComposition(hwnd);
     impl_->japaneseInputMode = GetActiveInputMode() == "japanese" ? 1 : 0;
     ApplyTheme();
@@ -789,7 +782,6 @@ void FloatingToolbarPresenter::RebuildScene()
         impl_->card.reset();
         impl_->frame.reset();
         impl_->dragLimit.reset();
-        impl_->shadow = false;
         impl_->root = root;
         auto scene = std::make_unique<msimeui::Scene>();
         scene->SetRoot(impl_->root);
@@ -832,11 +824,11 @@ void FloatingToolbarPresenter::RebuildScene()
     brush.radiusX = radius;
     brush.radiusY = radius;
     impl_->card = std::make_shared<msimeui::Card>(brush, 0.0f);
+    // 底色和材质都铺到描边外沿：描边是半透明的，外侧半条底下空着就透出后面，贴着 Dock 时像一道缝。
+    impl_->card->SetFillUnderStroke(true);
     // 与候选窗同一对柔和阴影（candidate_presenter.cpp）：light α .18/.10，dark α .34/.22。
-    // 阴影边距可以伸出屏幕（ShadowInsetsPx），开着阴影工具栏本体也能贴住屏幕边缘；
-    // 关掉阴影时透明边距只留描边外沿。
+    // 阴影画在自己的窗口里，宿主窗口的边距只留描边外沿。
     const bool shadow = GetConfiguredFloatingToolbarShadow();
-    impl_->shadow = shadow;
     impl_->card->SetShadowEnabled(shadow);
     if (shadow)
     {
@@ -849,14 +841,7 @@ void FloatingToolbarPresenter::RebuildScene()
     }
     impl_->card->AddChild(row);
     impl_->frame = std::make_shared<msimeui::Container>();
-    if (shadow)
-    {
-        impl_->frame->SetPadding({kShadowPadLeft, kShadowPadTop, kShadowPadRight, kShadowPadBottom});
-    }
-    else
-    {
-        impl_->frame->SetPadding(kNoShadowPad);
-    }
+    impl_->frame->SetPadding(kHostPad);
     impl_->frame->SetChild(impl_->card);
     auto root = std::make_shared<msimeui::StackPanel>(0.0f);
     root->AddChild(impl_->frame);
@@ -1045,8 +1030,7 @@ bool FloatingToolbarPresenter::HitCaptionDrag(POINT clientPoint) const
 
 bool FloatingToolbarPresenter::ShapeContains(POINT clientPoint) const
 {
-    // 读不出图时就是矩形窗口。
-    if (!bound_ || !impl_ || !impl_->imageMode || impl_->imageShape.empty())
+    if (!bound_ || !impl_ || impl_->hitRects.empty())
     {
         return true;
     }
@@ -1117,17 +1101,13 @@ RECT FloatingToolbarPresenter::ShadowInsetsPx(int hostWidthPx, int hostHeightPx,
     // the frame stretches the card to the host width, while the root stack keeps
     // the measured height, so the rounded-up host height is spare room below.
     // Fixed pads alone left that rounding (1-3 px) between the bar and the edge.
-    // Without the shadow this trims the kNoShadowPad slack the same way.
-    const float padLeft = impl_->shadow ? kShadowPadLeft : kNoShadowPad;
-    const float padTop = impl_->shadow ? kShadowPadTop : kNoShadowPad;
-    const float padRight = impl_->shadow ? kShadowPadRight : kNoShadowPad;
     const float s = static_cast<float>(scale);
     const float half = kToolbarStrokeWidth * 0.5f;
     const float hostWidthDip = static_cast<float>(hostWidthPx) / s;
-    const float left = padLeft - half;
-    const float top = padTop - half;
-    const float right = hostWidthDip - padRight + half;
-    const float bottom = padTop + impl_->cardHeightDip + half;
+    const float left = kHostPad - half;
+    const float top = kHostPad - half;
+    const float right = hostWidthDip - kHostPad + half;
+    const float bottom = kHostPad + impl_->cardHeightDip + half;
     // Floor / ceil keep the antialiased edge pixel of the border on screen.
     const auto clamp = [](float px) { return (std::max)(LONG{0}, static_cast<LONG>(px)); };
     return {clamp(std::floor(left * s)), clamp(std::floor(top * s)),
@@ -1218,9 +1198,15 @@ void FloatingToolbarPresenter::RenderFrame()
     if (impl_->backdropActive)
     {
         // 和这一帧的内容同一次提交；自动隐藏淡出时材质跟着同一个不透明度淡，看不见时整个藏掉。
-        const RectF cardBounds = impl_->card && impl_->opacity > 0.0f ? impl_->card->GetBounds() : RectF{};
-        impl_->resources.SetBackdrop(cardBounds, impl_->radius * ToolbarUserScale(), impl_->opacity);
+        RectF material{};
+        if (impl_->card && impl_->opacity > 0.0f)
+        {
+            const RectF card = impl_->card->GetBounds();
+            material = {card.x - kHostPad, card.y - kHostPad, card.width + kHostPad * 2.0f, card.height + kHostPad * 2.0f};
+        }
+        impl_->resources.SetBackdrop(material, impl_->radius * ToolbarUserScale() + kHostPad, impl_->opacity);
     }
+    impl_->resources.SetShadowWindowOpacity(impl_->opacity);
     // 淡出到看不见时不能再挡住下面的窗口。
     msimeui::mac::SetHostHitRects(hwnd_, impl_->opacity > 0.0f ? impl_->hitRects : std::vector<RECT>{});
     const HRESULT hr = target->EndDraw();

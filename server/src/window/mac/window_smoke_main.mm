@@ -53,7 +53,7 @@ bool CheckToolbarEdgeDrag(HWND hwnd)
     GetWindowRect(hwnd, &frame);
     NSPoint grip = NSZeroPoint;
     for (int y = 0; y < size.height && grip.x == 0; ++y)
-        for (int x = 20; x < size.width; ++x)
+        for (int x = 4; x < size.width; ++x)
             if (SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(frame.left + x, frame.top + y)) == HTCAPTION)
             {
                 grip = NSMakePoint(x, size.height - y);
@@ -96,7 +96,16 @@ bool CheckToolbarEdgeDrag(HWND hwnd)
     Pump(0.3);
     const NSPoint end = [window convertPointToScreen:grip];
     std::printf("toolbar edge drag: held=(%.0f,%.0f) released=(%.0f,%.0f)\n", held.x, held.y, end.x, end.y);
-    return tracked && !IsWindowInMoveSizeLoop(hwnd) && NSEqualSizes(window.frame.size, size) &&
+    // Drop it onto the bottom edge: it comes to rest one point below visibleFrame when the Dock is there.
+    const NSPoint low = NSMakePoint(NSMidX(screen), NSMinY(screen) + 1);
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown, grip)];
+    [view mouseDragged:mouse(NSEventTypeLeftMouseDragged, [window convertPointFromScreen:low])];
+    [view mouseUp:mouse(NSEventTypeLeftMouseUp, [window convertPointFromScreen:low])];
+    Pump(0.3);
+    const CGFloat rest = NSMinY(window.frame) - NSMinY(work);
+    const bool docked = NSMinY(work) > NSMinY(screen) ? rest == -1 : rest == 0;
+    std::printf("toolbar bottom edge: rest=%.1f\n", rest);
+    return docked && tracked && !IsWindowInMoveSizeLoop(hwnd) && NSEqualSizes(window.frame.size, size) &&
            std::abs(held.x - edge.x) <= 1 && std::abs(held.y - edge.y) <= 1 &&
            std::abs(end.x - edge.x) <= 1 && std::abs(end.y - NSMaxY(work)) <= size.height;
 }
@@ -114,11 +123,19 @@ bool CheckClickThrough(HWND hwnd, const char *name, bool expectHoles)
     };
     enum class Pixels { Clear, Solid, Edge };
     auto pixelsAt = [&](int x, int y) {
-        // 系统毛玻璃不在截图里，但它盖住的地方接收鼠标。
+        // 系统毛玻璃不在截图里，但它盖住的地方接收鼠标；边缘和圆角不查。
         for (NSView *child in view.subviews)
-            if ([child isKindOfClass:NSVisualEffectView.class] && !child.hidden &&
-                NSPointInRect(NSMakePoint(x, size.height - y), NSInsetRect(child.frame, -2, -2)))
+        {
+            const NSPoint at = NSMakePoint(x, size.height - y);
+            if (![child isKindOfClass:NSVisualEffectView.class] || child.hidden)
+                continue;
+            const CGFloat inset = child.layer.cornerRadius + 2;
+            if (NSPointInRect(at, NSInsetRect(child.frame, inset, 2)) ||
+                NSPointInRect(at, NSInsetRect(child.frame, 2, inset)))
+                return Pixels::Solid;
+            if (NSPointInRect(at, NSInsetRect(child.frame, -2, -2)))
                 return Pixels::Edge;
+        }
         // 周围 1 point 内的每个物理像素都看，细线条不会漏掉。
         const NSInteger scale = std::lround(rep.pixelsWide / size.width);
         bool solid = false, clear = false;
@@ -136,6 +153,10 @@ bool CheckClickThrough(HWND hwnd, const char *name, bool expectHoles)
     for (int y = 2; y < size.height - 2; y += 4)
         for (int x = 2; x < size.width - 2; x += 4)
         {
+            // 贴边时伸出屏幕的部分点不到。
+            const NSPoint at = [window convertPointToScreen:NSMakePoint(x + 0.5, size.height - y - 0.5)];
+            if (!NSPointInRect(at, NSInsetRect(window.screen.frame, 2, 2)))
+                continue;
             // 边界上的取整差异不算：周围一圈都透明或都不透明的点才查。
             Pixels pixels = pixelsAt(x, y);
             if (pixels == Pixels::Edge)
@@ -156,6 +177,47 @@ bool CheckClickThrough(HWND hwnd, const char *name, bool expectHoles)
         }
     std::printf("%s click-through: taken=%d through=%d wrong=%d\n", name, taken, through, wrong);
     return wrong == 0 && taken > 0 && (!expectHoles || through > 0);
+}
+
+// 阴影画在伴随窗口里：看得见、不接收鼠标，跟着宿主窗口移动和隐藏。
+bool CheckShadowWindow(HWND hwnd, const char *name)
+{
+    NSWindow *window = (__bridge NSWindow *)msimeui::mac::GetNSWindow(hwnd);
+    NSWindow *shadow = window.childWindows.firstObject;
+    if (!shadow || !shadow.isVisible || !shadow.ignoresMouseEvents || !NSContainsRect(shadow.frame, window.frame))
+    {
+        std::printf("%s shadow: missing or misplaced\n", name);
+        return false;
+    }
+    NSView *view = shadow.contentView;
+    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+    int drawn = 0, blocked = 0;
+    const NSInteger scale = std::lround(rep.pixelsWide / view.bounds.size.width);
+    for (int y = 2; y < view.bounds.size.height; y += 4)
+        for (int x = 2; x < view.bounds.size.width; x += 4)
+        {
+            if ([rep colorAtX:x * scale y:y * scale].alphaComponent <= 0)
+                continue;
+            ++drawn;
+            const NSPoint at =
+                [shadow convertPointToScreen:NSMakePoint(x + 0.5, view.bounds.size.height - y - 0.5)];
+            blocked += [NSWindow windowNumberAtPoint:at belowWindowWithWindowNumber:0] == shadow.windowNumber;
+        }
+    const NSRect frame = window.frame;
+    const auto aligned = [&, dx = shadow.frame.origin.x - frame.origin.x, dy = shadow.frame.origin.y - frame.origin.y] {
+        return shadow.frame.origin.x - window.frame.origin.x == dx && shadow.frame.origin.y - window.frame.origin.y == dy;
+    };
+    [window setFrameOrigin:NSMakePoint(frame.origin.x - 30, frame.origin.y + 20)];
+    const bool followed = aligned();
+    [window setFrameOrigin:frame.origin];
+    ShowWindow(hwnd, SW_HIDE);
+    const bool hidden = !shadow.isVisible;
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    const bool shown = shadow.isVisible && aligned();
+    std::printf("%s shadow: drawn=%d blocked=%d followed=%d hidden=%d shown=%d\n", name, drawn, blocked, followed, hidden,
+                shown);
+    return drawn > 0 && blocked == 0 && followed && hidden && shown;
 }
 
 bool Snapshot(HWND hwnd, const std::string &path)
@@ -223,6 +285,7 @@ int main(int argc, char **argv)
         ok &= Global::rendered_candidate_page_generation.load() == 43;
         ok &= Snapshot(::global_hwnd, out + "/candidate-helpcode.png");
         ok &= CheckClickThrough(::global_hwnd, "candidate", true);
+        ok &= CheckShadowWindow(::global_hwnd, "candidate");
 
         // The toolbar also checks whether the foreground IMK client is connected.
         constexpr std::uint64_t client = 1;
@@ -235,7 +298,9 @@ int main(int argc, char **argv)
         if (GetConfiguredFloatingToolbarEnabled() && !CheckFullscreen(nullptr))
             ok &= IsWindowVisible(::global_hwnd_ftb) != FALSE;
 
-        ok &= CheckClickThrough(::global_hwnd_ftb, "toolbar", true);
+        ok &= CheckClickThrough(::global_hwnd_ftb, "toolbar", false);
+        if (GetConfiguredFloatingToolbarShadow())
+            ok &= CheckShadowWindow(::global_hwnd_ftb, "toolbar");
         ok &= CheckToolbarEdgeDrag(::global_hwnd_ftb);
         // Simulate a user drag, then force a full deactivate/reactivate layout.
         const auto work = GetMainMonitorCoordinates();
@@ -254,6 +319,7 @@ int main(int argc, char **argv)
         ImeWindowPostMessage(::global_hwnd_menu, WM_LANGBAR_RIGHTCLICK, 0, reinterpret_cast<LPARAM>(icon));
         Pump(0.3);
         ok &= Snapshot(::global_hwnd_menu, out + "/menu.png");
+        ok &= CheckClickThrough(::global_hwnd_menu, "menu", true);
 
         // 光标状态提示。
         auto *request = new CaretStateIndicator::ShowRequest{};

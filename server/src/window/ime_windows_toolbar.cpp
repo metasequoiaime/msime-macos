@@ -9,6 +9,7 @@
 #include "window/floating_toolbar_presenter.h"
 #include "defines/defines.h"
 #include "defines/globals.h"
+#include "platform/mac/screen_coords.h"
 #include <algorithm>
 #include <utility>
 #include <cmath>
@@ -77,6 +78,16 @@ void ClipFloatingToolbarToVisibleScreens(HWND hwnd)
     ClipWindowToVisibleScreens(hwnd, ScreenArea::WorkArea);
 }
 
+// macOS：Dock 在屏幕底部时，visibleFrame 的下沿比看得见的 Dock 上边框高 1 point。让工具栏多放低 1 point，
+// 描边就正好贴住 Dock。没有 Dock 的屏幕不放宽，免得描边伸出屏幕。
+LONG DockEdgeOverlapPx(const RECT &rect)
+{
+    const POINT center{rect.left + (rect.right - rect.left) / 2, rect.top + (rect.bottom - rect.top) / 2};
+    const auto work = msime::mac::WorkAreaForPoint(center.x, center.y);
+    const auto monitor = msime::mac::MonitorAreaForPoint(center.x, center.y);
+    return work.y + work.height < monitor.y + monitor.height ? 1 : 0;
+}
+
 void KeepFloatingToolbarInsideVisibleScreens(HWND hwnd)
 {
     RECT rect{};
@@ -91,9 +102,9 @@ void KeepFloatingToolbarInsideVisibleScreens(HWND hwnd)
     // primary) snap back to the screen it came from.
     const RECT before = rect;
     HMONITOR monitor = nullptr;
-    if (!KeepRectOnVisibleScreens(
-            rect, ScreenArea::WorkArea, &monitor,
-            FloatingToolbarShadowInsetsPx(rect.right - rect.left, rect.bottom - rect.top, GetWindowScale(hwnd))))
+    RECT insets = FloatingToolbarShadowInsetsPx(rect.right - rect.left, rect.bottom - rect.top, GetWindowScale(hwnd));
+    insets.bottom += DockEdgeOverlapPx(rect);
+    if (!KeepRectOnVisibleScreens(rect, ScreenArea::WorkArea, &monitor, insets))
     {
         ClipFloatingToolbarToVisibleScreens(hwnd);
         return;

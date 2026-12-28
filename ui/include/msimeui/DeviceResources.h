@@ -17,6 +17,12 @@
 
 namespace msimeui
 {
+struct CardShadow;
+namespace mac
+{
+class ShadowWindow;
+}
+
 // What fills the backdrop rectangle of DeviceResources::SetBackdrop, after the recipe of the
 // Fluent acrylic and Mica materials: a blurred source, then a luminosity layer that pins the
 // brightness to the tint's (so light text stays readable over a white page, and dark text over
@@ -100,6 +106,13 @@ class DeviceResources
     // Material of the backdrop; kept across surface recreation. The default, both opacities
     // 0, shows the blurred source as it is.
     void SetBackdropMaterial(const BackdropMaterial &material);
+    // macOS：把 Card 的阴影画到宿主窗口下面一个不接收鼠标的伴随窗口里，点在阴影上落到后面的窗口。阴影随
+    // Present() 提交，跟着宿主窗口移动、显示和隐藏。嵌套弹层（Popup）的阴影要落在下面的卡片上，仍画在原处。
+    void SetShadowWindowEnabled(bool enabled);
+    // 整窗淡入淡出时阴影跟着用的不透明度（0–1）。
+    void SetShadowWindowOpacity(float opacity);
+    // Card 用：阴影交给伴随窗口时返回 true，返回 false 时由调用方自己画。
+    bool TakeShadow(const CardShadow &shadow);
     // Opens and closes a frame on the current target. In backdrop composition the device
     // context only exists between the two, so fetch GetRenderTarget() after BeginDraw.
     // EndDraw returns QUARTZERR_RECREATE_TARGET when the device has to be recreated.
@@ -223,6 +236,8 @@ class DeviceResources
     bool compositionOpaque_ = false;
     bool backdropComposition_ = false;
     BackdropMaterial backdropMaterial_;
+    std::unique_ptr<mac::ShadowWindow> shadowWindow_;
+    float shadowWindowOpacity_ = 1.0f;
 
     msimeui::apple::AppleRef<QuartzFactory> quartzFactory_;
     msimeui::apple::AppleRef<QuartzFactory1> quartzFactory1_;

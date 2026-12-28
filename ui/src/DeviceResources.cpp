@@ -4,6 +4,7 @@
 #include "msimeui/mac/HostWindow.h"
 
 #include "apple/apple_internal.h"
+#include "mac/ShadowWindow.h"
 
 #include <algorithm>
 #include <cmath>
@@ -419,6 +420,33 @@ void DeviceResources::SetBackdrop(const RectF &rectDips, float radiusDips, float
     mac::SetHostBackdrop(hwnd_, rectDips.x, rectDips.y, width, height, (std::max)(radiusDips, 0.0f), dark, opacity);
 }
 
+void DeviceResources::SetShadowWindowEnabled(bool enabled)
+{
+    if (!enabled)
+    {
+        shadowWindow_.reset();
+    }
+    else if (!shadowWindow_)
+    {
+        shadowWindow_ = std::make_unique<mac::ShadowWindow>();
+    }
+}
+
+void DeviceResources::SetShadowWindowOpacity(float opacity)
+{
+    shadowWindowOpacity_ = std::clamp(opacity, 0.0f, 1.0f);
+}
+
+bool DeviceResources::TakeShadow(const CardShadow &shadow)
+{
+    if (!shadowWindow_)
+    {
+        return false;
+    }
+    shadowWindow_->Add(shadow);
+    return true;
+}
+
 bool DeviceResources::BeginDraw()
 {
     QuartzRenderTarget *target = GetRenderTarget();
@@ -457,6 +485,10 @@ void DeviceResources::DiscardTarget()
 HRESULT DeviceResources::Present()
 {
     // drawRect: 结束时 AppKit 提交这一帧。
+    if (shadowWindow_)
+    {
+        shadowWindow_->Commit(hwnd_, dpiOverride_, shadowWindowOpacity_);
+    }
     return S_OK;
 }
 

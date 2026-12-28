@@ -2192,6 +2192,16 @@ void Card::SetShadowEnabled(bool enabled)
     InvalidateVisual();
 }
 
+void Card::SetFillUnderStroke(bool enabled)
+{
+    if (fillUnderStroke_ == enabled)
+    {
+        return;
+    }
+    fillUnderStroke_ = enabled;
+    InvalidateVisual();
+}
+
 void Card::SetShadowOutsideOnly(bool outsideOnly)
 {
     if (shadowOutsideOnly_ == outsideOnly)
@@ -2281,15 +2291,25 @@ void Card::Render(DeviceResources &deviceResources)
                           brush_.radiusX, brush_.radiusY);
     if (shadowEnabled_)
     {
-        // The shadow passes reach well under 256 DIPs past the card.
-        const bool masked = shadowOutsideOnly_ && PushOutsideLayer(target, roundedRect, 256.0f);
-        RenderShadow(target);
-        if (masked)
+        const CardShadow shadow = {bounds_,      brush_.radiusX, brush_.radiusY,    shadowPasses_,
+                                   shadowScale_, shadowOpacity_, shadowOutsideOnly_};
+        if (!deviceResources.TakeShadow(shadow))
         {
-            target->PopLayer();
+            DrawCardShadow(target, shadowCache_, shadow);
         }
     }
-    target->FillRoundedRectangle(roundedRect, fillBrush);
+    auto fillRect = roundedRect;
+    if (fillUnderStroke_)
+    {
+        const float half = brush_.strokeWidth * 0.5f;
+        fillRect.rect.left -= half;
+        fillRect.rect.top -= half;
+        fillRect.rect.right += half;
+        fillRect.rect.bottom += half;
+        fillRect.radiusX += half;
+        fillRect.radiusY += half;
+    }
+    target->FillRoundedRectangle(fillRect, fillBrush);
     RenderBackgroundImage(deviceResources, target, roundedRect);
     target->DrawRoundedRectangle(roundedRect, strokeBrush, brush_.strokeWidth);
 
@@ -2614,25 +2634,59 @@ void Card::RenderBackgroundImage(DeviceResources &deviceResources, QuartzRenderT
     target->PopLayer();
 }
 
-void Card::RenderShadow(QuartzRenderTarget *target)
+RectF CardShadowExtent(const CardShadow &shadow)
 {
-    const bool builtIn = shadowPasses_.empty();
-    const ShadowPass *passes = builtIn ? kMistShadowPasses : shadowPasses_.data();
-    const size_t count = builtIn ? std::size(kMistShadowPasses) : shadowPasses_.size();
-    if (shadowCache_.Render(target, bounds_, brush_.radiusX, passes, count, shadowScale_, shadowOpacity_))
+    const RectF &bounds = shadow.bounds;
+    float left = bounds.x;
+    float top = bounds.y;
+    float right = bounds.x + bounds.width;
+    float bottom = bounds.y + bounds.height;
+    const bool builtIn = shadow.passes.empty();
+    const ShadowPass *passes = builtIn ? kMistShadowPasses : shadow.passes.data();
+    const size_t count = builtIn ? std::size(kMistShadowPasses) : shadow.passes.size();
+    for (size_t i = 0; i < count; ++i)
     {
-        return;
+        const float blur = passes[i].sigma * shadow.scale * 2.0f;
+        const float dx = passes[i].offsetX * shadow.scale;
+        const float dy = passes[i].offsetY * shadow.scale;
+        left = (std::min)(left, bounds.x + dx - blur);
+        top = (std::min)(top, bounds.y + dy - blur);
+        right = (std::max)(right, bounds.x + bounds.width + dx + blur);
+        bottom = (std::max)(bottom, bounds.y + bounds.height + dy + blur);
     }
+    return {left, top, right - left, bottom - top};
+}
 
-    // Uncached path, unchanged from before the cache existed.
-    shadowCache_.Reset();
-    if (builtIn)
+void DrawCardShadow(QuartzRenderTarget *target, ShadowCache &cache, const CardShadow &shadow)
+{
+    const RectF &bounds = shadow.bounds;
+    // The shadow passes reach well under 256 DIPs past the card.
+    const bool masked =
+        shadow.outsideOnly &&
+        PushOutsideLayer(target,
+                         Quartz::RoundedRect(Quartz::RectF(bounds.x, bounds.y, bounds.x + bounds.width,
+                                                           bounds.y + bounds.height),
+                                             shadow.radiusX, shadow.radiusY),
+                         256.0f);
+    const bool builtIn = shadow.passes.empty();
+    const ShadowPass *passes = builtIn ? kMistShadowPasses : shadow.passes.data();
+    const size_t count = builtIn ? std::size(kMistShadowPasses) : shadow.passes.size();
+    if (!cache.Render(target, bounds, shadow.radiusX, passes, count, shadow.scale, shadow.opacity))
     {
-        DrawWin11WindowShadow(target, bounds_, brush_.radiusX, shadowScale_, shadowOpacity_);
+        // Uncached path, unchanged from before the cache existed.
+        cache.Reset();
+        if (builtIn)
+        {
+            DrawWin11WindowShadow(target, bounds, shadow.radiusX, shadow.scale, shadow.opacity);
+        }
+        else
+        {
+            DrawGaussianPasses(target, bounds, shadow.radiusX, passes, count, shadow.scale, shadow.opacity);
+        }
     }
-    else
+    if (masked)
     {
-        DrawGaussianPasses(target, bounds_, brush_.radiusX, passes, count, shadowScale_, shadowOpacity_);
+        target->PopLayer();
     }
 }
 

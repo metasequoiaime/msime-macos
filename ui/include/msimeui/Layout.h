@@ -509,6 +509,30 @@ struct NineSlice
 void DrawNineSlice(QuartzRenderTarget *target, QuartzBitmap *bitmap, const RectF &destination, const NineSlice &nineSlice,
                    float opacity = 1.0f);
 
+// Everything that decides how a card's drop shadow looks.
+struct CardShadow
+{
+    RectF bounds = {};
+    float radiusX = 0.0f;
+    float radiusY = 0.0f;
+    std::vector<ShadowPass> passes; // empty: the built-in diffuse shadow
+    float scale = 1.0f;
+    float opacity = 1.0f;
+    bool outsideOnly = false;
+
+    bool operator==(const CardShadow &other) const
+    {
+        return bounds.x == other.bounds.x && bounds.y == other.bounds.y && bounds.width == other.bounds.width &&
+               bounds.height == other.bounds.height && radiusX == other.radiusX && radiusY == other.radiusY &&
+               passes == other.passes && scale == other.scale && opacity == other.opacity &&
+               outsideOnly == other.outsideOnly;
+    }
+};
+// The box the shadow is visible in: two standard deviations of blur around the card, moved
+// by each pass's offset.
+RectF CardShadowExtent(const CardShadow &shadow);
+void DrawCardShadow(QuartzRenderTarget *target, ShadowCache &cache, const CardShadow &shadow);
+
 class Card : public Panel
 {
   public:
@@ -529,6 +553,9 @@ class Card : public Panel
     // Keeps the shadow out from under the card shape. A card with a translucent fill
     // (e.g. over a backdrop) would otherwise show its own shadow through itself.
     void SetShadowOutsideOnly(bool outsideOnly);
+    // Extends the fill under the outer half of the stroke, like a CSS background under its
+    // border. Without it a translucent border shows whatever is behind the window there.
+    void SetFillUnderStroke(bool enabled);
     // Draws an image file over the fill and under the children, clipped to the rounded
     // card shape. An empty path removes it. Animated images play (DeviceResources::GetImageFrame).
     void SetBackgroundImage(std::wstring filePath, ImageStretch stretch = ImageStretch::UniformToFill,
@@ -543,7 +570,6 @@ class Card : public Panel
     void Render(DeviceResources &deviceResources) override;
 
   private:
-    void RenderShadow(QuartzRenderTarget *target);
     void RenderBackgroundImage(DeviceResources &deviceResources, QuartzRenderTarget *target,
                                const QUARTZ_ROUNDED_RECT &shape);
 
@@ -559,6 +585,7 @@ class Card : public Panel
     std::vector<ShadowPass> shadowPasses_;
     bool shadowEnabled_ = true;
     bool shadowOutsideOnly_ = false;
+    bool fillUnderStroke_ = false;
     SizeF childSize_ = {};
 
     // All blur passes composed into one bitmap. Rebuilding the blur inputs and

@@ -146,7 +146,7 @@
 - 前端（`macos/src/core`，纯 C++）：`TextService` = `CMetasequoiaIME`，一个 IMK 控制器一个。`CompositionEngine` = `CCompositionProcessorEngine`（分类 / 缓冲 / 标点 / 模式 / preserved key）。IMK 胶水（`macos/src/imk`，ObjC++ 只做薄层）：`MSInputController`、`ImkTextClient`（TextClient 的 IMK 实现）、`key_translation.cpp`、菜单。`ImeSession`（`imk/ime_session.h`）是不含 Win32 类型的接缝。
 - 按键模型：每个 IME 自己的键都进延迟 FIFO（同参考实现）；健康路径同步排空。发给 server 的键：处理函数要读回复的（空格 / 数字 / 标点 / 候选键 / 造词态退格 / pinyin 预编辑……）等 `OnRequestSettled` 再跑处理函数；不读回复的（raw 预编辑下的字母、光标移动）立刻应用。等待期间到达的键按投影状态（`_ClassifyDeferredKeyDown`，原样）同步决定吃不吃。读不到上屏回复 = 参考实现的「已送达、结果不明」→ 丢键 + 会话重置（DeferredKeyFailurePolicy 原样）。
 - 组字：TSF 组合 ↔ IMK marked text。`_compositionText` 记组合文本，处理函数结束时 `_FlushMarkedText` 推给宿主；`_TerminateComposition` = `insertText`（上屏，统计在这里计数），取消 = 清 marked text。候选窗位置：`attributesForCharacterIndex:0 lineHeightRectangle:` 换成左上原点坐标、取行底边（= 参考实现 Global::Point）。候选窗由 server 画：前端只发 Show/Move/Hide（CandidateListUIPresenter 的会话部分）。
-- 生命周期：`activateServer` → Connect（首次）+ hello + `ClientActivated(新令牌)` + 状态快照（`SetForegroundClient` 代替 GetForegroundWindow 判断）；`deactivateServer` → 组合上屏 + `ClientSuspended`；`commitComposition` → 组合上屏；TIS「当前输入源变了且不是本输入法」→ `ClientDeactivated`（终止停用）。切到 ABC 这类键盘布局时系统不发 `deactivateServer`，切回来也不再发 `activateServer`，所以控制器另记系统视角的激活状态（`_serverActive`），在切回本输入法的通知或下一个按键到来时重新激活会话。
+- 生命周期：`activateServer` → Connect（首次）+ hello + `ClientActivated(新令牌)` + 状态快照（`SetForegroundClient` 代替 GetForegroundWindow 判断）；`deactivateServer` → 组合上屏 + `ClientSuspended`；`commitComposition` → 组合上屏；TIS「当前输入源变了且不是本输入法」→ `ClientDeactivated`（终止停用）。从菜单栏切走时，活跃的控制器可能在通知到达前就已挂起并释放，所以通知处理最后还会调用 `NotifyInputMethodDeselected`，由 server 自己收掉剩下的路由，否则工具栏会留在屏幕上。切到 ABC 这类键盘布局时系统不发 `deactivateServer`，切回来也不再发 `activateServer`，所以控制器另记系统视角的激活状态（`_serverActive`），在切回本输入法的通知或下一个按键到来时重新激活会话。
 - 按键翻译：物理键 kVK_* → 参考实现的逻辑键值（`imk/key_codes.h` 的 `KeyCode::kKey*`，数值同 Win32 VK；字母随布局）。Control→Ctrl、Option→Alt、Command→Win；Command 组合一律交还宿主。字符取 `characters`（Option/Command 时取 `charactersIgnoringModifiers`，Ctrl 时同 ToUnicode）。Shift / Ctrl 单按切换来自 `NSEventTypeFlagsChanged`；Caps Lock 边沿同样来自 FlagsChanged。
 - 统计：char_classify（C1_PUNCT|C1_SPACE → CoreFoundation 标点 / 符号 / 空白集）+ 队列 + 帧，原线格式交 server。安全输入：`IsSecureEventInputEnabled()` 代替密码 InputScope（只用于 AI 上下文的 SensitiveField 标记）。
 - 随包资源（Contents/Resources）：`app_data/`（pinyin.txt、helpcode.txt、dict_pinyin.dat、config.default.toml、helpcodes/、radical/decomposition.txt、assets/settings）启动时装进数据目录（config.toml 只在缺失时生成；skins/default 覆盖、其他皮肤只补缺）；`skins/`、`assets/audios`、`assets/opencc`（MSIME_OPENCC_RUNTIME_FILES）、`dict/`（cpp-pinyin）、图标、InfoPlist.strings。词库由 `scripts/fetch-dictionaries.sh` 按 `macos/product-lock.json`（MSIME-Engine `dict-v1.0.0`）下载并校验 SHA-256，已有文件不覆盖；`scripts/build-others-symbols.py` 从 `macos/symbol-sources.lock.json` 钉住的 msime-dictionary 符号源重建 `others.db` 的 `symbol_catalog` 与 `symbol_code`（release 的 `others.db` 没有 `symbol_code`，不重建就没有 S 模式与符号混输）；`BUNDLE_DICTIONARIES=1 scripts/build.sh` 把更新后的词库打包进 app，`app_data.cpp` 启动时只给旧安装的 `others.db` 补建这两张表（保留已有词表）；`verify-macos.sh` 检查新装和补建两条路径。
@@ -414,7 +414,10 @@
 - 候选窗、悬浮工具栏、托盘菜单里全透明（alpha 为 0）的像素点击穿透到后面的窗口，PNG / APNG / GIF 挂件、九宫格面板与图片模式工具栏都适用。按像素判定由 WindowServer 完成，动图按当前帧算。
 - 前提是从不给这些窗口的 `ignoresMouseEvents` 赋值：赋过一次（包括赋 `NO`）系统就不再按像素判定，整个矩形都接收点击。cloak 因此只改 alpha，alpha 为 0 的窗口本来就不接收鼠标。
 - 透明但仍要接收点击的地方用 `msimeui::mac::SetHostHitRects` 垫一层 alpha 1/255 的底：候选内容区、条形工具栏卡片、图片模式工具栏的按钮框与图片轮廓（动图取所有帧的并集，与参考实现的窗口区域一致）。候选右键菜单打开时整个窗口接收点击，点菜单外面才能关掉它。
-- 与参考实现的差别：参考实现只有图片模式工具栏是异形窗口，候选窗的透明边缘仍会挡住点击；macOS 上两者都穿透。阴影不是全透明，仍接收点击。
+- 与参考实现的差别：参考实现只有图片模式工具栏是异形窗口，候选窗的透明边缘仍会挡住点击；macOS 上两者都穿透。
+- **阴影**：半透明像素会被 WindowServer 算进窗口，画在宿主窗口里就挡住点击。候选窗、工具栏、托盘菜单的卡片阴影改由伴随窗口（`ui/src/mac/ShadowWindow`）绘制：它是宿主窗口下面的子窗口，`ignoresMouseEvents`，随宿主移动、显示、隐藏和淡出，阴影变了才重画。工具栏窗口因此不再给阴影留边，只比本体大一圈描边。二级菜单（`Popup`）的阴影要落在主菜单上，仍画在原窗口里，打开期间那一圈仍接收点击。
+- **贴近 Dock**：Dock 在底部时 `visibleFrame` 的下沿比看得见的 Dock 上边框高 1 point（在 Dock 图标 49、2 倍屏上量的），工具栏允许多放低 1 point；窗口边缘就是描边外沿，两者正好贴住，没有间隔。
+- 工具栏悬停（自动隐藏用）只算本体，不算阴影。
 - `msime_window_smoke` 逐点比对画面透明度与 `windowNumberAtPoint`，随 `scripts/verify-macos.sh` 执行。
 
 ## 查词与绘制性能（2026-12-26）

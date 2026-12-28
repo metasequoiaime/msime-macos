@@ -186,6 +186,7 @@ bool TrayMenuPresenter::Bind(HWND hwnd)
     impl_->window = std::make_unique<msimeui::Window>(L"metasequoiaime_windows", L"menu", 1, 1);
     impl_->window->AdoptExistingHwnd(hwnd);
     impl_->window->SetStealFocusOnClick(false);
+    impl_->resources.SetShadowWindowEnabled(true);
     bound_ = impl_->resources.EnsureForComposition(hwnd);
     ApplyTheme();
     return bound_;

@@ -57,6 +57,9 @@ struct HostWindowImpl
     std::vector<RECT> region;
     bool hasRegion = false;
     std::vector<RECT> hitRects;
+    HWND shadow = nullptr;
+    bool shadowVisible = false;
+    float shadowOpacity = 1.0f;
     TextInputTarget *textInput = nullptr;
     float cornerRadius = 0.0f;
 };
@@ -445,6 +448,29 @@ void ApplyLevel(HostWindowImpl *impl)
     {
         impl->window.level = NSNormalWindowLevel;
     }
+}
+
+// 让阴影窗口跟上宿主窗口的显示状态、层级与透明度。
+void SyncShadowWindow(HostWindowImpl *impl)
+{
+    HostWindowImpl *shadow = Impl(impl->shadow);
+    if (!shadow)
+        return;
+    NSWindow *window = impl->window;
+    NSWindow *below = shadow->window;
+    if (!impl->shadowVisible || !window.isVisible)
+    {
+        // 先解除父子关系，否则 orderOut: 会连带影响宿主窗口的次序。
+        if (below.parentWindow)
+            [below.parentWindow removeChildWindow:below];
+        [below orderOut:nil];
+        return;
+    }
+    below.alphaValue = window.alphaValue * impl->shadowOpacity;
+    if (below.parentWindow != window)
+        [window addChildWindow:below ordered:NSWindowBelow];
+    if (below.level != window.level)
+        below.level = window.level;
 }
 } // namespace
 
@@ -1372,6 +1398,17 @@ void SetHostHitRects(HWND hwnd, std::vector<RECT> rects)
         impl->hitRects = std::move(rects);
 }
 
+void SetHostShadowWindow(HWND hwnd, HWND shadow, bool visible, float opacity)
+{
+    HostWindowImpl *impl = Impl(hwnd);
+    if (!impl)
+        return;
+    impl->shadow = shadow;
+    impl->shadowVisible = visible;
+    impl->shadowOpacity = opacity;
+    SyncShadowWindow(impl);
+}
+
 void SetHostCornerRadius(HWND hwnd, float radius)
 {
     HostWindowImpl *impl = Impl(hwnd);
@@ -1396,13 +1433,19 @@ void SetHostHasShadow(HWND hwnd, bool shadow)
 void SetHostLevel(HWND hwnd, int level)
 {
     if (HostWindowImpl *impl = Impl(hwnd))
+    {
         impl->window.level = level;
+        SyncShadowWindow(impl);
+    }
 }
 
 void SetHostAlpha(HWND hwnd, float alpha)
 {
     if (HostWindowImpl *impl = Impl(hwnd))
+    {
         impl->window.alphaValue = std::clamp(alpha, 0.0f, 1.0f);
+        SyncShadowWindow(impl);
+    }
 }
 
 void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, float radius, bool dark, float opacity)
@@ -1457,6 +1500,26 @@ bool SnapshotHostWindow(HWND hwnd, const char *pngPath)
     if (!rep)
         return false;
     [view cacheDisplayInRect:bounds toBitmapImageRep:rep];
+    // 阴影在伴随窗口里，可能比宿主窗口大：以它的范围为画布，内容叠在上面。
+    HostWindowImpl *shadow = Impl(impl->shadow);
+    if (shadow && impl->shadowVisible)
+    {
+        NSView *shadowView = shadow->view;
+        NSBitmapImageRep *canvas = [shadowView bitmapImageRepForCachingDisplayInRect:shadowView.bounds];
+        [shadowView cacheDisplayInRect:shadowView.bounds toBitmapImageRep:canvas];
+        const NSPoint origin = NSMakePoint(NSMinX(impl->window.frame) - NSMinX(shadow->window.frame),
+                                           NSMinY(impl->window.frame) - NSMinY(shadow->window.frame));
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:canvas];
+        [rep drawInRect:NSMakeRect(origin.x, origin.y, bounds.size.width, bounds.size.height)
+                 fromRect:NSZeroRect
+                operation:NSCompositingOperationSourceOver
+                 fraction:1.0
+           respectFlipped:NO
+                    hints:nil];
+        [NSGraphicsContext restoreGraphicsState];
+        rep = canvas;
+    }
     NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     return [png writeToFile:[NSString stringWithUTF8String:pngPath] atomically:YES];
 }
@@ -1871,6 +1934,7 @@ int ShowWindow(HWND hwnd, int command)
         if (wasVisible)
         {
             [window orderOut:nil];
+            SyncShadowWindow(impl);
             Send(impl, WM_SHOWWINDOW, FALSE, 0);
         }
         break;
@@ -1878,6 +1942,7 @@ int ShowWindow(HWND hwnd, int command)
     case SW_SHOWNA:
     case SW_SHOWMINNOACTIVE:
         [window orderFrontRegardless];
+        SyncShadowWindow(impl);
         if (!wasVisible)
             Send(impl, WM_SHOWWINDOW, TRUE, 0);
         break;
@@ -1902,6 +1967,7 @@ int ShowWindow(HWND hwnd, int command)
             [window makeKeyAndOrderFront:nil];
             [NSApp activateIgnoringOtherApps:YES];
         }
+        SyncShadowWindow(impl);
         if (!wasVisible)
             Send(impl, WM_SHOWWINDOW, TRUE, 0);
         break;
@@ -1938,6 +2004,7 @@ int SetWindowPos(HWND hwnd, HWND insertAfter, int x, int y, int cx, int cy, UINT
             impl->exStyle &= ~static_cast<DWORD>(WS_EX_TOPMOST);
             ApplyLevel(impl);
         }
+        SyncShadowWindow(impl);
         if (window.isVisible && insertAfter != HWND_BOTTOM)
             [window orderFrontRegardless];
         else if (window.isVisible && insertAfter == HWND_BOTTOM)
@@ -1986,6 +2053,9 @@ int DestroyWindow(HWND hwnd)
     else if ([impl->window isKindOfClass:[MsimeHostPanel class]])
         ((MsimeHostPanel *)impl->window).host = nullptr;
     impl->window.delegate = nil;
+    DestroyWindow(impl->shadow);
+    if (impl->window.parentWindow)
+        [impl->window.parentWindow removeChildWindow:impl->window];
     [impl->window orderOut:nil];
     [impl->window close];
     LiveWindows().erase(impl);
