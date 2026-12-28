@@ -23,6 +23,7 @@
 #include "engine/core/data_path.h"
 #include "engine/user_dictionary/user_dictionary_journal.h"
 #include "global/globals.h"
+#include "window/ime_windows_internal.h"
 #include "ipc/ipc.h"
 #include "ime_service.h"
 #include "ipc/event_listener.h"
@@ -362,7 +363,22 @@ int RunPipeline(bool checkReload)
                 Press(service, VK_ESCAPE, 0x1B);
                 Settle(service);
             }
+            CHECK(PumpUntil([] { return ime_windows_detail::g_is_ime_active; }));
             service.Deactivate();
+        }
+        // 从菜单栏切到别的输入法：控制器先挂起并释放，通知后到。只挂起时工具栏保留，通知到了才收起
+        // （看激活标志：工具栏窗口本身还受前台应用影响，测试里不稳定）。
+        Pump(0.2);
+        CHECK(ime_windows_detail::g_is_ime_active);
+        FanyNamedPipe::NotifyInputMethodDeselected();
+        CHECK(PumpUntil([] { return !ime_windows_detail::g_is_ime_active; }));
+        {
+            // 切回来照常显示。
+            TextService service(&client);
+            service.Activate();
+            CHECK(PumpUntil([] { return ime_windows_detail::g_is_ime_active; }));
+            service.Deactivate();
+            Pump(0.05);
         }
         StopImeService();
         std::printf("Live config: %d checks, %d failures\n", g_checks, g_failures);

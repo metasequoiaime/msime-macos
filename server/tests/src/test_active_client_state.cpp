@@ -148,6 +148,29 @@ TEST_CASE(active_client_foreground_terminal_deactivation_retires_foreign_route)
     REQUIRE_EQ(state.retire_for_terminal_deactivation(0), 0u);
 }
 
+TEST_CASE(active_client_input_method_switch_retires_any_route)
+{
+    FanyImeIpc::ActiveClientState state;
+    REQUIRE_EQ(state.retire_for_input_method_switch(), 0u);
+
+    // Suspended (and possibly disconnected) before the switch was reported.
+    state.activate(1001);
+    const uint64_t suspended_epoch = state.deactivate(1001);
+    REQUIRE_EQ(state.retire_for_input_method_switch(), suspended_epoch);
+    REQUIRE(state.matches(0, suspended_epoch));
+
+    // Still active when the switch is reported.
+    const auto active = state.activate(2002);
+    const uint64_t retired_epoch = state.retire_for_input_method_switch();
+    REQUIRE(retired_epoch != 0);
+    REQUIRE(!state.matches(2002, active.epoch));
+    REQUIRE(state.matches(0, retired_epoch));
+
+    // Switching back makes the retirement stale.
+    state.activate(2002);
+    REQUIRE(!state.matches(0, retired_epoch));
+}
+
 TEST_CASE(focus_session_ready_requires_nonzero_client_epoch_and_token)
 {
     REQUIRE(FanyImeIpc::CanSendFocusSessionReady(1001, 22, 77));

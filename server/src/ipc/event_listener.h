@@ -45,6 +45,9 @@ void WorkerThread();
 bool StartInprocTransport();
 void StopInprocTransport();
 void HandleAuxMessage(const std::wstring &message);
+// 系统选中的输入源不再是本输入法：隐藏工具栏、忘掉中英文状态。不依赖某个客户端还在——从菜单栏切走时，
+// 活跃的 IMK 控制器可能在通知到达之前就已挂起并释放，没有谁能再发 ClientDeactivated。
+void NotifyInputMethodDeselected();
 // 把 worker 端注册时的那一整套配置帧重新发给每个已连接的客户端（配置改动后，临时窗口实现用它代替
 // 参考实现 ime_windows_candidate.cpp 里逐项比较后再广播的那段）。
 void BroadcastWorkerConfiguration();

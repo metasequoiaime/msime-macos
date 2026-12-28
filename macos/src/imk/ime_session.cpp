@@ -4,6 +4,7 @@
 #include "config/ime_config.h"
 #include "core/text_service.h"
 #include "imk/key_translation.h"
+#include "ipc/event_listener.h"
 
 namespace
 {
@@ -84,6 +85,11 @@ class TextServiceSession final : public ImkSession
 std::unique_ptr<ImkSession> ImkSession::Create(TextClient *client)
 {
     return std::make_unique<TextServiceSession>(client);
+}
+
+void ImkSession::NotifyInputMethodDeselected()
+{
+    FanyNamedPipe::NotifyInputMethodDeselected();
 }
 
 bool ImkSession::ImeModeScopeIsGlobal()

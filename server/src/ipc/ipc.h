@@ -167,6 +167,9 @@ uint64_t ResolvePipeClientTerminalDeactivationEpoch(uint64_t client_id, uint64_t
 // Terminal deactivation from a client that does not own routing, accepted only
 // because it comes from the user's foreground thread. See the call site.
 uint64_t DeactivatePipeRouteForForegroundClient(uint64_t client_id, uint64_t main_registration_id);
+// macOS: the user switched to another input method. Retires whichever route is
+// left, even when its client has already suspended or disconnected.
+uint64_t RetirePipeRouteForInputMethodSwitch();
 PipeClientActivation GetActivePipeClient();
 bool IsActivePipeClient(uint64_t client_id, uint64_t activation_epoch = 0);
 bool IsPipeActivationCurrent(uint64_t client_id, uint64_t activation_epoch);

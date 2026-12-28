@@ -655,6 +655,21 @@ void StopInprocTransport()
     g_reverse_registrations.clear();
 }
 
+void NotifyInputMethodDeselected()
+{
+    // 排在各控制器已投递的帧之后。
+    FanyImeInproc::PostToServerThread([] {
+        const uint64_t epoch = RetirePipeRouteForInputMethodSwitch();
+        if (epoch == 0)
+        {
+            return;
+        }
+        FanyImeNamedpipeData pipeData = {};
+        pipeData.event_type = FanyImePipeEventType::ClientDeactivated;
+        EnqueueTask(TaskType::ClientDeactivated, pipeData, epoch);
+    });
+}
+
 void BroadcastWorkerConfiguration()
 {
     std::vector<uint64_t> clients;

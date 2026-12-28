@@ -14,6 +14,8 @@ class ImkSession
     static std::unique_ptr<ImkSession> Create(TextClient *client);
     // input.ime_mode_scope = "global"
     static bool ImeModeScopeIsGlobal();
+    // 系统选中的输入源不再是本输入法。与 TerminalDeactivate 不同，不需要还有控制器活着。
+    static void NotifyInputMethodDeselected();
     virtual ~ImkSession() = default;
 
     virtual void SetClient(TextClient *client) = 0;

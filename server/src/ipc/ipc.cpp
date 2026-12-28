@@ -682,6 +682,18 @@ uint64_t ResolvePipeClientTerminalDeactivationEpoch(uint64_t client_id, uint64_t
     return g_active_client_state.terminal_deactivation_epoch(client_id, transition_epoch);
 }
 
+uint64_t RetirePipeRouteForInputMethodSwitch()
+{
+    std::lock_guard lock(g_pipe_clients_mutex);
+    const auto it = g_pipe_clients.find(g_active_client_state.snapshot().client_id);
+    if (it != g_pipe_clients.end())
+    {
+        it->second.inactive_focus_token = it->second.focus_token;
+        it->second.focus_token = 0;
+    }
+    return g_active_client_state.retire_for_input_method_switch();
+}
+
 uint64_t DeactivatePipeRouteForForegroundClient(uint64_t client_id, uint64_t main_registration_id)
 {
     std::lock_guard lock(g_pipe_clients_mutex);

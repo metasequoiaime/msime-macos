@@ -93,6 +93,8 @@ void SelectedInputSourceChanged(CFNotificationCenterRef, void *, CFStringRef, co
       {
           [controller msimeTerminalDeactivate];
       }
+      // 活跃的控制器可能已经释放（弱表里没有它了），由 server 自己收尾，否则工具栏会留在屏幕上。
+      ImkSession::NotifyInputMethodDeselected();
       ModeMemory().Clear();
     });
 }

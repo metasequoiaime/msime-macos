@@ -110,6 +110,19 @@ class ActiveClientState
         return advance_epoch();
     }
 
+    // macOS: the system reports that the selected input source is no longer this
+    // input method. That is authoritative for every client, including one that
+    // suspended and disconnected before the report arrived. Returns the epoch of
+    // the inactive state, or 0 when no client was ever active.
+    uint64_t retire_for_input_method_switch()
+    {
+        if (active_client_id_ != 0)
+        {
+            return deactivate_current();
+        }
+        return inactive_owner_client_id_ != 0 ? epoch_ : 0;
+    }
+
     ActiveClientTransition snapshot() const
     {
         return {active_client_id_, epoch_, false};
