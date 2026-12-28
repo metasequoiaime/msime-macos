@@ -83,6 +83,10 @@ void SelectedInputSourceChanged(CFNotificationCenterRef, void *, CFStringRef, co
     dispatch_async(dispatch_get_main_queue(), ^{
       if (IsOurInputSourceSelected())
       {
+          for (MSInputController *controller in LiveControllers().allObjects)
+          {
+              [controller msimeResumeIfServerActive];
+          }
           return;
       }
       for (MSInputController *controller in LiveControllers().allObjects)
@@ -173,6 +177,9 @@ bool InjectScreenKeyboardStroke(const msime::panels::ImeKeyStroke &stroke)
     std::unique_ptr<ImkTextClient> _textClient;
     std::unique_ptr<ImkSession> _session;
     BOOL _active;
+    // IMK 视角的激活状态：只由 activateServer: / deactivateServer: 改。切到 ABC 这类键盘布局时系统不发
+    // deactivateServer:，切回来也不再发 activateServer:，所以我们自行 TerminalDeactivate 之后要靠它恢复。
+    BOOL _serverActive;
     BOOL _activating;
     std::string _modeApp;
 }
@@ -313,6 +320,8 @@ bool InjectScreenKeyboardStroke(const msime::panels::ImeKeyStroke &stroke)
         return NO;
     }
     _textClient->SetSender(sender);
+    // 输入源通知可能晚于第一个按键；按键能送到这里就说明系统仍把本控制器当作激活的。
+    [self msimeResumeIfServerActive];
     RawKeyEvent raw;
     switch (event.type)
     {
@@ -388,7 +397,21 @@ bool InjectScreenKeyboardStroke(const msime::panels::ImeKeyStroke &stroke)
     {
         return;
     }
+    _serverActive = YES;
     _textClient->SetSender(sender);
+    [self msimeActivateSession];
+}
+
+- (void)msimeResumeIfServerActive
+{
+    if (_session && _serverActive && !_active)
+    {
+        [self msimeActivateSession];
+    }
+}
+
+- (void)msimeActivateSession
+{
     _active = YES;
     gScreenKeyboardTarget = self;
     _activating = YES;
@@ -409,6 +432,7 @@ bool InjectScreenKeyboardStroke(const msime::panels::ImeKeyStroke &stroke)
         _session->Deactivate();
     }
     _active = NO;
+    _serverActive = NO;
     if (gScreenKeyboardTarget == self)
         gScreenKeyboardTarget = nil;
     [super deactivateServer:sender];
