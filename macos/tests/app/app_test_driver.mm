@@ -5,6 +5,7 @@
 //
 //   app_test_driver check                      辅助功能、按键投递、屏幕录制权限
 //   app_test_driver source [id]                显示 / 切换当前输入源
+//   app_test_driver refresh <bundle id>        重新启用输入法，让正在运行的应用刷新输入源列表
 //   app_test_driver front                      前台应用的 pid 与 bundle id
 //   app_test_driver activate <pid>             激活应用，2 秒内没有成为前台则失败
 //   app_test_driver keys <pid> <按键串> [毫秒]  例：'nihao<space>'、'<ctrl+shift+e>'、'<shift>'
@@ -232,6 +233,28 @@ int Text(pid_t pid)
     return 0;
 }
 
+// 只重新启用原来就启用的项。
+int Refresh(NSString *bundleId)
+{
+    NSDictionary *filter = @{(__bridge id)kTISPropertyBundleID : bundleId};
+    NSArray *enabled = CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter, false));
+    for (id source in enabled)
+        TISDisableInputSource((__bridge TISInputSourceRef)source);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
+    OSStatus status = noErr;
+    // 先启用输入法本身，再启用它的模式。
+    for (const bool mode : {false, true})
+        for (id source in enabled)
+        {
+            const auto type = (__bridge CFStringRef)(__bridge id)TISGetInputSourceProperty(
+                (__bridge TISInputSourceRef)source, kTISPropertyInputSourceType);
+            if (CFEqual(type, kTISTypeKeyboardInputMode) == mode)
+                status = TISEnableInputSource((__bridge TISInputSourceRef)source) ?: status;
+        }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
+    return status == noErr ? 0 : Fail(@"重新启用输入法失败");
+}
+
 int Source(const char *wanted)
 {
     if (wanted)
@@ -277,6 +300,8 @@ int main(int argc, char **argv)
         }
         if (command == "source")
             return Source(argc > 2 ? argv[2] : nullptr);
+        if (command == "refresh" && argc > 2)
+            return Refresh(@(argv[2]));
         if (command == "front")
         {
             const pid_t pid = FrontPid();

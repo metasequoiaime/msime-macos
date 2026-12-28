@@ -24,6 +24,7 @@ scripts/verify-macos.sh
 发版前还要在真实应用里测一轮，功能清单和步骤见 [发版测试](docs/release-testing.md)：
 
 ```sh
+# 只能在虚拟机或单独的 macOS 测试账户里跑，见 docs/release-testing.md
 scripts/test-apps.py                      # 文本编辑、浏览器、VS Code、终端，占用键盘约 10～15 分钟
 scripts/test-apps.py --apps chrome --cases SP
 ```

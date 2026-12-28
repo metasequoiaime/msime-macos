@@ -10,6 +10,9 @@
   scripts/test-apps.py --self-check             检查用例与文档一致，不碰系统（ctest 用）
   scripts/test-apps.py --restore                上次异常中断后，恢复已安装的输入法
 
+只能在虚拟机或单独的 macOS 测试账户里运行：测试会反复替换正在使用的输入法，可能让日常账户里的水杉从输入法
+列表消失、已打开的应用连不上输入法。测试账户要先建标记文件：touch ~/.msime-test-account
+
 测试期间会占用键盘焦点，请不要操作电脑。脚本只驱动自己启动的应用实例，并使用临时的数据目录，
 不读写真实的配置和词库；结束后恢复原来的输入法。聊天软件（微信、QQ 等）一律不测。
 """
@@ -37,8 +40,11 @@ DRIVER = BUILD / 'bin/app_test_driver'
 INSTALLED = pathlib.Path.home() / 'Library/Input Methods/msime-macos.app'
 SOURCE = 'com.metasequoiaime.inputmethod.MetasequoiaIME.Chinese'
 ABC = 'com.apple.keylayout.ABC'
+LSREGISTER = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/'
+              'lsregister')
 IME_PATTERN = '/msime-macos.app/Contents/MacOS/msime-macos$'
 DOC = REPO / 'docs/release-testing.md'
+TEST_ACCOUNT = pathlib.Path.home() / '.msime-test-account'
 FOCUS_CASES = {'FO-01': '两个应用间切换，未选的拼音不串到另一个应用', 'FO-02': '中英文状态按应用记忆'}
 WINDOW_CASE = ('WN-01', '候选窗出现在应用窗口附近，取消后消失')
 
@@ -406,10 +412,20 @@ def stop_ime():
             os.kill(pid, signal.SIGKILL)
 
 
+def unregister_copies():
+    """注销测试副本。同 ID 的失效登记留着，系统会把输入法解析到已删除的路径，地球键的列表里也会少掉水杉。"""
+    dump = subprocess.run([LSREGISTER, '-dump'], capture_output=True, text=True, errors='replace').stdout
+    for path in set(re.findall(r'^path: +(/\S*/msime-app-test-\S+?/msime-macos\.app) ', dump, re.M)):
+        subprocess.run([LSREGISTER, '-u', path], capture_output=True)
+
+
 def restore(source=SOURCE):
     driver('source', ABC, check=False)
     stop_ime()
+    unregister_copies()
     if INSTALLED.is_dir():
+        subprocess.run([LSREGISTER, '-f', INSTALLED], capture_output=True)
+        driver('refresh', SOURCE.rsplit('.', 1)[0], check=False)
         subprocess.run(['open', '-g', INSTALLED], check=False)
         wait_until(lambda: pids(IME_PATTERN), 10)
         time.sleep(1)
@@ -552,6 +568,15 @@ def write_report(output, results, app, hosts):
     return count
 
 
+def require_test_account():
+    """虚拟机，或有标记文件的账户才能测；没有跳过的参数。"""
+    vm = subprocess.run(['sysctl', '-n', 'kern.hv_vmm_present'], capture_output=True, text=True).stdout.strip() == '1'
+    if not vm and not TEST_ACCOUNT.is_file():
+        raise SystemExit('拒绝运行：测试会反复替换正在使用的输入法，可能弄坏这个账户的输入法。\n'
+                         f'请在虚拟机或单独的 macOS 测试账户里运行；测试账户先执行 touch {TEST_ACCOUNT}\n'
+                         '不要在日常使用的账户里建这个文件。')
+
+
 def self_check():
     ids = [case.id for case in CASES] + [*FOCUS_CASES, WINDOW_CASE[0]]
     problems = [f'编号重复：{i}' for i in sorted({i for i in ids if ids.count(i) > 1})]
@@ -582,6 +607,8 @@ def main():
         for case in CASES:
             print(case.id, '每个应用' if case.core else '首个应用', case.title, sep='\t')
         return 0
+    if not args.restore:
+        require_test_account()
     if not DRIVER.exists():
         raise SystemExit('缺少 app_test_driver，请先运行 BUILD_TESTS=1 BUNDLE_DICTIONARIES=1 scripts/build.sh')
     if args.restore:
