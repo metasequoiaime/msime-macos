@@ -88,6 +88,8 @@ bool KeepsPreviousDefaultOnUpgrade(const std::string &assignment_id)
         MakeTomlAssignmentId("utility", "date_time_menu"),
         MakeTomlAssignmentId("voice_input", "voice_input"),
         MakeTomlAssignmentId("voice_input", "doubao_enable_ddc"),
+        // 新装默认开启二遍识别；它会让定稿稍晚，老用户保持原来的行为。
+        MakeTomlAssignmentId("voice_input", "doubao_enable_nonstream"),
         // 新装默认本地离线识别；老用户多半已填好豆包 Token，不能升级一次就被换到一个还没下载的本地模型。
         MakeTomlAssignmentId("voice_input", "asr_provider"),
         MakeTomlAssignmentId("ai_assistant", "enabled"),
@@ -129,6 +131,12 @@ std::string MergeTomlIntoTemplate(const std::string &template_text, std::map<std
     if (!user_values.empty() && user_values.find(enumeration_comma_slash_id) == user_values.end())
     {
         user_values[enumeration_comma_slash_id] = "false";
+    }
+    // 二遍识别同理：没有这个键的老配置一直是关着的，默认开只给新装用户。
+    const auto doubao_second_pass_id = MakeTomlAssignmentId("voice_input", "doubao_enable_nonstream");
+    if (!user_values.empty() && user_values.find(doubao_second_pass_id) == user_values.end())
+    {
+        user_values[doubao_second_pass_id] = "false";
     }
     // 候选词翻译拆成中文、英文两个开关。老配置没有新键：跟着原来管它的那个开关走，打开过翻译的用户升级后
     // 英文候选照旧有译文。

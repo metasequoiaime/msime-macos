@@ -208,6 +208,28 @@ TEST_CASE(fresh_install_defaults_match_windows_and_upgrades_keep_old_ones)
     REQUIRE_EQ(upgraded["voice_input"]["asr_provider"].value_or(std::string()), std::string("doubao"));
 }
 
+TEST_CASE(doubao_second_pass_is_on_for_fresh_installs_only)
+{
+    std::ifstream input(MSIME_DEFAULT_CONFIG_PATH, std::ios::binary);
+    REQUIRE(static_cast<bool>(input));
+    const std::string installed((std::istreambuf_iterator<char>(input)), {});
+    const auto second_pass = [&](const std::string &user, const std::string &baseline) {
+        return toml::parse(MergeConfigIntoTemplate(installed, user, baseline))["voice_input"]["doubao_enable_nonstream"]
+            .value<bool>();
+    };
+    REQUIRE(second_pass("", "") == true);
+
+    const std::string off = "[voice_input]\ndoubao_enable_nonstream = false\n";
+    const std::string on = "[voice_input]\ndoubao_enable_nonstream = true\n";
+    const std::string missing = "[voice_input]\nasr_provider = \"doubao\"\n";
+    for (const auto &baseline : {std::string(), off, on, missing})
+    {
+        REQUIRE(second_pass(off, baseline) == false);
+        REQUIRE(second_pass(on, baseline) == true);
+        REQUIRE(second_pass(missing, baseline) == false);
+    }
+}
+
 TEST_CASE(shipped_translation_pos_defaults_and_upgrade_preserve_user_choice)
 {
     std::ifstream input(MSIME_DEFAULT_CONFIG_PATH, std::ios::binary);
