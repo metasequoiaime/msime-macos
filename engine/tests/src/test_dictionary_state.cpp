@@ -9,6 +9,7 @@
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
+#include <unistd.h>
 
 using namespace metasequoia;
 namespace
@@ -41,7 +42,9 @@ void run(bool capacity)
 {
     const auto root =
         std::filesystem::temp_directory_path() /
-        ("dictionary-state-" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count()));
+        // CTest starts both modes of this binary at once, so the clock alone can repeat between them.
+        ("dictionary-state-" + std::to_string(getpid()) + "-" +
+         std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count()));
     test::ScopedDataDirectoryCleanup cleanup(root);
     const auto resources = root / "resources";
     std::filesystem::create_directories(resources);
