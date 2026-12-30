@@ -1416,7 +1416,7 @@ class NavList : public msimeui::Panel
         if (indicator_.IsRunning(now) && window_)
             window_->RequestAnimationFrame();
         // .nav-indicator: 3x16, fully rounded, primary, 6.5px in.
-        const RectF bar = {bounds_.x + 6.5f, bounds_.y + offset, 3.0f, 16.0f};
+        const RectF bar = {bounds_.x + 6.5f, bounds_.y + offset, 3.0f, kIndicatorHeight};
         FillRounded(dr, bar, 1.5f, CurrentPalette().bgPrimary);
     }
 
@@ -1462,8 +1462,10 @@ class NavList : public msimeui::Panel
         if (index >= items_.size())
             return 0.0f;
         const RectF &item = items_[index]->GetBounds();
-        return item.y - bounds_.y + 5.0f;
+        return item.y - bounds_.y + (item.height - kIndicatorHeight) * 0.5f;
     }
+
+    static constexpr float kIndicatorHeight = 16.0f;
 
     std::vector<std::shared_ptr<NavItem>> items_;
     SelectHandler onSelect_;

@@ -318,8 +318,8 @@ class PickCard : public FlushCard
     bool focused_ = false;
 };
 
-// `.screenkb-open-button` / `.handwriting-open-button`: accent fill, 13px text,
-// brightness(1.1) on hover, 1px press offset.
+// `.screenkb-open-button` / `.handwriting-open-button`: accent fill at the design's
+// small button size (26px tall, 12px medium text, 4px radius), brightness(1.1) on hover, 1px press offset.
 class AccentButton : public msimeui::Visual
 {
   public:

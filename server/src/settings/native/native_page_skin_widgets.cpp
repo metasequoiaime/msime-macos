@@ -785,7 +785,8 @@ namespace
 TextStyle AccentStyle()
 {
     TextStyle style;
-    style.size = 13.0f;
+    style.size = 12.0f;
+    style.weight = CORETEXT_FONT_WEIGHT_MEDIUM;
     return style;
 }
 
@@ -809,8 +810,9 @@ void AccentButton::SetOnClick(std::function<void()> handler)
 
 SizeF AccentButton::Measure(const SizeF &availableSize)
 {
-    const float width = std::max(68.0f, MeasureTextWidth(text_, AccentStyle()) + 36.0f);
-    return {std::min(width, availableSize.width), LineHeight(AccentStyle()) + 14.0f};
+    // Button size="small": 26px tall, 8px padding.
+    const float width = MeasureTextWidth(text_, AccentStyle()) + 16.0f;
+    return {std::min(width, availableSize.width), 26.0f};
 }
 
 void AccentButton::Arrange(const RectF &finalRect)
@@ -832,7 +834,7 @@ void AccentButton::Render(msimeui::DeviceResources &dr)
     {
         fill = Brightness(fill, 1.1f);
     }
-    FillRounded(dr, box, 6.0f, fill);
+    FillRounded(dr, box, 4.0f, fill);
     DrawCentered(dr, text_, AccentStyle(), box, Hex(0xFFFFFF));
 }
 
