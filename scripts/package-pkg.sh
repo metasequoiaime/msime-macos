@@ -1,5 +1,5 @@
 #!/bin/sh
-# 一键构建、测试、签名、公证并生成 .pkg 安装包（对应 msime-windows 的 installer/package-simplysign.ps1）。
+# 一键构建、测试、签名、公证，并生成 .pkg 安装包和带安装脚本的 .zip（对应 msime-windows 的 installer/package-simplysign.ps1）。
 #
 #   scripts/package-pkg.sh 1.0.0            正式包：可以发给用户
 #   scripts/package-pkg.sh 1.0.0 --local    本机试装包：不需要 Developer ID，不能发给用户
@@ -9,7 +9,7 @@
 #   1. 钥匙串里有 Developer ID Application 和 Developer ID Installer 证书；
 #   2. 公证凭据：xcrun notarytool store-credentials msime-notary
 # 可选环境变量：APP_IDENTITY、INSTALLER_IDENTITY（有多张证书时指定）、NOTARY_PROFILE（默认 msime-notary）、BUILD_DIR。
-# 产物：$BUILD_DIR/MetasequoiaIME_macOS_v<版本>.pkg 和同名 .sha256。
+# 产物：$BUILD_DIR/MetasequoiaIME_macOS_v<版本>.pkg、.zip 和各自的 .sha256。
 set -eu
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
@@ -64,6 +64,7 @@ if [ "$skip_tests" = 0 ]; then
         ctest --test-dir "$BUILD_DIR" -j 6 --output-on-failure
 fi
 scripts/verify-macos.sh
+scripts/test-install-zip.sh
 
 stage="$(mktemp -d "$BUILD_DIR/package-XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
@@ -142,9 +143,25 @@ if [ "$local_build" = 0 ]; then
     xcrun stapler staple "$stage/$name"
     xcrun stapler validate "$stage/$name"
     spctl --assess --type install --verbose=2 "$stage/$name"
+    # The ticket also covers the app inside, which the ZIP ships on its own.
+    xcrun stapler staple "$app"
 fi
-(cd "$stage" && shasum -a 256 "$name" > "$name.sha256")
-mv "$stage/$name" "$stage/$name.sha256" "$BUILD_DIR/"
-echo "安装包：$BUILD_DIR/$name"
-cat "$BUILD_DIR/$name.sha256"
+
+# The ZIP holds the same signed app plus scripts, for installing from a terminal or through an AI agent.
+folder="${name%.pkg}"
+zip="$folder.zip"
+mkdir "$stage/$folder"
+ditto "$app" "$stage/$folder/msime-macos.app"
+cp "$stage/scripts/msime-input-source" macos/installer/zip/install.sh macos/installer/zip/uninstall.sh \
+    macos/installer/zip/INSTALL.md LICENSE "$stage/$folder/"
+ditto -c -k --norsrc --noextattr --noqtn --keepParent "$stage/$folder" "$stage/$zip"
+ditto -x -k "$stage/$zip" "$stage/unzipped"
+codesign --verify --deep --strict "$stage/unzipped/$folder/msime-macos.app"
+
+for file in "$name" "$zip"; do
+    (cd "$stage" && shasum -a 256 "$file" > "$file.sha256")
+    mv "$stage/$file" "$stage/$file.sha256" "$BUILD_DIR/"
+    echo "安装包：$BUILD_DIR/$file"
+    cat "$BUILD_DIR/$file.sha256"
+done
 [ "$local_build" = 0 ] || echo "这是本机试装包，没有 Developer ID 签名和公证，请不要发给用户。"

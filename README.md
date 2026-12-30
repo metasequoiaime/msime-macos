@@ -4,6 +4,29 @@
 
 输入法使用 InputMethodKit 接入 macOS。输入引擎、会话和界面控件使用 C++，`msimeui` 通过 Quartz、CoreText 和 ImageIO 自绘。主应用包含设置程序，两者通过本机消息通道通信。
 
+## 安装
+
+需要 Apple 芯片的 Mac 和 macOS 13 或更新版本，不需要管理员密码。在 [Releases](https://github.com/metasequoiaime/msime-macos/releases) 选择一种下载：
+
+| 文件 | 适合 | 安装方式 |
+|---|---|---|
+| `.pkg` | 大多数人 | 双击，按提示安装 |
+| `.zip`（v0.1.1 之后的版本提供） | 使用 AI agent 或终端的人 | 运行里面的 `install.sh` |
+
+**为什么会被 macOS 拦下**：文件名带 `-local` 的版本没有 Developer ID 签名，也没有经过 Apple 公证。双击 `.pkg` 出现无法验证的提示时，关闭提示，打开「系统设置 → 隐私与安全性」，在页面下方找到这个安装包，点「仍要打开」。部分电脑上系统仍可能拒绝加载输入法。
+
+### 让 AI agent 帮你安装
+
+把下面这段话发给能在你的 Mac 上运行命令的 agent（如 Claude Code）：
+
+```text
+请按照 https://github.com/metasequoiaime/msime-macos/blob/main/macos/installer/zip/INSTALL.md 的说明，帮我安装水杉输入法。安装前先告诉我会做哪些改动。
+```
+
+也可以自己动手：核对 SHA-256 并解压后，在解压出来的文件夹里运行 `sh install.sh`。脚本会校验应用的签名，安装到 `~/Library/Input Methods`，再注册并启用输入法，升级时保留设置和词库。它复制应用时会去掉系统的下载隔离标记，因此不会出现上面的拦截提示；请只安装从本项目 Releases 下载并核对过的文件。
+
+重新登录，以及允许麦克风等权限，需要你自己操作。卸载时先切换到其他输入法，再运行 `sh uninstall.sh`。完整步骤和常见问题见 [安装说明](macos/installer/zip/INSTALL.md)。
+
 ## 构建和验证
 
 需要 macOS、Xcode 命令行工具、CMake 3.25 或更新版本、Ninja、Boost 头文件和 Python 3。首次构建需要联网获取固定版本的 Zstandard。离线包还会下载并校验发布词库和注音源数据。建议在已登录的图形桌面运行截图验证。
@@ -29,14 +52,14 @@ scripts/test-apps.py                      # 文本编辑、浏览器、VS Code�
 scripts/test-apps.py --apps chrome --cases SP
 ```
 
-## 打包安装包（.pkg）
+## 打包安装包（.pkg 和 .zip）
 
 ```sh
 scripts/package-pkg.sh 1.0.0            # 正式包：签名并公证，可以发给用户
 scripts/package-pkg.sh 1.0.0 --local    # 本机试装包，不能发给用户
 ```
 
-脚本依次完成构建、单元测试、应用包检查、签名、打包和公证，产物是 `build-release/MetasequoiaIME_macOS_v<版本>.pkg` 和 `.sha256`。安装包装到当前用户的 `~/Library/Input Methods`，不需要管理员密码，升级时保留设置和词库。
+脚本依次完成构建、单元测试、应用包检查、签名、打包和公证，产物是 `build-release/MetasequoiaIME_macOS_v<版本>.pkg`、`.zip` 和各自的 `.sha256`。两种包里是同一个已签名的应用，`.zip` 另带 `macos/installer/zip/` 里的安装脚本和说明，`scripts/test-install-zip.sh` 在临时目录里测试这些脚本。安装包装到当前用户的 `~/Library/Input Methods`，不需要管理员密码，升级时保留设置和词库。
 
 正式包需要加入 Apple Developer Program，每台打包的 Mac 准备一次：
 
