@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -34,6 +35,9 @@ MixedCandidates::Request g_latest_request;
 std::string g_english_db_path;
 std::string g_others_db_path;
 MixedCandidates::ApplyCallback g_apply_callback;
+// QueryEnglish 用的连接。后台线程那个连接可能正在查，不能共用。
+std::mutex g_sync_english_mutex;
+std::unique_ptr<EnglishDictionary> g_sync_english;
 
 // 英文词库只收小写字母；带大写的输入转小写去查，夹着别的字符就不查。
 std::string EnglishPrefix(const std::string &input)
@@ -50,6 +54,15 @@ std::string EnglishPrefix(const std::string &input)
             return {};
     }
     return prefix;
+}
+
+std::vector<WordItem> EnglishRows(EnglishDictionary &dictionary, const MixedCandidates::Request &request)
+{
+    const std::string prefix = EnglishPrefix(request.input);
+    if (!request.english || prefix.size() < (std::max)(std::size_t{1}, request.english_min_prefix))
+        return {};
+    return request.english_first_page_count > 1 ? dictionary.query_mixed_prefix(prefix)
+                                                : dictionary.query_prefix(prefix, kEnglishCandidateLimit);
 }
 
 bool IsStale(uint64_t generation)
@@ -96,11 +109,7 @@ void WorkerLoop()
         }
         if (request.english)
         {
-            const std::string prefix = EnglishPrefix(request.input);
-            if (prefix.size() >= (std::max)(std::size_t{1}, request.english_min_prefix))
-                result.english = request.english_first_page_count > 1
-                                     ? english_dictionary.query_mixed_prefix(prefix)
-                                     : english_dictionary.query_prefix(prefix, kEnglishCandidateLimit);
+            result.english = EnglishRows(english_dictionary, request);
             if (IsStale(observed_generation))
                 continue;
         }
@@ -155,6 +164,10 @@ void Start(const std::string &english_db_path, const std::string &others_db_path
     g_english_db_path = english_db_path;
     g_others_db_path = others_db_path;
     g_apply_callback = std::move(apply_callback);
+    {
+        std::lock_guard lock(g_sync_english_mutex);
+        g_sync_english = std::make_unique<EnglishDictionary>(g_english_db_path, false);
+    }
     g_running = true;
     g_worker = std::thread(WorkerLoop);
 }
@@ -168,6 +181,8 @@ void Stop()
     if (g_worker.joinable())
         g_worker.join();
     g_apply_callback = {};
+    std::lock_guard lock(g_sync_english_mutex);
+    g_sync_english.reset();
 }
 
 void OnInputChanged(Request request)
@@ -189,5 +204,11 @@ bool IsCurrent(const std::string &input, uint64_t generation)
 {
     std::lock_guard lock(g_mutex);
     return g_running && g_generation.load() == generation && g_latest_request.input == input;
+}
+
+std::vector<WordItem> QueryEnglish(const Request &request)
+{
+    std::lock_guard lock(g_sync_english_mutex);
+    return g_sync_english ? EnglishRows(*g_sync_english, request) : std::vector<WordItem>{};
 }
 } // namespace MixedCandidates

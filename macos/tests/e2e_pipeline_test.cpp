@@ -629,6 +629,35 @@ int RunPipeline(bool checkReload)
         CHECK(!client.commits.empty() && client.commits.back() == L"你好！");
         std::printf("punctuation commit: %s\n", client.commits.empty() ? "" : U8(client.commits.back()).c_str());
 
+        // 5a. 混输英文和中文在同一帧出现：按键后的第一页就有它，不等混输线程。
+        {
+            CHECK(SetConfiguredMixedCandidatesEnabled(true));
+            const bool english = GetConfiguredEnglishCandidatesEnabled();
+            const int minChars = GetConfiguredEnglishMixedInputMinChars();
+            CHECK(SetConfiguredEnglishCandidatesEnabled(true));
+            CHECK(SetConfiguredEnglishMixedInputMinChars(2));
+            for (const std::string word : {"ok", "git", "web"})
+            {
+                Type(service, word.substr(0, word.size() - 1));
+                Settle(service);
+                Pump(0.1); // 上一键的混输结果先落定。
+                const auto before = Global::LoadCandidatePageSnapshot()->generation;
+                Type(service, word.substr(word.size() - 1));
+                Global::CandidatePageSnapshotPtr first;
+                CHECK(PumpUntil([&] {
+                    first = Global::LoadCandidatePageSnapshot();
+                    return first->generation > before;
+                }));
+                CHECK(std::any_of(first->page_words.begin(), first->page_words.end(), [&](const std::wstring &shown) {
+                    return U8(shown) == word;
+                }));
+                Press(service, VK_ESCAPE, 0x1B);
+                Settle(service);
+            }
+            CHECK(SetConfiguredEnglishMixedInputMinChars(minChars));
+            CHECK(SetConfiguredEnglishCandidatesEnabled(english));
+        }
+
         // 5b. 符号混输与 S 模式（others.db 的 symbol_code）
         {
             CHECK(SetConfiguredMixedCandidatesEnabled(true));
@@ -1029,10 +1058,14 @@ int RunPipeline(bool checkReload)
             Type(service, "nihao");
             Settle(service);
             {
+                // 按键处理完时，最后一个字母的候选页可能还没发布。
+                CHECK(PumpUntil([] {
+                    const auto shown = Global::LoadCandidatePageSnapshot();
+                    return !shown->page_words.empty() && shown->page_words.front() == L"你好";
+                }));
                 const auto page = Global::LoadCandidatePageSnapshot();
                 std::printf("reverse temporary: %s -> %s\n", U8(service.KeystrokeBuffer()).c_str(),
                             page->page_words.empty() ? "" : U8(page->page_words.front()).c_str());
-                CHECK(!page->page_words.empty() && page->page_words.front() == L"你好");
             }
             cancel();
 

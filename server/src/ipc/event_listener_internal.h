@@ -234,6 +234,8 @@ std::string EnglishRankingContextKey();
 std::string EnglishInputKey();
 int EnglishSlotMaximum();
 FanyImeIpc::EnglishPlacement CurrentEnglishPlacement(const std::vector<WordItem> &items);
+// 用 english 换掉列表里的英文混输行，返回有没有英文合进来。随后须做 NormalizeMixedCandidateOrder。
+bool MergeMixedEnglish(std::vector<WordItem> &items, std::vector<WordItem> english);
 // 只判断 ExpandCandidatesKeepingPagePosition 还有没有可能展开出新候选，不改任何状态。
 bool CanExpandCandidatesKeepingPagePosition();
 bool ExpandCandidatesKeepingPagePosition();

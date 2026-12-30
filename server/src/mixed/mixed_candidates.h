@@ -53,4 +53,6 @@ void Stop();
 void OnInputChanged(Request request);
 void Clear();
 bool IsCurrent(const std::string &input, uint64_t generation);
+// 同步查 request 的英文，结果与后台查完交回来的相同。组页时用它让英文和中文在同一帧出现，常见输入不到 1 毫秒。
+std::vector<WordItem> QueryEnglish(const Request &request);
 } // namespace MixedCandidates

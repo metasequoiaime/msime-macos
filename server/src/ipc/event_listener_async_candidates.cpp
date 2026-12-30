@@ -491,6 +491,22 @@ void InsertFirstAndAppendRest(std::vector<WordItem> &items, std::vector<WordItem
 }
 } // namespace
 
+// 用 english 换掉列表里的英文混输行。组页时与混输线程交回结果时都走这里，两次排出来的列表才一致。
+// 返回有没有英文合进来；调用方随后做 NormalizeMixedCandidateOrder。
+bool MergeMixedEnglish(std::vector<WordItem> &items, std::vector<WordItem> english)
+{
+    english = ReplaceSourceAndDeduplicate(items, CandidateSource::EnglishDictionary, std::move(english));
+    if (english.empty())
+        return false;
+    user_dictionary::apply_fixed_positions(user_dictionary::default_user_db_path(), EnglishRankingContextKey(), english,
+                                           false);
+    FanyImeIpc::MergeEnglishIntoMixedList(
+        items, std::move(english),
+        [](std::vector<WordItem> &collapsed) { ApplyCandidateFixedPositions(collapsed, false); },
+        [](std::vector<WordItem> expanded) { return WithTraditionalVariants(std::move(expanded)); });
+    return true;
+}
+
 // 混输线程（MixedCandidates）查完一次输入后，把英文、emoji、颜文字、符号、日期时间一并合进当前候选，
 // 只刷新一次候选窗。各来源的开关在这里再核一遍：请求发出后用户可能刚在设置页关掉了它。
 void ApplyMixedCandidates(MixedCandidates::Result result, const std::string &input, uint64_t generation)
@@ -526,20 +542,8 @@ void ApplyMixedCandidates(MixedCandidates::Result result, const std::string &inp
 
     if (GetConfiguredEnglishCandidatesEnabled())
     {
-        auto english =
-            ReplaceSourceAndDeduplicate(items, CandidateSource::EnglishDictionary, std::move(result.english));
-        if (!english.empty())
-        {
+        if (MergeMixedEnglish(items, std::move(result.english)))
             changed = true;
-            user_dictionary::apply_fixed_positions(user_dictionary::default_user_db_path(), EnglishRankingContextKey(),
-                                                   english, false);
-            FanyImeIpc::MergeEnglishIntoMixedList(
-                items, std::move(english),
-                [](std::vector<WordItem> &collapsed) { ApplyCandidateFixedPositions(collapsed, false); },
-                [](std::vector<WordItem> expanded) {
-                    return WithTraditionalVariants(std::move(expanded));
-                });
-        }
     }
 
     if (GetConfiguredEmojiMixedInputEnabled())

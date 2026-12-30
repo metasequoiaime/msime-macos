@@ -847,14 +847,20 @@ FanyImeIpc::OriginalInputState CurrentOriginalInputState()
 
 namespace
 {
-std::vector<WordItem> PreservedMixedEnglishForInput(const std::vector<WordItem> &current, const std::string &input)
+// 这次输入要混进来的英文，与稍后混输线程交回来的相同。
+std::vector<WordItem> MixedEnglishForInput(const std::string &input)
 {
     if (input.empty() || !GetConfiguredMixedCandidatesEnabled() || !GetConfiguredEnglishCandidatesEnabled())
         return {};
     const SchemeType scheme = g_inputSession->current_scheme_type();
     if (scheme != SchemeType::Quanpin && scheme != SchemeType::Shuangpin)
         return {};
-    return FanyImeIpc::PreservedMixedEnglish(current, input);
+    MixedCandidates::Request request;
+    request.input = input;
+    request.english = true;
+    request.english_min_prefix = static_cast<size_t>(GetConfiguredEnglishMixedInputMinChars());
+    request.english_first_page_count = static_cast<size_t>(GetConfiguredEnglishMixedInputFirstPageCount());
+    return MixedCandidates::QueryEnglish(request);
 }
 
 // 与 PrepareCandidateList 发混输请求时同一套条件：开关关了、光标截断了整串时，这些行本来就不会再查回来。
@@ -894,10 +900,10 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     double fixedPosMs = 0;
 
     auto &ui = Global::candidate_ui;
-    // 界面独有的混输行（英文、emoji、符号等）引擎重查不出来，同一输入重建时带过去，免得先消失一帧。
-    std::vector<WordItem> preserved_english;
+    // 英文同步查，和中文在同一帧出现：等混输线程交回来再合，整句猜测会先露面再被藏掉，上一键的长英文也会多留
+    // 一帧，横排时都可能让候选窗闪出第二行。emoji、符号等仍由混输线程查，同一输入重建时带过去，免得先消失一帧。
+    std::vector<WordItem> mixed_english;
     std::vector<WordItem> preserved_mixed_rows;
-    bool preserve_mixed_rows = false;
     // 译文页、日期页的行不属于普通候选，退出子页后的重建不带。
     const bool rebuilding_sub_page = IsCandidateSubPageActive();
     // 界面线程随时可能改字形：展开、记下与组页显示（CandidateOutputText 读记下的值）都用这一次读到的字形。
@@ -987,13 +993,13 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     else
     {
         items = g_inputSession->get_candidates();
-        if (!rebuilding_sub_page && !GlobalIme::composition.creating_word.active)
+        if (!GlobalIme::composition.creating_word.active)
         {
-            preserved_english = PreservedMixedEnglishForInput(ui.items, EnglishInputKey());
-            // 停手后的整句重查是同一输入的重建：只带英文的话，emoji、符号（du → °）等会先从屏上消失，
+            mixed_english = MixedEnglishForInput(current_input);
+            // 停手后的整句重查是同一输入的重建：不带的话，emoji、符号（du → °）等会先从屏上消失，
             // 混输线程虽会再回一次包补回来，但首屏会先缺一帧、再跳回来。
-            preserved_mixed_rows = PreservedMixedRowsForInput(ui.items, current_input);
-            preserve_mixed_rows = !preserved_english.empty() || !preserved_mixed_rows.empty();
+            if (!rebuilding_sub_page)
+                preserved_mixed_rows = PreservedMixedRowsForInput(ui.items, current_input);
         }
         queryMs = segment.Split();
         ApplyCandidateFixedPositions(items, g_inputSession->get_pinyin_sequence().size() == 1);
@@ -1047,35 +1053,28 @@ void PrepareCandidateList(uint64_t client_id, uint64_t activation_epoch)
     ui.set_items(std::move(items));
     ui.page_input = current_input;
     ui.page_prefix_end = g_inputSession->prefix_end();
-    if (preserve_mixed_rows)
+    if (!mixed_english.empty() || !preserved_mixed_rows.empty())
     {
         auto &rebuilt = ui.items;
-        const auto take_unique = [&](std::vector<WordItem> &from, std::vector<WordItem> &to) {
-            for (WordItem &item : from)
-            {
-                const auto same_word = [&](const WordItem &existing) { return existing.word == item.word; };
-                if (std::none_of(rebuilt.begin(), rebuilt.end(), same_word) &&
-                    std::none_of(to.begin(), to.end(), same_word))
-                    to.push_back(std::move(item));
-            }
-        };
-        std::vector<WordItem> english_additions;
+        const bool english_added = MergeMixedEnglish(rebuilt, std::move(mixed_english));
         std::vector<WordItem> other_additions;
-        take_unique(preserved_english, english_additions);
-        take_unique(preserved_mixed_rows, other_additions);
-        if (!english_additions.empty() || !other_additions.empty())
+        for (WordItem &item : preserved_mixed_rows)
         {
-            const size_t insert_at = (std::min)(static_cast<size_t>(1), rebuilt.size());
-            rebuilt.insert(rebuilt.begin() + static_cast<std::ptrdiff_t>(insert_at),
-                           std::make_move_iterator(english_additions.begin()),
-                           std::make_move_iterator(english_additions.end()));
+            const auto same_word = [&](const WordItem &existing) { return existing.word == item.word; };
+            if (std::none_of(rebuilt.begin(), rebuilt.end(), same_word) &&
+                std::none_of(other_additions.begin(), other_additions.end(), same_word))
+                other_additions.push_back(std::move(item));
+        }
+        if (english_added || !other_additions.empty())
+        {
+            const size_t other_count = other_additions.size();
             // 其余来源的位置全由归一化按来源摆，追加的先后只决定同来源内的顺序，与原列表一致。
             rebuilt.insert(rebuilt.end(), std::make_move_iterator(other_additions.begin()),
                            std::make_move_iterator(other_additions.end()));
             FanyImeIpc::NormalizeMixedCandidateOrder(rebuilt, 1, CurrentEnglishPlacement(rebuilt));
             ui.item_total_count = static_cast<int>(rebuilt.size());
-            CAND_DIAG_LOGF(L"mixed rows preserved english={} other={} input_units={}", english_additions.size(),
-                           other_additions.size(), current_input.size());
+            CAND_DIAG_LOGF(L"mixed rows merged english={} other={} input_units={}", english_added, other_count,
+                           current_input.size());
         }
     }
     RefreshCandidatePageUi(false);

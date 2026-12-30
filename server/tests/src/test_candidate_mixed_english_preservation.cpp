@@ -32,41 +32,6 @@ std::vector<std::string> Words(const std::vector<WordItem> &items)
 }
 } // namespace
 
-TEST_CASE(mixed_english_preservation_keeps_exact_and_prefix_rows)
-{
-    const std::vector<WordItem> current{
-        EnglishWord("photon"),
-        EnglishWord("photons"),
-        EnglishWord("photo"),
-        ChineseWord("跑通"),
-    };
-
-    const std::vector<std::string> exact{"photon", "photons"};
-    const std::vector<std::string> prefix{"photon", "photons", "photo"};
-    const std::vector<std::string> none;
-    REQUIRE(Words(FanyImeIpc::PreservedMixedEnglish(current, "photon")) == exact);
-    REQUIRE(Words(FanyImeIpc::PreservedMixedEnglish(current, "pho")) == prefix);
-    REQUIRE(FanyImeIpc::PreservedMixedEnglish(current, "photonz").empty());
-    REQUIRE(FanyImeIpc::PreservedMixedEnglish(current, "").empty());
-}
-
-TEST_CASE(mixed_english_preservation_matches_lowercase_key_not_display)
-{
-    // 英文库的行：pinyin 是小写查询键，word 是显示形式。
-    WordItem uefi = EnglishWord("UEFI");
-    uefi.pinyin = "uefi";
-    WordItem python = EnglishWord("Python");
-    python.pinyin = "python";
-    const std::vector<WordItem> current{ChineseWord("额"), uefi, python};
-
-    const std::vector<std::string> ue{"UEFI"};
-    REQUIRE(Words(FanyImeIpc::PreservedMixedEnglish(current, "ue")) == ue);
-    REQUIRE(Words(FanyImeIpc::PreservedMixedEnglish(current, "uefi")) == ue);
-    const std::vector<std::string> py{"Python"};
-    REQUIRE(Words(FanyImeIpc::PreservedMixedEnglish(current, "py")) == py);
-    REQUIRE(FanyImeIpc::PreservedMixedEnglish(current, "uefix").empty());
-}
-
 TEST_CASE(mixed_rows_preservation_keeps_rows_merged_for_same_input)
 {
     WordItem degree = ChineseWord("°");
@@ -86,17 +51,10 @@ TEST_CASE(mixed_rows_preservation_keeps_rows_merged_for_same_input)
     REQUIRE(FanyImeIpc::PreservedMixedRows(current, "", "", keep_all).empty());
 }
 
-TEST_CASE(mixed_rows_and_english_preservation_carry_no_hung_items_of_the_rows_they_keep)
+TEST_CASE(mixed_rows_preservation_carries_no_hung_items_of_the_rows_it_keeps)
 {
     WordItem hung_yu = ChineseWord("馀");
     hung_yu.pinyin = "yu";
-    WordItem yummy = EnglishWord("yummy");
-    yummy.attached_items.push_back(hung_yu);
-    const std::vector<WordItem> english_current{ChineseWord("于"), yummy};
-    const auto english = FanyImeIpc::PreservedMixedEnglish(english_current, "yum");
-    REQUIRE_EQ(Words(english), (std::vector<std::string>{"yummy"}));
-    REQUIRE(english[0].attached_items.empty());
-
     WordItem emoji = ChineseWord("🙂");
     emoji.source = CandidateSource::Emoji;
     emoji.attached_items.push_back(hung_yu);
