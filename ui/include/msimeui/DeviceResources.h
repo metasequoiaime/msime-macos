@@ -36,6 +36,9 @@ struct BackdropMaterial
         // The desktop wallpaper, blurred, regardless of the windows in between (Mica). Needs
         // Windows 11; elsewhere the windows behind are used.
         Wallpaper,
+        // Liquid Glass (NSGlassEffectView, macOS 26). The system draws the refraction and the
+        // edge highlight; only the tint and its opacity apply. Elsewhere acrylic is used.
+        LiquidGlass,
     };
     Source source = Source::WindowsBehind;
     // Only the RGB channels are used; the two opacities say how much of it shows.

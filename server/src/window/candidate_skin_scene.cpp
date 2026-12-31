@@ -1,5 +1,6 @@
 #include "window/candidate_skin_scene.h"
 
+#include "window/skin_backdrop.h"
 #include "window/candidate_skin_layers.h"
 #include "window/candidate_skin_overlay.h"
 
@@ -600,8 +601,7 @@ CandidateSkinScene::Result CandidateSkinScene::Apply(const Settings &settings)
         const bool mica = package->backdrop == "mica";
         const CandidateSkinCatalog::CandidateColors &themeColors = candLight ? package->light : package->dark;
         msimeui::BackdropMaterial &material = result.backdropMaterial;
-        material.source =
-            mica ? msimeui::BackdropMaterial::Source::Wallpaper : msimeui::BackdropMaterial::Source::WindowsBehind;
+        material.source = BackdropSourceOf(package->backdrop);
         material.tint = tokens.surface;
         material.tintOpacity = static_cast<float>(themeColors.backdropOpacity.value_or(tokens.surface.a));
         material.luminosityOpacity = static_cast<float>(themeColors.backdropLuminosity.value_or(mica ? 1.0 : 0.85));

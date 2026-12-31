@@ -270,8 +270,8 @@ struct Package
     std::optional<double> itemCornerRadiusDip;
     // 候选框卡片阴影：none / soft / strong；为空表示沿用基础皮肤。不影响右键菜单的阴影。
     std::string shadow;
-    // 候选框卡片背后的系统材质：none / acrylic（模糊后面的窗口）/ mica（模糊桌面壁纸，Win11；不支持时按 acrylic）；
-    // 为空等同 none。色调取 surface，参数见 CandidateColors::backdropOpacity。系统关闭透明效果时退回不透明底色。
+    // 候选框卡片背后的系统材质：none / acrylic（模糊后面的窗口）/ mica（模糊桌面壁纸，Win11；不支持时按 acrylic）/
+    // liquid_glass（系统液态玻璃，macOS 26；不支持时按 acrylic）；为空等同 none。色调取 surface，参数见 CandidateColors::backdropOpacity。系统关闭透明效果时退回不透明底色。
     std::string backdrop;
     // 候选字体族，排在用户配置的字体之前，用户字体作为回退；为空表示不改。
     std::string fontFamily;

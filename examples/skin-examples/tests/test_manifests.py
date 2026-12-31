@@ -188,7 +188,7 @@ class ManifestTests(unittest.TestCase):
                 if "shadow" in window:
                     self.assertIn(window["shadow"], ("none", "soft", "strong"))
                 if "backdrop" in window:
-                    self.assertIn(window["backdrop"], ("none", "acrylic", "mica"))
+                    self.assertIn(window["backdrop"], ("none", "acrylic", "mica", "liquid_glass"))
                 if "page_arrows" in window:
                     self.assertIsInstance(window["page_arrows"], bool, "page_arrows")
                 if "fit_content" in window:

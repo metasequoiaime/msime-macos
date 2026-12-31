@@ -268,7 +268,7 @@ int main(int argc, char **argv)
             return 1;
         BenchPipeline(rounds, argc > 2 ? std::atof(argv[2]) : 60);
         const std::string original = GetConfiguredCandidateSkin();
-        for (const char *skin : {"fluent", "anime-demo", "bigfish", "sogou", "acrylic", "wechat_glass"})
+        for (const char *skin : {"fluent", "anime-demo", "bigfish", "sogou", "acrylic", "liquid-glass", "wechat_glass"})
             BenchRender(skin, 20 * rounds);
         SetConfiguredCandidateSkin(original);
         StopImeService();

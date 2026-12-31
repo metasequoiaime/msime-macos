@@ -1489,9 +1489,9 @@ std::optional<Package> Load(const std::filesystem::path &skinsRoot, const std::s
                 return std::nullopt;
             }
         }
-        if (!ReadEnum(*window, "backdrop", {"none", "acrylic", "mica"}, package.backdrop))
+        if (!ReadEnum(*window, "backdrop", {"none", "acrylic", "mica", "liquid_glass"}, package.backdrop))
         {
-            SetError(error, "candidate_window.backdrop 只能是 none、acrylic 或 mica");
+            SetError(error, "candidate_window.backdrop 只能是 none、acrylic、mica 或 liquid_glass");
             return std::nullopt;
         }
         if (!ReadFontFamily(*window, "font_family", package.fontFamily))

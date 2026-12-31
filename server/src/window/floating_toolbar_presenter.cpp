@@ -16,6 +16,7 @@
 #include "window/floating_toolbar_image_layout.h"
 #include "window/floating_toolbar_metrics.h"
 #include "window/floating_toolbar_skin.h"
+#include "window/skin_backdrop.h"
 
 #include "msimeui/Controls.h"
 #include "msimeui/DeviceResources.h"
@@ -909,8 +910,7 @@ void FloatingToolbarPresenter::ApplyTheme()
         const CandidateSkinCatalog::ToolbarColors &toolbarColors = light ? package->toolbarLight : package->toolbarDark;
         const CandidateSkinCatalog::CandidateColors &candidateColors = light ? package->light : package->dark;
         msimeui::BackdropMaterial material;
-        material.source = mica ? msimeui::BackdropMaterial::Source::Wallpaper
-                               : msimeui::BackdropMaterial::Source::WindowsBehind;
+        material.source = BackdropSourceOf(package->backdrop);
         material.tint = skin.fill;
         material.tintOpacity = static_cast<float>(
             toolbarColors.backdropOpacity.value_or(candidateColors.backdropOpacity.value_or(skin.fill.a)));

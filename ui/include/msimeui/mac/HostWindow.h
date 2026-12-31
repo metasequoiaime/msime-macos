@@ -63,7 +63,15 @@ void SetHostAlpha(HWND hwnd, float alpha);
 
 // 毛玻璃背景（DeviceResources::SetBackdrop 用）：内容视图下面的 NSVisualEffectView，填充客户区坐标里的
 // 圆角矩形 rect（point）。width/height 为 0 或 opacity 为 0 时隐藏。dark 选择深色材质。
-void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, float radius, bool dark, float opacity);
+// 给了 glassTint 时改用系统的液态玻璃（NSGlassEffectView），a 是染色的不透明度；低于 macOS 26 仍画毛玻璃。
+struct HostGlassTint
+{
+    float r, g, b, a;
+};
+void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, float radius, bool dark, float opacity,
+                     const HostGlassTint *glassTint = nullptr);
+// 系统有没有液态玻璃（macOS 26 起，且编译时的 SDK 也带这个接口）。
+bool LiquidGlassAvailable();
 
 // 窗口所在屏幕的 backing scale（物理像素 / point）。
 double HostBackingScale(HWND hwnd);

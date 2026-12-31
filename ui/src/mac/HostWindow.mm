@@ -23,6 +23,10 @@
 #include <set>
 #include <unordered_map>
 
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+#define MSIME_HAS_GLASS_SDK 1
+#endif
+
 using msimeui::mac::Range16;
 using msimeui::mac::TextInputTarget;
 
@@ -40,6 +44,7 @@ struct HostWindowImpl
     MsimeHostView *view = nil;
     NSView *container = nil;
     NSVisualEffectView *backdrop = nil;
+    NSView *glass = nil; // NSGlassEffectView（macOS 26）
     WNDPROC proc = nullptr;
     LONG_PTR userData = 0;
     DWORD style = 0;
@@ -492,6 +497,19 @@ void SyncShadowWindow(HostWindowImpl *impl)
 }
 @end
 
+// AppKit 未公开的方法：窗口按不按「激活」外观画。
+@interface NSWindow (MsimeActiveAppearance)
+- (BOOL)_hasActiveAppearance;
+@end
+
+#ifdef MSIME_HAS_GLASS_SDK
+// 未公开：玻璃的明暗跟不跟背后的画面走。默认（2）时小块玻璃在深色画面上会自己变暗，而文字颜色由皮肤定死，
+// 黑字就看不清了；1 固定用 appearance 的明暗。调用前先查有没有这个方法。
+@interface NSGlassEffectView (MsimeAdaptiveAppearance)
+- (void)set_adaptiveAppearance:(NSInteger)value;
+@end
+#endif
+
 @interface MsimeHostPanel : NSPanel
 @property(nonatomic, assign) HostWindowImpl *host;
 @end
@@ -504,6 +522,15 @@ void SyncShadowWindow(HostWindowImpl *impl)
 - (BOOL)canBecomeMainWindow
 {
     return NO;
+}
+// 候选窗、工具栏从不成为 key window，系统会把其中的液态玻璃画成未激活的样子：没有折射和边缘高光，
+// 染色也不生效。窗口里有玻璃时一律按激活外观画，
+// 不看玻璃此刻是否隐藏：来回变的话，玻璃再显示时状态跟不上。系统以后不再问这个方法时，只是退回未激活的样子。
+- (BOOL)_hasActiveAppearance
+{
+    if (self.host && self.host->glass)
+        return YES;
+    return [NSPanel instancesRespondToSelector:_cmd] ? [super _hasActiveAppearance] : self.isKeyWindow;
 }
 @end
 
@@ -1448,17 +1475,78 @@ void SetHostAlpha(HWND hwnd, float alpha)
     }
 }
 
-void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, float radius, bool dark, float opacity)
+bool LiquidGlassAvailable()
+{
+#ifdef MSIME_HAS_GLASS_SDK
+    if (@available(macOS 26.0, *))
+        return true;
+#endif
+    return false;
+}
+
+void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, float radius, bool dark, float opacity,
+                     const HostGlassTint *glassTint)
 {
     HostWindowImpl *impl = Impl(hwnd);
     if (!impl)
         return;
     opacity = std::clamp(opacity, 0.0f, 1.0f);
-    if (width <= 0.0f || height <= 0.0f || opacity <= 0.0f)
-    {
+    const bool visible = width > 0.0f && height > 0.0f && opacity > 0.0f;
+    const bool useGlass = glassTint && LiquidGlassAvailable();
+    // 换皮肤会在两种材质之间切换，没用上的那一层藏起来。
+    if (!visible || useGlass)
         impl->backdrop.hidden = YES;
+    if (!visible || !useGlass)
+        impl->glass.hidden = YES;
+    if (!visible)
+        return;
+    const CGFloat containerHeight = impl->container.bounds.size.height;
+    const NSRect frame = NSMakeRect(x, containerHeight - y - height, width, height);
+    NSAppearance *appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+#ifdef MSIME_HAS_GLASS_SDK
+    if (useGlass)
+    {
+        if (@available(macOS 26.0, *))
+        {
+            NSGlassEffectView *glass = (NSGlassEffectView *)impl->glass;
+            // 切换深浅主题时重建，免得留着旧的明暗。
+            if (glass && ![glass.appearance.name isEqualToString:appearance.name])
+            {
+                [glass removeFromSuperview];
+                glass = nil;
+            }
+            const bool created = !glass;
+            if (created)
+            {
+                glass = [[NSGlassEffectView alloc] initWithFrame:frame];
+                glass.style = NSGlassEffectViewStyleRegular;
+                glass.appearance = appearance;
+                if ([glass respondsToSelector:@selector(set_adaptiveAppearance:)])
+                    [glass set_adaptiveAppearance:1];
+                impl->glass = glass;
+            }
+            // 每一帧都会走到这里，值没变就不碰，免得玻璃重新生成。
+            NSColor *tint = glassTint->a > 0.0f ? [NSColor colorWithSRGBRed:glassTint->r
+                                                                      green:glassTint->g
+                                                                       blue:glassTint->b
+                                                                      alpha:glassTint->a]
+                                                : nil;
+            if (tint != glass.tintColor && ![tint isEqual:glass.tintColor])
+                glass.tintColor = tint;
+            // 圆角交给玻璃自己画：裁图层会切掉边缘的高光。
+            if (glass.cornerRadius != radius)
+                glass.cornerRadius = radius;
+            if (!NSEqualRects(glass.frame, frame))
+                glass.frame = frame;
+            glass.alphaValue = opacity;
+            glass.hidden = NO;
+            // 最后才放进窗口：这时会问 _hasActiveAppearance，impl->glass 要已经在了。
+            if (created)
+                [impl->container addSubview:glass positioned:NSWindowBelow relativeTo:impl->view];
+        }
         return;
     }
+#endif
     if (!impl->backdrop)
     {
         NSVisualEffectView *backdrop = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
@@ -1470,10 +1558,8 @@ void SetHostBackdrop(HWND hwnd, float x, float y, float width, float height, flo
     }
     NSVisualEffectView *backdrop = impl->backdrop;
     backdrop.material = dark ? NSVisualEffectMaterialHUDWindow : NSVisualEffectMaterialPopover;
-    backdrop.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    backdrop.appearance = appearance;
     backdrop.alphaValue = opacity;
-    const CGFloat containerHeight = impl->container.bounds.size.height;
-    const NSRect frame = NSMakeRect(x, containerHeight - y - height, width, height);
     if (!NSEqualRects(backdrop.frame, frame))
         backdrop.frame = frame;
     backdrop.layer.cornerRadius = radius;

@@ -1,0 +1,85 @@
+# 液态玻璃：候选卡片和悬浮工具栏背后是 macOS 26 的系统液态玻璃，折射与边缘高光都由系统画。
+# 低于 macOS 26 时按亚克力画（模糊后面的窗口）；系统打开「降低透明度」时 surface 按不透明画。
+#
+#   - surface：玻璃染色的颜色，只取 RGB，也决定用浅色还是深色玻璃。
+#   - backdrop_opacity：染色的不透明度，0–1。越高文字越清楚，越低越通透；0 是不染色的玻璃。
+# 液态玻璃没有亮度层，backdrop_luminosity 不起作用。边缘由玻璃自己勾，不再画描边。
+
+schema_version = 1
+id = "liquid-glass"
+name = "液态玻璃"
+version = "0.1.0"
+author = "Metasequoia IME contributors"
+description = "候选卡片和悬浮工具栏使用 macOS 26 的系统液态玻璃，配苹果风格的蓝色圆角高亮。更早的系统显示为亚克力。"
+base = "fluent"
+
+[supports]
+layouts = ["horizontal", "vertical"]
+themes = ["dark", "light"]
+
+[candidate_window]
+corner_radius_dip = 14
+border_width_dip = 0
+item_corner_radius_dip = 10
+shadow = "soft"
+backdrop = "liquid_glass"
+
+[candidate.dark]
+surface = "#1c1c1e"
+backdrop_opacity = 0.30
+border = "rgba(255, 255, 255, 0)"
+accent = "#0a84ff"
+show_selected_bar = false
+selected = "#0a84ff"
+selected_text = "#ffffff"
+selected_number = "rgba(255, 255, 255, 0.80)"
+selected_translation = "rgba(255, 255, 255, 0.80)"
+hover = "rgba(255, 255, 255, 0.12)"
+text = "#ffffff"
+number = "rgba(255, 255, 255, 0.65)"
+
+[candidate.dark.menu]
+background = "#2c2c2e"
+border = "rgba(255, 255, 255, 0.10)"
+text = "#ffffff"
+hover = "rgba(255, 255, 255, 0.10)"
+
+[candidate.light]
+surface = "#ffffff"
+backdrop_opacity = 0.30
+border = "rgba(0, 0, 0, 0)"
+accent = "#007aff"
+show_selected_bar = false
+selected = "#007aff"
+selected_text = "#ffffff"
+selected_number = "rgba(255, 255, 255, 0.85)"
+selected_translation = "rgba(255, 255, 255, 0.85)"
+hover = "rgba(0, 0, 0, 0.08)"
+text = "#000000"
+number = "rgba(0, 0, 0, 0.60)"
+
+[candidate.light.menu]
+background = "#f6f6f6"
+border = "rgba(0, 0, 0, 0.10)"
+text = "#000000"
+hover = "rgba(0, 0, 0, 0.06)"
+
+[toolbar]
+corner_radius_dip = 12
+icon_corner_radius_dip = 8
+
+[toolbar.dark]
+background = "#1c1c1e"
+border = "rgba(255, 255, 255, 0)"
+icon = "#ffffff"
+hover = "rgba(255, 255, 255, 0.12)"
+divider = "rgba(255, 255, 255, 0.15)"
+handle = "#0a84ff"
+
+[toolbar.light]
+background = "#ffffff"
+border = "rgba(0, 0, 0, 0)"
+icon = "#000000"
+hover = "rgba(0, 0, 0, 0.08)"
+divider = "rgba(0, 0, 0, 0.12)"
+handle = "#007aff"

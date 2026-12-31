@@ -16,7 +16,7 @@
 
 // macOS：窗口渲染目标与设备上下文由 ui/src/apple 在 CoreGraphics 上实现，画在宿主窗口的 drawRect: 里。
 // DirectComposition / Windows.UI.Composition 都没有对应物：“合成渲染”与窗口目标是同一条路径，
-// 毛玻璃背景（SetBackdrop）是宿主窗口内容视图下面的 NSVisualEffectView。
+// 毛玻璃背景（SetBackdrop）是宿主窗口内容视图下面的 NSVisualEffectView，液态玻璃是同一位置的 NSGlassEffectView。
 namespace msimeui
 {
 namespace
@@ -413,11 +413,16 @@ void DeviceResources::SetBackdrop(const RectF &rectDips, float radiusDips, float
     // 毛玻璃的明暗跟着染色：深色染色用深色材质。
     const QUARTZ_COLOR_F &tint = backdropMaterial_.tint;
     const float luminance = 0.2126f * tint.r + 0.7152f * tint.g + 0.0722f * tint.b;
-    const bool dark = (backdropMaterial_.tintOpacity > 0.0f || backdropMaterial_.luminosityOpacity > 0.0f) &&
-                      luminance < 0.5f;
+    const bool glass = backdropMaterial_.source == BackdropMaterial::Source::LiquidGlass;
+    const bool dark =
+        (glass || backdropMaterial_.tintOpacity > 0.0f || backdropMaterial_.luminosityOpacity > 0.0f) &&
+        luminance < 0.5f;
+    const mac::HostGlassTint glassTint = {tint.r, tint.g, tint.b,
+                                         std::clamp(backdropMaterial_.tintOpacity, 0.0f, 1.0f)};
     const float width = opacity > 0.0f ? rectDips.width : 0.0f;
     const float height = opacity > 0.0f ? rectDips.height : 0.0f;
-    mac::SetHostBackdrop(hwnd_, rectDips.x, rectDips.y, width, height, (std::max)(radiusDips, 0.0f), dark, opacity);
+    mac::SetHostBackdrop(hwnd_, rectDips.x, rectDips.y, width, height, (std::max)(radiusDips, 0.0f), dark, opacity,
+                         glass ? &glassTint : nullptr);
 }
 
 void DeviceResources::SetShadowWindowEnabled(bool enabled)

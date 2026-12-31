@@ -122,7 +122,8 @@ TEST_CASE(backdrop_composition_draws_through_a_drawing_surface)
 
     // Materials build their effect graph on the live surface; a bad graph would drop the surface.
     for (const auto source :
-         {msimeui::BackdropMaterial::Source::WindowsBehind, msimeui::BackdropMaterial::Source::Wallpaper})
+         {msimeui::BackdropMaterial::Source::WindowsBehind, msimeui::BackdropMaterial::Source::LiquidGlass,
+          msimeui::BackdropMaterial::Source::Wallpaper, msimeui::BackdropMaterial::Source::LiquidGlass})
     {
         msimeui::BackdropMaterial material;
         material.source = source;

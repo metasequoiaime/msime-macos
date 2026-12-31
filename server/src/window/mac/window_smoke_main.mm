@@ -123,13 +123,15 @@ bool CheckClickThrough(HWND hwnd, const char *name, bool expectHoles)
     };
     enum class Pixels { Clear, Solid, Edge };
     auto pixelsAt = [&](int x, int y) {
-        // 系统毛玻璃不在截图里，但它盖住的地方接收鼠标；边缘和圆角不查。
+        // 系统毛玻璃 / 液态玻璃不在截图里，但它盖住的地方接收鼠标；边缘和圆角不查。
         for (NSView *child in view.subviews)
         {
             const NSPoint at = NSMakePoint(x, size.height - y);
-            if (![child isKindOfClass:NSVisualEffectView.class] || child.hidden)
+            const bool glass = [child isKindOfClass:NSClassFromString(@"NSGlassEffectView")];
+            if ((!glass && ![child isKindOfClass:NSVisualEffectView.class]) || child.hidden)
                 continue;
-            const CGFloat inset = child.layer.cornerRadius + 2;
+            const CGFloat inset =
+                (glass ? [[child valueForKey:@"cornerRadius"] doubleValue] : child.layer.cornerRadius) + 2;
             if (NSPointInRect(at, NSInsetRect(child.frame, inset, 2)) ||
                 NSPointInRect(at, NSInsetRect(child.frame, 2, inset)))
                 return Pixels::Solid;
