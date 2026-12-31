@@ -230,6 +230,28 @@ TEST_CASE(doubao_second_pass_is_on_for_fresh_installs_only)
     }
 }
 
+TEST_CASE(liquid_glass_skin_is_the_default_for_fresh_installs_only)
+{
+    std::ifstream input(MSIME_DEFAULT_CONFIG_PATH, std::ios::binary);
+    REQUIRE(static_cast<bool>(input));
+    const std::string installed((std::istreambuf_iterator<char>(input)), {});
+    const auto skin = [&](const std::string &user, const std::string &baseline) {
+        return toml::parse(MergeConfigIntoTemplate(installed, user, baseline))["appearance"]["candidate_skin"]
+            .value_or(std::string());
+    };
+    REQUIRE_EQ(skin("", ""), std::string("liquid-glass"));
+
+    const std::string fluent = "[appearance]\ncandidate_skin = \"fluent\"\n";
+    const std::string mica = "[appearance]\ncandidate_skin = \"mica-glassy\"\n";
+    const std::string missing = "[appearance]\ntheme_mode = \"system\"\n";
+    for (const auto &baseline : {std::string(), fluent, mica, missing})
+    {
+        REQUIRE_EQ(skin(fluent, baseline), std::string("fluent"));
+        REQUIRE_EQ(skin(mica, baseline), std::string("mica-glassy"));
+        REQUIRE_EQ(skin(missing, baseline), std::string("fluent"));
+    }
+}
+
 TEST_CASE(shipped_translation_pos_defaults_and_upgrade_preserve_user_choice)
 {
     std::ifstream input(MSIME_DEFAULT_CONFIG_PATH, std::ios::binary);

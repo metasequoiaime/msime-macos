@@ -459,3 +459,4 @@
 
 - 皮肤的 `candidate_window.backdrop` 新增 `liquid_glass`，随包皮肤 `liquid-glass`；只有 macOS 版支持。材质是自绘内容下面的 `NSGlassEffectView`，低于 macOS 26 时按亚克力画，打开「降低透明度」时用不透明底色。
 - 候选窗和工具栏从不成为 key window，系统会把玻璃画成未激活的样子（没有折射和高光，染色无效），因此 `MsimeHostPanel` 覆盖未公开的 `_hasActiveAppearance`。小块玻璃还会随背后画面自动变暗，用未公开的 `set_adaptiveAppearance:` 固定。两处失效时只影响观感。
+- 新装的 `appearance.candidate_skin` 改为 `liquid-glass`，列入 `KeepsPreviousDefaultOnUpgrade`；老配置里没有这个键时补成 `fluent`，升级用户的皮肤不变。皮肤目录缺失时照旧退回 `fluent`。
