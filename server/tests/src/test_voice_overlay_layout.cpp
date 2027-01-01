@@ -34,5 +34,26 @@ int main()
     check(EqualRect(&clamped, &tiny.work), "oversized card clamps to a small work area");
     const RECT empty = VoiceOverlayBottomAnchoredRect(VoiceOverlayAnchor{}, 420, 200);
     check(IsRectEmpty(&empty), "invalid anchor produces no rectangle");
+
+    VoiceOverlayAnchor screen;
+    screen.work = {0, 30, 1440, 860};
+    screen.valid = true;
+    const RECT card = VoiceOverlayBottomAnchoredRect(screen, 340, 161);
+    const RECT long_text = VoiceResultPreviewRect(screen, card, 5000);
+    check(long_text.right - long_text.left == 480 && long_text.bottom - long_text.top == 420,
+          "long transcript stops at the preferred preview size");
+    check(long_text.bottom == card.top - 8 && long_text.left + long_text.right == card.left + card.right,
+          "preview sits centered above the card");
+    const RECT short_text = VoiceResultPreviewRect(screen, card, 130);
+    check(short_text.bottom - short_text.top == 130 && short_text.bottom == long_text.bottom,
+          "preview grows upward with its content");
+    screen.work = {0, 30, 400, 400};
+    const RECT small_card = VoiceOverlayBottomAnchoredRect(screen, 340, 161);
+    const RECT small = VoiceResultPreviewRect(screen, small_card, 5000);
+    check(small.left == 0 && small.right == 400 && small.top == 38 && small.bottom == small_card.top - 8,
+          "preview stays inside a small work area");
+    screen.work = {0, 30, 400, 250};
+    const RECT no_room = VoiceResultPreviewRect(screen, VoiceOverlayBottomAnchoredRect(screen, 340, 161), 5000);
+    check(IsRectEmpty(&no_room), "no preview when there is no room above the card");
     return failed ? 1 : 0;
 }

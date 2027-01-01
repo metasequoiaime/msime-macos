@@ -1,4 +1,6 @@
 #include "voice_result_card.h"
+#include "voice_result_palette.h"
+#include "voice_result_preview.h"
 #include "mvi_utils.h"
 #include "config/ime_config.h"
 
@@ -23,7 +25,7 @@ constexpr UINT kCopyAutoCloseDelayMs = 1000;
 
 // Proportions in DIP. The card keeps a calm centered result: a quiet reassurance line, a
 // two-line preview, and one primary copy action. The full transcript stays in the model for
-// Copy and can still be scrolled in place.
+// Copy; when it does not fit, hovering the preview opens it in VoiceResultPreview.
 constexpr wchar_t kTitleText[] = L"转录已保留";
 constexpr float kCardPreferredWidth = 340.0f;
 constexpr float kHorizontalPadding = 22.0f;
@@ -55,41 +57,6 @@ constexpr float kButtonContentGap = 6.0f;
 constexpr float kMaxLayoutHeight = 100000.0f;
 constexpr ULONGLONG kEntranceDurationMs = 180;
 constexpr float kEntranceLiftDip = 8.0f;
-
-struct Palette
-{
-    QUARTZ_COLOR_F panel;
-    QUARTZ_COLOR_F border;
-    QUARTZ_COLOR_F text;
-    QUARTZ_COLOR_F secondary;
-    QUARTZ_COLOR_F header;
-    QUARTZ_COLOR_F hover;
-    QUARTZ_COLOR_F accent;
-    QUARTZ_COLOR_F primary;
-    QUARTZ_COLOR_F primary_hover;
-    QUARTZ_COLOR_F on_primary;
-};
-
-Palette PaletteFor(bool light)
-{
-    if (light)
-    {
-        return Palette{
-            Quartz::ColorF(1.0f, 1.0f, 1.0f),       Quartz::ColorF(0.0f, 0.0f, 0.0f, 0.09f),
-            Quartz::ColorF(0.090f, 0.098f, 0.114f), Quartz::ColorF(0.380f, 0.404f, 0.443f),
-            Quartz::ColorF(0.529f, 0.553f, 0.592f), Quartz::ColorF(0.945f, 0.949f, 0.957f),
-            Quartz::ColorF(0.184f, 0.416f, 0.345f), Quartz::ColorF(0.106f, 0.114f, 0.129f),
-            Quartz::ColorF(0.165f, 0.176f, 0.196f), Quartz::ColorF(1.0f, 1.0f, 1.0f),
-        };
-    }
-    return Palette{
-        Quartz::ColorF(0.098f, 0.106f, 0.125f), Quartz::ColorF(1.0f, 1.0f, 1.0f, 0.10f),
-        Quartz::ColorF(0.945f, 0.949f, 0.957f), Quartz::ColorF(0.702f, 0.722f, 0.757f),
-        Quartz::ColorF(0.529f, 0.557f, 0.600f), Quartz::ColorF(0.180f, 0.192f, 0.220f),
-        Quartz::ColorF(0.612f, 0.804f, 0.741f), Quartz::ColorF(0.945f, 0.949f, 0.957f),
-        Quartz::ColorF(0.886f, 0.898f, 0.914f), Quartz::ColorF(0.071f, 0.078f, 0.094f),
-    };
-}
 
 bool SystemAnimationsEnabled()
 {
@@ -209,6 +176,7 @@ bool VoiceResultCard::init(HINSTANCE instance)
         return false;
     }
 
+    preview_ = std::make_shared<VoiceResultPreview>();
     post_hwnd_->store(hwnd_, std::memory_order_release);
     // SetLayeredWindowAttributes(LWA_ALPHA) → SetHostAlpha；DwmExtendFrameIntoClientArea 不需要（无边框、背景透明）。
     msimeui::mac::SetHostAlpha(hwnd_, 1.0f);
@@ -224,6 +192,7 @@ void VoiceResultCard::shutdown()
     stop_entrance_animation(false);
     cancel_copy_auto_close();
     post_hwnd_->store(nullptr, std::memory_order_release);
+    preview_.reset();
     if (hwnd_)
     {
         DestroyWindow(hwnd_);
@@ -358,6 +327,8 @@ LRESULT VoiceResultCard::handle_message(HWND hwnd, UINT message, WPARAM wParam, 
         if (!hit_test(static_cast<float>(GET_X_LPARAM(lParam)) / scale_x_,
                       static_cast<float>(GET_Y_LPARAM(lParam)) / scale_y_, region))
             region = Region::None;
+        update_preview_hover(static_cast<float>(GET_X_LPARAM(lParam)) / scale_x_,
+                             static_cast<float>(GET_Y_LPARAM(lParam)) / scale_y_);
         if (region != hover_region_)
         {
             hover_region_ = region;
@@ -376,6 +347,8 @@ LRESULT VoiceResultCard::handle_message(HWND hwnd, UINT message, WPARAM wParam, 
     }
     case WM_MOUSELEAVE:
         tracking_mouse_ = false;
+        if (preview_)
+            preview_->pointer_left_card();
         if (hover_region_ != Region::None)
         {
             hover_region_ = Region::None;
@@ -415,6 +388,12 @@ LRESULT VoiceResultCard::handle_message(HWND hwnd, UINT message, WPARAM wParam, 
     case WM_MOUSEWHEEL: {
         if (!card_visible_ || !text_layout_)
             break;
+        // 全文窗口开着时，指针还停在卡片上也滚动全文。
+        if (preview_ && preview_->visible())
+        {
+            preview_->scroll_wheel(GET_WHEEL_DELTA_WPARAM(wParam));
+            return 0;
+        }
         CORETEXT_TEXT_METRICS metrics{};
         if (FAILED(text_layout_->GetMetrics(&metrics)) || metrics.height <= body_height_dip_)
             break;
@@ -490,7 +469,7 @@ bool VoiceResultCard::ensure_render_target()
     }
 
     ReloadImeConfigIfChanged();
-    const Palette palette = PaletteFor(ResolveConfiguredTheme(GetConfiguredThemeVoice()) == "light");
+    const VoiceResultPalette palette = VoiceResultPaletteFor(ResolveConfiguredTheme(GetConfiguredThemeVoice()) == "light");
 
     if (FAILED(render_target_->CreateSolidColorBrush(palette.panel, &bg_brush_)) ||
         FAILED(render_target_->CreateSolidColorBrush(palette.border, &border_brush_)) ||
@@ -608,6 +587,10 @@ void VoiceResultCard::update_window_bounds()
 {
     if (!hwnd_)
         return;
+
+    // 全文窗口贴着卡片摆放；卡片要换内容或位置时先收起它。
+    if (preview_)
+        preview_->hide();
 
     const VoiceOverlayAnchor anchor = resolve_anchor();
     update_dpi_scale(anchor);
@@ -975,8 +958,32 @@ void VoiceResultCard::tick_entrance_animation()
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void VoiceResultCard::update_preview_hover(float x_dip, float y_dip)
+{
+    if (!preview_ || !card_visible_)
+        return;
+
+    // 只认字形所在的位置：行首行尾的空白、标题和按钮都不算。
+    bool over_text = false;
+    CORETEXT_TEXT_METRICS metrics{};
+    if (text_layout_ && y_dip >= kBodyTop && y_dip < kBodyTop + body_height_dip_ &&
+        SUCCEEDED(text_layout_->GetMetrics(&metrics)) && metrics.height > body_height_dip_ + 0.5f)
+    {
+        BOOL trailing = FALSE;
+        BOOL inside = FALSE;
+        CORETEXT_HIT_TEST_METRICS hit{};
+        over_text = SUCCEEDED(text_layout_->HitTestPoint(x_dip - kHorizontalPadding,
+                                                         y_dip - kBodyTop + scroll_offset_, &trailing, &inside,
+                                                         &hit)) &&
+                    inside;
+    }
+    preview_->pointer_over_card(over_text, displayed_text_, resolve_anchor(), target_window_rect_);
+}
+
 void VoiceResultCard::hide_card()
 {
+    if (preview_)
+        preview_->hide();
     reset_press_state();
     reset_hover_state();
     stop_entrance_animation(false);

@@ -10,6 +10,8 @@
 #include <mutex>
 #include <string>
 
+class VoiceResultPreview;
+
 // Native result card that keeps the final voice transcription on screen after recording when there
 // is no editable input target. It owns its own topmost layered popup; the WaveOverlay keeps serving
 // the live/compact recording flow and is managed separately.
@@ -106,6 +108,7 @@ class VoiceResultCard
     void start_entrance_animation();
     void stop_entrance_animation(bool snap_to_target);
     void tick_entrance_animation();
+    void update_preview_hover(float x_dip, float y_dip);
     void hide_card();
 
     HINSTANCE instance_ = nullptr;
@@ -135,6 +138,9 @@ class VoiceResultCard
     struct CoreTextLayout *text_layout_ = nullptr;
     std::wstring layout_source_text_;
     float layout_source_width_ = 0.0f;
+
+    // 悬浮在放不下的文字上时弹出的全文窗口。shared_ptr 让替身实现不必链接它。
+    std::shared_ptr<VoiceResultPreview> preview_;
 
     VoiceResultCardModel model_;
     mutable std::mutex anchor_mutex_;

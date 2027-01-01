@@ -460,3 +460,7 @@
 - 皮肤的 `candidate_window.backdrop` 新增 `liquid_glass`，随包皮肤 `liquid-glass`；只有 macOS 版支持。材质是自绘内容下面的 `NSGlassEffectView`，低于 macOS 26 时按亚克力画，打开「降低透明度」时用不透明底色。
 - 候选窗和工具栏从不成为 key window，系统会把玻璃画成未激活的样子（没有折射和高光，染色无效），因此 `MsimeHostPanel` 覆盖未公开的 `_hasActiveAppearance`。小块玻璃还会随背后画面自动变暗，用未公开的 `set_adaptiveAppearance:` 固定。两处失效时只影响观感。
 - 新装的 `appearance.candidate_skin` 改为 `liquid-glass`，列入 `KeepsPreviousDefaultOnUpgrade`；老配置里没有这个键时补成 `fluent`，升级用户的皮肤不变。皮肤目录缺失时照旧退回 `fluent`。
+
+## 语音结果卡片的全文窗口（2027-01-02）
+
+- 结果卡片正文仍是两行。放不下时，指针在文字上停 250 毫秒，卡片上方弹出 `VoiceResultPreview`（480 宽，最高 420），显示全部文字，可用滚轮、触控板和滚动条滚动；指针离开文字 1.5 秒后收起（停在卡片空白处也算），期间回到文字上或移进窗口就留着。参考实现没有这个窗口。

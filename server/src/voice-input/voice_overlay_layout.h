@@ -112,3 +112,34 @@ inline RECT VoiceOverlayBottomAnchoredRect(const VoiceOverlayAnchor &anchor, int
     rect.bottom = top + height;
     return rect;
 }
+
+// 结果卡片的全文窗口：水平对齐卡片中线，底边在卡片上方 kVoiceResultPreviewGapDip 处，随内容向上长高，
+// 不超过首选最大高度，也不越出工作区。卡片上方放不下最小高度时返回空矩形。
+inline constexpr float kVoiceResultPreviewWidthDip = 480.0f;
+inline constexpr float kVoiceResultPreviewMaxHeightDip = 420.0f;
+inline constexpr float kVoiceResultPreviewMinHeightDip = 90.0f;
+inline constexpr float kVoiceResultPreviewGapDip = 8.0f;
+
+inline int VoiceResultPreviewWidth(const VoiceOverlayAnchor &anchor) noexcept
+{
+    const int work_width = static_cast<int>(anchor.work.right - anchor.work.left);
+    return (std::min)(VoiceOverlayDipToPx(kVoiceResultPreviewWidthDip, anchor.dpi), work_width);
+}
+
+inline RECT VoiceResultPreviewRect(const VoiceOverlayAnchor &anchor, const RECT &card, int content_height_px) noexcept
+{
+    const int width = VoiceResultPreviewWidth(anchor);
+    const int gap = VoiceOverlayDipToPx(kVoiceResultPreviewGapDip, anchor.dpi);
+    const int bottom = static_cast<int>(card.top) - gap;
+    const int available = bottom - static_cast<int>(anchor.work.top) - gap;
+    const int min_height = VoiceOverlayDipToPx(kVoiceResultPreviewMinHeightDip, anchor.dpi);
+    if (!anchor.valid || width <= 0 || available < min_height)
+        return RECT{};
+
+    const int max_height = (std::min)(VoiceOverlayDipToPx(kVoiceResultPreviewMaxHeightDip, anchor.dpi), available);
+    const int height = (std::max)(min_height, (std::min)(content_height_px, max_height));
+    const int center = (static_cast<int>(card.left) + static_cast<int>(card.right)) / 2;
+    const int left = (std::max)(static_cast<int>(anchor.work.left),
+                                (std::min)(center - width / 2, static_cast<int>(anchor.work.right) - width));
+    return RECT{left, bottom - height, left + width, bottom};
+}

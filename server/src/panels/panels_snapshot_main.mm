@@ -7,6 +7,7 @@
 #undef BOOL
 
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 
 #define BOOL MSIME_WIN_BOOL
 #include "msimeui/mac/HostWindow.h"
@@ -40,8 +41,30 @@ int main(int argc, char **argv)
           overlay.show();
           card.init(nullptr);
           card.reset(1);
-          card.show(1, L"没有可输入的文本框时，识别结果显示在这张卡片上，可以复制。");
+          std::wstring text;
+          for (int i = 1; i <= 40; ++i)
+              text += L"第 " + std::to_wstring(i) + L" 句：没有可输入的文本框时，识别结果显示在这张卡片上，可以复制。";
+          card.show(1, text);
         });
+        // 模拟指针停在卡片正文上，让全文窗口弹出来一起截图。TrackMouseEvent 会核对真实光标位置，所以把
+        // 本进程看到的光标位置换成卡片里的点，不移动用户的鼠标。
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+              for (NSWindow *window in NSApp.windows)
+              {
+                  const NSRect frame = window.frame;
+                  HWND hwnd = msimeui::mac::HwndFromNSWindow((__bridge void *)window);
+                  if (!hwnd || !window.isVisible || frame.size.width != 340 || frame.size.height < 150 ||
+                      frame.size.height > 170)
+                      continue;
+                  const NSPoint cursor = NSMakePoint(NSMinX(frame) + 170, NSMaxY(frame) - 70);
+                  method_setImplementation(class_getClassMethod(NSEvent.class, @selector(mouseLocation)),
+                                           imp_implementationWithBlock(^NSPoint(id) {
+                                             return cursor;
+                                           }));
+                  SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(170, 70));
+              }
+            });
 
         dispatch_async(dispatch_get_main_queue(), ^{
           // 与输入法进程同一条路：settings_launcher 的入口转调注册好的进程内处理函数。

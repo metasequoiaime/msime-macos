@@ -45,7 +45,8 @@ set(MSIME_VOICE_SOURCES
 if(MSIME_VOICE_OVERLAYS)
     list(APPEND MSIME_VOICE_SOURCES
         ${MSIME_VOICE_SRC_DIR}/wave_overlay.cpp
-        ${MSIME_VOICE_SRC_DIR}/voice_result_card.cpp)
+        ${MSIME_VOICE_SRC_DIR}/voice_result_card.cpp
+        ${MSIME_VOICE_SRC_DIR}/voice_result_preview.cpp)
 else()
     # ui/compat 还没有 D2D/DWrite 时的替身：同一套 WaveOverlay / VoiceResultCard 接口，
     # 提示条不画；结果卡片的文字放进剪贴板并弹通知，保证识别结果不会丢。
