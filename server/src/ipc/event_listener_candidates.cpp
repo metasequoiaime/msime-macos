@@ -1148,6 +1148,17 @@ bool EnsureCandidatePageForComposition(uint64_t client_id, uint64_t activation_e
     state.composition_empty = raw.empty();
     state.page_matches_composition =
         state.composition_empty || (ui.page_input == raw && ui.page_prefix_end == g_inputSession->prefix_end());
+    // 英文模式的候选在后台查，答复前这一页是空的。打完就按空格、数字或标点时先放上原文（与 Shift+Y 的占位
+    // 一样），否则这个键落空，组合一直留着。只组页不发布，答复回来照常换成候选。
+    const auto offer_typed_english = [&] {
+        if (!g_english_input_mode || !g_dedicated_english_answer_pending || state.page_has_words ||
+            !state.page_matches_composition || raw.empty() || GlobalIme::composition.creating_word.active)
+            return;
+        ui.set_items({WordItem("", raw, 0, CandidateSource::Generated)});
+        BuildCurrentCandidatePage();
+        state.page_has_words = !ui.page_words.empty();
+    };
+    offer_typed_english();
     if (FanyImeIpc::CommitPageUsable(state))
     {
         return true;
@@ -1163,6 +1174,7 @@ bool EnsureCandidatePageForComposition(uint64_t client_id, uint64_t activation_e
     state.page_has_words = !ui.page_words.empty();
     state.page_matches_composition =
         state.composition_empty || (ui.page_input == raw && ui.page_prefix_end == g_inputSession->prefix_end());
+    offer_typed_english();
     const bool usable = FanyImeIpc::CommitPageUsable(state);
     if (!usable)
     {

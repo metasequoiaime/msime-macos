@@ -449,6 +449,19 @@ int RunPipeline(bool checkReload)
             CHECK(client.commits.size() == count + 1);
             CHECK(!client.commits.empty() && client.commits.back() == (enabled ? L"hello " : L"hello"));
         }
+        // 候选还在后台查时就按空格、数字或标点，也要把打的词上屏，不能把键吞掉。
+        for (const auto &[vk, ch, expected] : {std::tuple{static_cast<UINT>(VK_SPACE), L' ', L"hello "},
+                                               std::tuple{static_cast<UINT>('1'), L'1', L"hello "},
+                                               std::tuple{static_cast<UINT>(VK_OEM_2), L'?', L"hello"}})
+        {
+            client.ResetDocument();
+            Type(service, "hello");
+            CHECK(Press(service, vk, ch, ch == L'?'));
+            Settle(service);
+            std::printf("english quick commit %c: [%s]\n", static_cast<char>(ch), U8(client.document).c_str());
+            CHECK(client.document.starts_with(expected));
+            CHECK(!service.IsComposing());
+        }
         Type(service, "hello");
         Settle(service);
         CHECK(Press(service, VK_RETURN, L'\r'));
@@ -1323,8 +1336,15 @@ int RunPipeline(bool checkReload)
                 Type(service, "fa");
                 Settle(service);
                 const auto typed = std::chrono::steady_clock::now();
-                // 繁体转换表第一次用时才加载，候选可能晚一点到。
-                CHECK(PumpUntil([] { return !Global::LoadCandidatePageSnapshot()->page_words.empty(); }));
+                // 繁体转换表第一次用时才加载，候选可能晚一点到，这时快照还停在只输入 f 的那一页。
+                // 那一页也有「發」「髮」，但序号不同；等到没有 f 开头的其他读音才是 fa 的页。
+                CHECK(PumpUntil([] {
+                    const auto page = Global::LoadCandidatePageSnapshot();
+                    return !page->page_words.empty() &&
+                           std::none_of(page->page_words.begin(), page->page_words.end(), [](const std::wstring &word) {
+                               return word == L"放" || word == L"分" || word == L"風" || word == L"方" || word == L"飛";
+                           });
+                }));
                 std::printf("fa page wait: %lld ms\n",
                             static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                        std::chrono::steady_clock::now() - typed)
