@@ -205,7 +205,8 @@ std::vector<WordItem> JapaneseCandidateProvider::query_segment(const QueryReques
     std::unordered_map<size_t, std::string> best_prefixes;
     bool exact_word = false;
     bool prefer_katakana = conversion.complete && request.raw_input.find('-') != std::string::npos;
-    if (!sentence_decoder_)
+    // 日语词库按需下载：还没装时每次查询都再试一次，装好后不必重启。
+    if (!sentence_decoder_ || !sentence_decoder_->ready())
         sentence_decoder_ = SharedSentenceDecoder(model_path_);
     if (sentence_decoder_ && sentence_decoder_->ready())
     {

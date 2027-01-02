@@ -69,7 +69,7 @@ if(BUILD_TESTING)
         test_candidate_skin_catalog_decoration_layouts
         test_diagnostic_log_naming
         test_config_template_merge test_config_non_ascii_path test_system_font_family
-        test_dictionary_validation test_foreign_dictionary test_collocation_model test_neural_model test_lattice_model test_model_directory_watch
+        test_dictionary_validation test_foreign_dictionary test_collocation_model test_neural_model test_lattice_model test_model_directory_watch test_dictionary_packs
         test_update_channel test_user_data_backup test_settings_performance
         test_remote_store test_sync_merge test_sync_service
         test_stats_aggregate test_stats_frame_decode test_stats_overview test_stats_store

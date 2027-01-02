@@ -42,7 +42,10 @@ with sqlite3.connect(root / 'others.db') as db:
         raise SystemExit('Invalid factory dictionary asset others.db: symbol_code is empty')
 PY
     mkdir -p "$resources/dictionaries"
-    for file in msime.db english.db others.db dict_japanese.dat dictionary-manifest.json msime-zhuyin.db wubi-extra.db; do
+    # 五笔、英文只带空表，日语、注音不带：用户在设置里按需下载。factory 里的完整词库给测试和词库包用。
+    rm -rf "$resources/dictionaries"/*
+    /usr/bin/python3 -I "$repo/scripts/build-dictionary-packs.py" slim "$factory" "$resources/dictionaries"
+    for file in others.db dictionary-manifest.json; do
         cp "$factory/$file" "$resources/dictionaries/"
     done
     cp "$factory/mozc_dictionary_oss_README.txt" "$factory/msime-libchewing_data_LICENSE.txt" "$resources/"

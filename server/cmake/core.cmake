@@ -195,6 +195,7 @@ set(MSIME_SERVER_CORE_SOURCES
     settings/collocation_model.cpp
     settings/default_input_method.cpp
     settings/dictionary_manager.cpp
+    settings/dictionary_packs.cpp
     settings/foreign_dictionary.cpp
     settings/dictionary_validation.cpp
     settings/input_method_install.cpp

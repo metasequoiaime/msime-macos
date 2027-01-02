@@ -9,6 +9,7 @@
 #include "settings/api_credential_test.h"
 #include "settings/local_asr_download.h"
 #include "settings/collocation_model.h"
+#include "settings/dictionary_packs.h"
 #include "settings/lattice_model.h"
 #include "settings/neural_model.h"
 #include "settings/default_input_method.h"
@@ -520,6 +521,17 @@ std::wstring BuildConfigMessage(bool refresh_skin_catalog)
             {"paging_mouse_wheel", GetConfiguredPagingMouseWheelEnabled()},
             {"candidate_arrow_navigation", GetConfiguredCandidateArrowNavigationEnabled()},
             {"candidate_horizontal_arrow_navigation", GetConfiguredCandidateHorizontalArrowNavigationEnabled()}}},
+          {"dictionary_packs", [] {
+               nlohmann::json packs = nlohmann::json::object();
+               for (const auto &status : dictionary_packs::GetStatuses())
+                   packs[status.id] = nlohmann::json{{"state", status.state},
+                                                     {"progress", status.progress},
+                                                     {"error", status.error},
+                                                     {"outdated", status.outdated},
+                                                     {"url", status.url},
+                                                     {"downloadSize", status.download_size}};
+               return packs;
+           }()},
           {"association",
            {{"sentence_wordlattice", GetConfiguredAssocSentenceWordLattice()},
             {"sentence_wordlattice_model_status", [] {
@@ -1688,6 +1700,23 @@ void HandleClientMessage(HWND hwnd, const std::string &raw)
             PostConfig(false);
         }
         else if (type == "neuralModelStatusRequest")
+        {
+            PostConfig(false);
+        }
+        else if (type == "dictionaryPackDownload")
+        {
+            dictionary_packs::StartDownload(json::value_to<std::string>(value.at("data").at("packId")));
+            PostConfig(false);
+        }
+        else if (type == "dictionaryPackImport")
+        {
+            const std::string pack_id = json::value_to<std::string>(value.at("data").at("packId"));
+            const std::filesystem::path source = dictionary_packs::PromptForFile();
+            if (!source.empty())
+                dictionary_packs::Import(pack_id, source);
+            PostConfig(false);
+        }
+        else if (type == "dictionaryPackStatusRequest")
         {
             PostConfig(false);
         }

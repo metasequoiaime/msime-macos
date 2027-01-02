@@ -1,5 +1,6 @@
 #include "settings/native/native_page_voice_fields.h"
 #include "settings/native/native_page_help_widgets.h"
+#include "settings/native/native_page_timers.h"
 #include "settings/native/native_settings_icons.h"
 #include "settings/native/native_settings_pages.h"
 
@@ -33,63 +34,6 @@ bool HitSelf(msimeui::Window *window, const msimeui::Visual &visual, const POINT
 {
     return window && visual.HitTest(window->ClientPixelsToDips(point));
 }
-
-// ---------------------------------------------------------------------------------
-// One-shot / repeating timers on the window thread (TIMERPROC, so the window's own
-// WM_TIMER handling is not involved).
-// ---------------------------------------------------------------------------------
-class PageTimers
-{
-  public:
-    static UINT_PTR Start(HWND hwnd, UINT ms, bool repeat, std::function<void()> callback)
-    {
-        const UINT_PTR id = next_++;
-        entries_[id] = {hwnd, repeat, std::move(callback)};
-        SetTimer(hwnd, id, ms, &PageTimers::Proc);
-        return id;
-    }
-
-    static void Stop(UINT_PTR &id)
-    {
-        if (id == 0)
-            return;
-        auto it = entries_.find(id);
-        if (it != entries_.end())
-        {
-            KillTimer(it->second.hwnd, id);
-            entries_.erase(it);
-        }
-        id = 0;
-    }
-
-  private:
-    struct Entry
-    {
-        HWND hwnd;
-        bool repeat;
-        std::function<void()> callback;
-    };
-
-    static void CALLBACK Proc(HWND hwnd, UINT, UINT_PTR id, DWORD)
-    {
-        auto it = entries_.find(id);
-        if (it == entries_.end())
-        {
-            KillTimer(hwnd, id);
-            return;
-        }
-        std::function<void()> callback = it->second.callback;
-        if (!it->second.repeat)
-        {
-            KillTimer(hwnd, id);
-            entries_.erase(it);
-        }
-        callback();
-    }
-
-    static inline UINT_PTR next_ = 0x7100;
-    static inline std::map<UINT_PTR, Entry> entries_;
-};
 
 // ---------------------------------------------------------------------------------
 // Inline text with differently styled runs: `<code>` in descriptions, the model name
@@ -1173,6 +1117,9 @@ struct InputPage
     std::shared_ptr<Dropdown> modeSelect;
     std::shared_ptr<RadioGroup> schemeGroup = std::make_shared<RadioGroup>();
     std::shared_ptr<Hideable> zhuyinSchemeOption;
+    // 所选方案的词库还没下载时的提示，点「去下载」到「词库」页。
+    std::shared_ptr<Hideable> dictionaryHint;
+    std::shared_ptr<Label> dictionaryHintText;
     std::shared_ptr<RadioGroup> japaneseGroup = std::make_shared<RadioGroup>();
     std::shared_ptr<Dropdown> shuangpin;
     std::shared_ptr<Label> shuangpinDirectory;
@@ -1211,6 +1158,18 @@ struct InputPage
         show(wubiSections, "wubi");
         if (zhuyinSchemeOption)
             zhuyinSchemeOption->SetVisible(IsZhuyinDictionaryAvailable() || schema == "zhuyin");
+        const auto absent = [this](const char *pack) {
+            const Json *status = context->model.Find(std::string("dictionary_packs.") + pack);
+            // 日语、注音、五笔都只有装没装之分；下载失败也算没装。
+            return status && status->is_object() && status->value("state", std::string()) != "ready";
+        };
+        const wchar_t *missing = japanese                                  ? (absent("japanese") ? L"日语" : nullptr)
+                                 : schema == "wubi" && absent("wubi")     ? L"五笔"
+                                 : schema == "zhuyin" && absent("zhuyin") ? L"注音"
+                                                                          : nullptr;
+        if (missing)
+            dictionaryHintText->SetText(std::wstring(missing) + L"词库还没有下载，下载后才能正常使用");
+        dictionaryHint->SetVisible(missing != nullptr);
         japaneseSection->SetVisible(japanese);
         japaneseDisplaySection->SetVisible(japanese && japaneseRomaji);
         japaneseFrequencySection->SetVisible(japanese);
@@ -1551,6 +1510,18 @@ VisualPtr BuildInputPage(PageContext &context)
             model->Update("input.mode", mode);
         });
         page.AddSection(MakeRow(L"输入语言", L"", s->modeSelect));
+    }
+
+    // ---- 词库未下载的提示 ----
+    {
+        s->dictionaryHintText = MakeFadedCaption(L"");
+        auto open = std::make_shared<Button>(L"去下载", ButtonKind::Soft);
+        open->SetOnClick([host]() { host->NavigateTo("dict"); });
+        auto row = std::make_shared<Row>(12.0f);
+        row->SetAlign(Row::Align::Center);
+        row->Add(s->dictionaryHintText, 1.0f);
+        row->Add(open);
+        s->dictionaryHint = AddHideableSection(page, row, false);
     }
 
     // ---- 输入方案 ----

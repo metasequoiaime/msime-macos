@@ -23,9 +23,9 @@ namespace AppData
 {
 namespace
 {
-// Older installations keep learned weights in msime.db. Add only missing tables,
-// in one transaction, so an interrupted first launch can retry safely.
-bool InstallWubiTables(const fs::path &main, const fs::path &seed)
+// Wubi is an optional download. Older installations may lack the 98 and Xinshiji tables, and every
+// query, edit and sync path expects all three, so create the missing ones empty.
+bool EnsureWubiTables(const fs::path &main)
 {
     sqlite3 *raw = nullptr;
     const int rc = sqlite3_open_v2(main.c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr);
@@ -33,26 +33,19 @@ bool InstallWubiTables(const fs::path &main, const fs::path &seed)
     if (rc != SQLITE_OK)
         return false;
     sqlite3_busy_timeout(raw, 2000);
-    auto exists = [raw](const char *table) {
-        return sqlite3_table_column_metadata(raw, "main", table, "weight", nullptr, nullptr, nullptr, nullptr, nullptr) == SQLITE_OK;
-    };
-    if (exists("wubi98") && exists("wubixsj"))
-        return true;
-    auto exec = [raw](const std::string &sql) { return sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK; };
-    std::unique_ptr<char, decltype(&sqlite3_free)> attach(sqlite3_mprintf("ATTACH DATABASE %Q AS factory", seed.c_str()), sqlite3_free);
-    if (!attach || !exec("PRAGMA trusted_schema=OFF") || !exec(attach.get()) || !exec("BEGIN IMMEDIATE"))
-        return false;
-    for (const char *name : {"wubi98", "wubixsj"})
+    for (const std::string table : {"wubi86", "wubi98", "wubixsj"})
     {
-        if (exists(name))
+        if (sqlite3_table_column_metadata(raw, "main", table.c_str(), "weight", nullptr, nullptr, nullptr, nullptr,
+                                          nullptr) == SQLITE_OK)
             continue;
-        const std::string table(name);
-        if (!exec("CREATE TABLE main." + table + "(key TEXT NOT NULL,value TEXT NOT NULL,weight INTEGER NOT NULL DEFAULT 0,UNIQUE(key,value))") ||
-            !exec("INSERT INTO main." + table + " SELECT key,value,weight FROM factory." + table) || !sqlite3_changes(raw) ||
-            !exec("CREATE INDEX main.idx_" + table + "_key_weight ON " + table + "(key,weight DESC)"))
-            return false; // closing the connection rolls back both tables
+        const std::string sql =
+            "BEGIN IMMEDIATE;CREATE TABLE " + table +
+            "(key TEXT NOT NULL,value TEXT NOT NULL,weight INTEGER NOT NULL DEFAULT 0,UNIQUE(key,value));"
+            "CREATE INDEX idx_" + table + "_key_weight ON " + table + "(key,weight DESC);COMMIT;";
+        if (sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK)
+            return false; // closing the connection rolls back
     }
-    return exec("COMMIT");
+    return true;
 }
 
 bool CountTableRows(sqlite3 *db, const char *schema, const char *table, sqlite3_int64 &rows)
@@ -321,8 +314,9 @@ void InstallBundledAppData()
     if (fs::is_directory(dictionaries, ec))
     {
         const bool fresh = !fs::exists(data / "msime.db", ec);
-        for (const char *name : {"english.db", "others.db", "dict_japanese.dat", "msime-zhuyin.db", "msime.db",
-                                 "dictionary-manifest.json"})
+        // english.db and the Wubi tables ship empty; they and the Japanese and Zhuyin dictionaries
+        // are downloaded from Settings (server/src/settings/dictionary_packs.h).
+        for (const char *name : {"english.db", "others.db", "msime.db", "dictionary-manifest.json"})
         {
             if (!fresh && std::string_view(name) == "dictionary-manifest.json")
                 continue;
@@ -337,9 +331,8 @@ void InstallBundledAppData()
                 spdlog::warn("[msime]: [app] cannot seed {}: {}", name, ec.message());
             fs::remove(staged, ec);
         }
-        const auto seed = dictionaries / "wubi-extra.db";
-        if (fs::is_regular_file(seed, ec) && !InstallWubiTables(data / "msime.db", seed))
-            spdlog::warn("[msime]: [app] could not install additional Wubi tables, will retry on next launch");
+        if (!EnsureWubiTables(data / "msime.db"))
+            spdlog::warn("[msime]: [app] could not create missing Wubi tables, will retry on next launch");
     }
     const fs::path others = data / "others.db";
     const fs::path seedOthers = dictionaries / "others.db";
@@ -377,7 +370,7 @@ bool CheckDictionaries()
 {
     const fs::path data = metasequoia::data_directory();
     bool complete = true;
-    for (const char *name : {"msime.db", "english.db", "others.db", "dict_japanese.dat"})
+    for (const char *name : {"msime.db", "english.db", "others.db"})
     {
         std::error_code ec;
         if (!fs::exists(data / name, ec))

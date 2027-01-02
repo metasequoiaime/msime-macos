@@ -183,6 +183,57 @@
         "settings"
       ]
     },
+    "dictionaryPackDownload": {
+      "surfaces": [
+        "settings"
+      ],
+      "data": {
+        "type": "object",
+        "properties": {
+          "packId": {
+            "type": "string",
+            "enum": [
+              "english",
+              "wubi",
+              "japanese",
+              "zhuyin"
+            ]
+          }
+        },
+        "required": [
+          "packId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "dictionaryPackImport": {
+      "surfaces": [
+        "settings"
+      ],
+      "data": {
+        "type": "object",
+        "properties": {
+          "packId": {
+            "type": "string",
+            "enum": [
+              "english",
+              "wubi",
+              "japanese",
+              "zhuyin"
+            ]
+          }
+        },
+        "required": [
+          "packId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "dictionaryPackStatusRequest": {
+      "surfaces": [
+        "settings"
+      ]
+    },
     "openHandwritingPanel": {
       "surfaces": [
         "settings"

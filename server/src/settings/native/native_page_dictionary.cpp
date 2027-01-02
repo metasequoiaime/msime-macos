@@ -1,4 +1,5 @@
 #include "settings/native/native_page_dictionary_panel.h"
+#include "settings/native/native_page_timers.h"
 #include "settings/foreign_dictionary.h"
 
 #include "msimeui/DeviceResources.h"
@@ -166,6 +167,147 @@ class ExportRow : public msimeui::Container
   private:
     float minHeight_ = 62.0f;
     bool topBorder_ = true;
+};
+
+// 「下载词库」卡片：安装包不带的词库，各占一行，状态随配置快照更新。
+class DictionaryPacks : public std::enable_shared_from_this<DictionaryPacks>
+{
+  public:
+    explicit DictionaryPacks(PageContext &context) : context_(context)
+    {
+    }
+
+    ~DictionaryPacks()
+    {
+        PageTimers::Stop(poll_);
+    }
+
+    VisualPtr Build()
+    {
+        struct Item
+        {
+            const char *id;
+            const wchar_t *name;
+            const wchar_t *description;
+        };
+        static constexpr Item kItems[] = {
+            {"english", L"英文词库", L"英文候选，以及中文、英文候选旁的本地释义"},
+            {"wubi", L"五笔词库", L"86、98、新世纪三版五笔码表"},
+            {"japanese", L"日语词库", L"日语整句转换和词语候选"},
+            {"zhuyin", L"注音词库", L"下载后可在「输入」页选择注音（大千）方案"},
+        };
+
+        auto body = std::make_shared<Column>(0.0f);
+        body->Add(MakeTitle(L"下载词库", L"英文、五笔、日语、注音词库按需下载"));
+        auto intro = MakeFadedCaption(
+            L"这些词库不随安装包分发，下载后自动导入，立即可用，自己加过的词不受影响。下载较慢时，可点「浏览器下载」"
+            L"用浏览器下好，再点「导入」选中该文件；也可以在「高级」页设置网络代理");
+        intro->SetMargin({0.0f, 4.0f, 0.0f, 8.0f});
+        body->Add(intro);
+        for (const Item &item : kItems)
+        {
+            Entry entry;
+            entry.id = item.id;
+            entry.status = MakeFadedCaption(L"");
+            auto info = std::make_shared<Column>(2.0f);
+            info->Add(MakeSubTitle(item.name, item.description));
+            info->Add(MakeFadedCaption(item.description));
+            info->Add(entry.status);
+
+            SettingsModel *model = &context_.model;
+            const Json data = {{"packId", entry.id}};
+            entry.browse = std::make_shared<Button>(L"浏览器下载", ButtonKind::Link);
+            entry.browse->SetOnClick([model, id = entry.id]() {
+                const Json *status = model->Find("dictionary_packs." + id);
+                if (status && status->is_object())
+                    model->Post("openExternalUrl", status->value("url", std::string()));
+            });
+            entry.import = std::make_shared<Button>(L"导入", ButtonKind::Soft);
+            entry.import->SetOnClick([model, data]() { model->Post("dictionaryPackImport", data); });
+            entry.download = std::make_shared<Button>(L"下载", ButtonKind::Soft);
+            entry.download->SetOnClick([model, data]() { model->Post("dictionaryPackDownload", data); });
+            auto actions = std::make_shared<Row>(8.0f);
+            actions->SetAlign(Row::Align::Center);
+            actions->Add(entry.browse);
+            actions->Add(entry.import);
+            actions->Add(entry.download);
+            entry.actions = std::make_shared<Hideable>(actions, false);
+
+            auto row = std::make_shared<Row>(12.0f);
+            row->SetAlign(Row::Align::Center);
+            row->SetPadding({0.0f, 10.0f, 0.0f, 10.0f});
+            row->Add(info, 1.0f);
+            row->Add(entry.actions);
+            body->Add(std::make_shared<Divider>(Divider::Kind::Option));
+            body->Add(row);
+            entries_.push_back(std::move(entry));
+        }
+        context_.OnConfig([weak = weak_from_this()]() {
+            if (const auto packs = weak.lock())
+                packs->Sync();
+        });
+        return body;
+    }
+
+  private:
+    struct Entry
+    {
+        std::string id;
+        std::shared_ptr<Label> status;
+        std::shared_ptr<Hideable> actions;
+        std::shared_ptr<Button> browse;
+        std::shared_ptr<Button> import;
+        std::shared_ptr<Button> download;
+    };
+
+    void Sync()
+    {
+        const auto stateOf = [this](const Entry &entry) {
+            const Json *status = context_.model.Find("dictionary_packs." + entry.id);
+            return status && status->is_object() ? *status : Json::object();
+        };
+        bool busy = false;
+        for (const Entry &entry : entries_)
+        {
+            const std::string state = stateOf(entry).value("state", std::string());
+            busy = busy || state == "downloading" || state == "importing";
+        }
+        for (Entry &entry : entries_)
+        {
+            const Json status = stateOf(entry);
+            const std::string state = status.value("state", std::string());
+            const std::wstring size = std::to_wstring((status.value("downloadSize", 0LL) + 500000) / 1000000) + L" MB";
+            const bool outdated = status.value("outdated", false);
+            std::wstring text = L"未下载 · 约 " + size;
+            if (state == "ready")
+                text = L"已安装";
+            else if (state == "outdated")
+                text = L"已安装旧版，新版的中文释义更全 · 约 " + size;
+            else if (state == "downloading")
+                text = L"下载中 " + std::to_wstring(status.value("progress", 0)) + L"%";
+            else if (state == "importing")
+                text = L"正在导入…";
+            else if (state == "error")
+                text = Widen(status.value("error", std::string()));
+            entry.status->SetText(text);
+            entry.status->SetColor(state == "error"   ? CurrentPalette().fgCritical
+                                   : state == "ready" ? CurrentPalette().fgPositive
+                                                      : CurrentPalette().fgNeutralFaded);
+            entry.actions->SetVisible(!state.empty() && state != "ready");
+            entry.download->SetText(outdated ? L"更新" : L"下载");
+            entry.download->SetDisabled(busy);
+            entry.import->SetDisabled(busy);
+        }
+        if (busy && poll_ == 0)
+            poll_ = PageTimers::Start(context_.host.Hwnd(), 500, true,
+                                      [model = &context_.model]() { model->Post("dictionaryPackStatusRequest"); });
+        else if (!busy)
+            PageTimers::Stop(poll_);
+    }
+
+    PageContext &context_;
+    std::vector<Entry> entries_;
+    UINT_PTR poll_ = 0;
 };
 
 // 种子词库工具栏：控件统一高度（与 .dict-button 的 34 一致）和控件间距。
@@ -418,6 +560,9 @@ VisualPtr BuildDictionaryPage(PageContext &context)
     PageBuilder page(L"词库");
     auto panel = std::make_shared<DictionaryPanel>(context, DictionaryPanel::Kind::Dictionary);
 
+    auto packs = std::make_shared<DictionaryPacks>(context);
+    page.AddSection(packs->Build());
+
     // .dict-card
     auto cardBody = std::make_shared<Column>(0.0f);
     auto tabs = std::make_shared<DictTabs>(
@@ -512,12 +657,13 @@ VisualPtr BuildDictionaryPage(PageContext &context)
     auto content = page.Build();
     struct Holder : msimeui::Container
     {
-        Holder(VisualPtr child, std::shared_ptr<DictionaryPanel> panel)
-            : msimeui::Container(std::move(child)), panel_(std::move(panel))
+        Holder(VisualPtr child, std::shared_ptr<DictionaryPanel> panel, std::shared_ptr<DictionaryPacks> packs)
+            : msimeui::Container(std::move(child)), panel_(std::move(panel)), packs_(std::move(packs))
         {
         }
         std::shared_ptr<DictionaryPanel> panel_;
+        std::shared_ptr<DictionaryPacks> packs_;
     };
-    return std::make_shared<Holder>(content, panel);
+    return std::make_shared<Holder>(content, panel, packs);
 }
 } // namespace native_settings

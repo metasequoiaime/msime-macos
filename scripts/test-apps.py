@@ -351,6 +351,9 @@ class InputMethod:
     def __init__(self, app, work):
         self.app, self.data, self.current = app, work / 'data', None
         self.data.mkdir()
+        # 五笔、英文、日语、注音不随包，用例要用到，按已下载处理。
+        subprocess.run(['/usr/bin/python3', '-I', REPO / 'scripts/build-dictionary-packs.py', 'full',
+                        BUILD / 'factory-dictionaries', self.data], check=True)
         self.source = driver('source').strip()
         self.front = driver('front').split()[0]
         self.log = work / 'logs'

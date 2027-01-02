@@ -96,9 +96,11 @@ export METASEQUOIA_IME_LOG_DIR="$profile/logs"
 mkdir -p "$METASEQUOIA_IME_DATA_DIR"
 "$ime" --check-bundle
 cd "$METASEQUOIA_IME_DATA_DIR"
-for file in msime.db others.db english.db dict_japanese.dat msime-zhuyin.db; do test -s "$file"; done
-test "$(sqlite3 msime.db 'SELECT count(*) FROM wubi98')" = 728464
-test "$(sqlite3 msime.db 'SELECT count(*) FROM wubixsj')" = 723832
+for file in msime.db others.db english.db; do test -s "$file"; done
+# Optional dictionaries are downloaded from Settings: the app ships only their empty tables.
+for file in dict_japanese.dat msime-zhuyin.db; do test ! -e "$file"; done
+for table in wubi86 wubi98 wubixsj; do test "$(sqlite3 msime.db "SELECT count(*) FROM $table")" = 0; done
+for table in english_words en_zh_glosses zh_en_glosses; do test "$(sqlite3 english.db "SELECT count(*) FROM $table")" = 0; done
 test "$(sqlite3 msime.db 'SELECT count(*) FROM quick_parases')" = 0
 test "$(sqlite3 others.db 'SELECT count(*) FROM symbol_catalog')" -gt 0
 test "$(sqlite3 others.db 'SELECT count(*) FROM symbol_code')" -gt 0
@@ -111,7 +113,7 @@ sqlite3 others.db "DROP TABLE symbol_code; DROP TABLE symbol_catalog;"
 printf '\n# preserve-local-settings\n' >> config.toml
 "$ime" --check-bundle
 sqlite3 msime.db 'SELECT * FROM verify_preservation;'
-test "$(sqlite3 msime.db 'SELECT count(*) FROM wubixsj')" = 723832
+test "$(sqlite3 msime.db 'SELECT count(*) FROM wubixsj')" = 0
 test "$(sqlite3 msime.db "SELECT weight FROM wubi98 WHERE value='保留九八'")" = 123
 test "$(sqlite3 msime.db "SELECT weight FROM wubi86 WHERE value='保留八六'")" = 456
 test "$(sqlite3 others.db 'SELECT count(*) FROM symbol_catalog')" -gt 0
@@ -126,6 +128,9 @@ assert 'floating_toolbar_handwriting = false' in text
 config.write_text(text.replace('floating_toolbar_handwriting = false', 'floating_toolbar_handwriting = true'))
 PY
 cd "$repo"
+# The remaining checks type with Wubi and take screenshots as if every dictionary had been downloaded.
+rm -f "$METASEQUOIA_IME_DATA_DIR"/msime.db-* "$METASEQUOIA_IME_DATA_DIR"/english.db-*
+/usr/bin/python3 -I scripts/build-dictionary-packs.py full "$build/factory-dictionaries" "$METASEQUOIA_IME_DATA_DIR"
 output="$(mktemp -d "$build/preview-XXXXXX")"
 mkdir "$output/settings"
 "$build/bin/msime_window_smoke" "$output"

@@ -1009,6 +1009,30 @@
     "valid": true
   },
   {
+    "name": "dictionary pack download",
+    "message": {
+      "type": "dictionaryPackDownload",
+      "data": {
+        "packId": "wubi"
+      }
+    },
+    "direction": "client",
+    "surface": "settings",
+    "valid": true
+  },
+  {
+    "name": "dictionary pack import rejects an unknown pack",
+    "message": {
+      "type": "dictionaryPackImport",
+      "data": {
+        "packId": "pinyin"
+      }
+    },
+    "direction": "client",
+    "surface": "settings",
+    "valid": false
+  },
+  {
     "name": "lattice language model download",
     "message": {
       "type": "latticeModelDownload"

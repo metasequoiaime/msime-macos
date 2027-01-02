@@ -24,6 +24,9 @@ export type ClientMessage =
   | { "type": "latticeModelImport"; "protocolVersion"?: 1 }
   | { "type": "latticeModelDelete"; "protocolVersion"?: 1 }
   | { "type": "latticeModelStatusRequest"; "protocolVersion"?: 1 }
+  | { "type": "dictionaryPackDownload"; "protocolVersion"?: 1; "data": { "packId": "english" | "wubi" | "japanese" | "zhuyin" } }
+  | { "type": "dictionaryPackImport"; "protocolVersion"?: 1; "data": { "packId": "english" | "wubi" | "japanese" | "zhuyin" } }
+  | { "type": "dictionaryPackStatusRequest"; "protocolVersion"?: 1 }
   | { "type": "openHandwritingPanel"; "protocolVersion"?: 1 }
   | { "type": "restartServer"; "protocolVersion"?: 1 }
   | { "type": "userDataBackupRequest"; "protocolVersion"?: 1; "data": { "action": "export" | "import"; "path": string; "includeModels"?: boolean } }
@@ -115,6 +118,9 @@ export type SettingsMessage =
   | { "type": "latticeModelImport"; "protocolVersion"?: 1 }
   | { "type": "latticeModelDelete"; "protocolVersion"?: 1 }
   | { "type": "latticeModelStatusRequest"; "protocolVersion"?: 1 }
+  | { "type": "dictionaryPackDownload"; "protocolVersion"?: 1; "data": { "packId": "english" | "wubi" | "japanese" | "zhuyin" } }
+  | { "type": "dictionaryPackImport"; "protocolVersion"?: 1; "data": { "packId": "english" | "wubi" | "japanese" | "zhuyin" } }
+  | { "type": "dictionaryPackStatusRequest"; "protocolVersion"?: 1 }
   | { "type": "openHandwritingPanel"; "protocolVersion"?: 1 }
   | { "type": "restartServer"; "protocolVersion"?: 1 }
   | { "type": "userDataBackupRequest"; "protocolVersion"?: 1; "data": { "action": "export" | "import"; "path": string; "includeModels"?: boolean } }

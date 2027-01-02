@@ -67,6 +67,7 @@ void WorkerLoop(uint64_t observed_generation, uint64_t observed_translation_gene
 {
     EnglishDictionary dictionary(g_db_path);
     std::unique_ptr<metasequoia::english::PhonexIndex> index;
+    bool keep_index = false;
 
     while (g_running)
     {
@@ -164,12 +165,17 @@ void WorkerLoop(uint64_t observed_generation, uint64_t observed_translation_gene
                 if (!index)
                 {
                     index = std::make_unique<metasequoia::english::PhonexIndex>();
-                    for (const auto &word : dictionary.query_distinct_words())
+                    const auto words = dictionary.query_distinct_words();
+                    for (const auto &word : words)
                         index->add(word.pinyin, word.word, word.weight);
+                    // 英文词库按需下载：还没装时不留这份索引，装好后才会重建。
+                    keep_index = words.size() >= 1000;
                 }
                 std::vector<EnglishIme::SpellingCandidate> phonetic;
                 for (auto &suggestion : index->suggest(prefix, 4))
                     phonetic.push_back({std::move(suggestion.word), std::move(suggestion.display)});
+                if (!keep_index)
+                    index.reset();
                 // Never wait for AppKit here. Stop() joins this worker on the main thread.
                 msime::mac::PostToMainThread([input, prefix, observed_generation, apply = g_apply_callback,
                                                phonetic = std::move(phonetic)] {
